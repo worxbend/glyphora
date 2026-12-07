@@ -95,6 +95,18 @@ final class AnimatedTextSpec extends AnyFunSuite:
     assert(litCounts.exists(_ > 0), "the shimmer never lit anything")
     assert(litCounts.exists(_ == 0), "the shimmer never rested, so it reads as a strobe")
 
+  test("a shimmer keeps a wide cluster when the sparkle is narrower and still highlights it"):
+    val highlight = Style.Default.bold
+    val effect    = TextEffect.Shimmer(sparkle = "*", period = 1000.millis)
+    val buffer    = rendered(AnimatedText("你a", 0.millis, effect, highlightStyle = highlight), 6, 1)
+    assert(buffer.get(0, 0).symbol == "你")
+    assert(buffer.isContinuation(1, 0))
+    assert(buffer.get(0, 0).style.modifiers.hasAny(Modifiers.Bold))
+    assert(buffer.get(2, 0).symbol == "a")
+    val ascii     = rendered(AnimatedText("ab", 0.millis, effect, highlightStyle = highlight), 4, 1)
+    assert(ascii.get(0, 0).symbol == "*")
+    assert(ascii.get(1, 0).symbol == "b")
+
   // ---------------------------------------------------------------- bounce
 
   /** The bounce is the one effect that needs vertical room; at one row it must degrade to a flat line rather than

@@ -37,10 +37,18 @@ final class CodecVersionSpec extends AnyFunSuite:
 
   test("a version with no migration, a newer version and a malformed tag are failures with a message"):
     val strict = deriveCodec[Prefs].versioned(3) { case 2 => Codec.readAs[Prefs](identity) }
-    assert(strict.decode("@1;4:dark2:80").left.exists(_.contains("version 1")))
+    assert(strict.decode("@1;4:dark2:80").left.exists(_.contains("reads version 3")))
     assert(current.decode("@9;4:dark2:801:x").left.exists(_.contains("version 9")))
     assert(current.decode("@x;4:dark").isLeft)
     assert(current.decode("@2").isLeft)
+
+  test("a second versioned keeps the wrapped codec's older migrations and still names its own version"):
+    val stacked = current.versioned(3) { case 2 => Codec.readAs[Prefs](identity) }
+    assert(stacked.decode("@1;4:dark2:80") == Right(Prefs("dark", 80, sidebar = true)))
+    assert(stacked.decode("4:dark2:80") == Right(Prefs("dark", 80, sidebar = true)))
+    assert(stacked.decode("@2;5:light3:1005:false") == Right(Prefs("light", 100, sidebar = false)))
+    assert(stacked.decode(stacked.encode(Prefs("light", 100, sidebar = false))) == Right(Prefs("light", 100, false)))
+    assert(stacked.decode("@9;4:dark2:80").left.exists(_.contains("reads version 3")))
 
   test("trailing text after a migrated value is still an error"):
     assert(current.decode("@1;4:dark2:801:x").isLeft)

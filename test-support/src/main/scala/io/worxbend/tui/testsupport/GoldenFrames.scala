@@ -149,7 +149,10 @@ object GoldenFrames:
     val recorded = normalise(expected)
     if actual != recorded then
       val expectedBuffer = StyledGoldens.parseAnsi(recorded)
-      val reports        = StyledGoldens.writeReport(reportDirectory, name, expectedBuffer, buffer)
+      // Named underline colours are written as SGR 58 RGB and parse back as Color.Rgb. Outlining the live buffer
+      // against that parse paints every such cell even when the two exports spell it the same. Parse both sides.
+      val actualBuffer   = StyledGoldens.parseAnsi(actual)
+      val reports        = StyledGoldens.writeReport(reportDirectory, name, expectedBuffer, actualBuffer)
       CallSite.fail(
         s"styled frame differs from $FixtureDirectory/$name$StyledFixtureExtension" +
           s" — see the report:\n${reports.mkString("\n")}" +

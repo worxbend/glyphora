@@ -130,6 +130,10 @@ final class ColorPickerSpec extends AnyFunSuite:
     assert(picker.channelAt(area, 37, 1).isEmpty) // the gap
     assert(picker.channelAt(area, 40, 3).isEmpty) // under the fields
     assert(ColorPicker().channelAt(area, 40, 1).isEmpty)
+    // a one-row area paints only red; the next row is not a field even though green is the channel at that offset
+    val short = Rect(0, 0, 45, 1)
+    assert(picker.channelAt(short, 40, 0).contains(ColorChannel.Red))
+    assert(picker.channelAt(short, 40, 1).isEmpty)
 
   test("golden: Rgb mode with an invalid green entry focused"):
     val state  = ColorPickerState(196)

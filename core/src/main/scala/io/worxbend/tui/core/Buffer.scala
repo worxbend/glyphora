@@ -96,6 +96,11 @@ final class Buffer(val area: Rect):
     * is no column left to reserve, and a terminal handed a two-column glyph in a one-column slot wraps the row. The
     * style is kept so a background fill stays continuous to the edge.
     *
+    * A two-column grapheme anchored on the column just left of `area` is the other half of that cut. The anchor is
+    * outside the buffer, so it is not stored, but its second column is inside and a string write still advances past
+    * both. That in-buffer column is stored as a blank in the glyph's style — the same blank [[blit]] writes when a
+    * window starts on a continuation — rather than left holding the glyph the write has already spent.
+    *
     * A cell whose symbol is the empty string is stored as the same styled blank. [[Cell.isBlank]] already says that is
     * what it means; stored verbatim it would be a zero-width cell no backend ever paints, so the terminal kept the
     * previous glyph in a column the buffer — and every assertion over it — called blank.
@@ -114,6 +119,9 @@ final class Buffer(val area: Rect):
       // an empty symbol is the blank `Cell.isBlank` says it is, spelled as the one-column space a terminal can be handed
       if cell.symbol.isEmpty then write(index, x, Cell(" ", cell.style), 1)
       else write(index, x, cell, width)
+    else if width == 2 && x == area.x - 1 && y >= area.y && y < area.bottom then
+      // the anchor is the column just left of the buffer; blank the in-buffer half before the caller advances
+      setMeasured(area.x, y, Cell(" ", cell.style), 1)
 
   /** [[set]]'s tail, once the addressed cell is known not to be a wide grapheme's continuation: stores `cell` and
     * re-derives the continuation to its right. `x` is passed only to test the row's right edge — `index + 1` would
@@ -254,7 +262,9 @@ final class Buffer(val area: Rect):
         val width   = CharWidth.ofCluster(cluster)
         // a zero-width cluster (a combining mark with no base character before it) claims no cell at all
         if width > 0 then
-          if column + width <= limit then
+          // `toLong`, as `setLine` does: `column + width` wraps for a two-column cluster at `Int.MaxValue - 1`,
+          // the wrapped sum passes this test, and the cursor the method returns wraps with it
+          if column.toLong + width <= limit then
             setMeasured(column, y, Cell(cluster, style), width)
             column += width
           else stopped = true // a wide cluster that only half-fits at the edge

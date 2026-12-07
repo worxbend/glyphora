@@ -23,7 +23,8 @@ import java.nio.file.{Files, Path}
   * inverse of one exporter, not a terminal emulator, so a fixture edited by hand into some other spelling of the same
   * colours is a fixture that no longer round-trips and should be re-recorded instead. One field is lossy by the grammar
   * itself: SGR 58 has no code for a *named* underline colour, so `Color.Green` there is written and read back as its
-  * RGB value. The fixture comparison is on the export text and is unaffected; only the report's parsed picture sees it.
+  * RGB value. The fixture comparison is on the export text. The mismatch report parses both exports, so that loss is on
+  * both pictures and is not outlined.
   *
   * Stateless; every method is a pure function of its arguments or writes only the files it names, so it is safe to call
   * from several tests at once.

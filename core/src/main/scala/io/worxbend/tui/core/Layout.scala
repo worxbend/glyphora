@@ -223,6 +223,8 @@ final class Layout private (
           val slots = evenSplit(free, segmentCount + 1)
           (slots(0), addSpacing((1 until segmentCount).map(i => slots(i)).toIndexedSeq))
         case Flex.SpaceAround  =>
+          // Same remainder rule as the other flex modes: the earliest half-slots take the spare cells. The recorded
+          // solver matrix locks that split; alternating the spare cells from both ends moves segments.
           val halves = evenSplit(free, 2 * segmentCount)
           val gaps   = (1 until segmentCount).map(i => halves(2 * i - 1) + halves(2 * i)).toIndexedSeq
           (halves(0), addSpacing(gaps))

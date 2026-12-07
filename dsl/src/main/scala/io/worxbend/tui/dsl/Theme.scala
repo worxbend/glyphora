@@ -237,10 +237,21 @@ final class Theme private (
     */
   def component(role: ComponentRole): StateStyles = component(role.styleName)
 
-  /** [[component]] by name. */
+  /** [[component]] by name.
+    *
+    * The merged result for every built-in role, and for every name this theme defines, is stored on the theme. Dark,
+    * Light and HighContrast define only `button.primary` and `button.danger`, so a plain button, an input or a list
+    * would otherwise rebuild its lineage on every node of every frame to resolve to [[StateStyles.Empty]].
+    */
   def component(name: StyleName): StateStyles =
     if components.isEmpty then StateStyles.Empty
-    else name.lineage.foldLeft(StateStyles.Empty)((merged, step) => components.get(step).fold(merged)(merged.patch))
+    else resolvedComponents.getOrElse(name, Theme.mergeComponents(components, name))
+
+  private val resolvedComponents: Map[StyleName, StateStyles] =
+    if components.isEmpty then Map.empty
+    else
+      val names = components.keySet.flatMap(_.lineage) ++ Theme.KnownStyleNames.flatMap(_.lineage)
+      names.iterator.map(name => name -> Theme.mergeComponents(components, name)).toMap
 
   /** The resting style `name` resolves to — the `base` of [[component]], for a lookup that has no states. */
   def style(name: StyleName): Style = component(name).base
@@ -332,6 +343,29 @@ object Theme:
       glyphs,
       components,
     )
+
+  /** Built-in roles the focus pass asks for even when a theme never defines them. */
+  private val KnownStyleNames: Seq[StyleName] = Seq(
+    ButtonRole.Default.styleName,
+    ButtonRole.Primary.styleName,
+    ButtonRole.Secondary.styleName,
+    ButtonRole.Danger.styleName,
+    InputRole.styleName,
+    ListRole.styleName,
+    ListRole.Selected.styleName,
+    TableHeaderRole.styleName,
+    DialogRole.styleName,
+    DialogRole.Selected.styleName,
+    SearchRole.styleName,
+    SearchRole.Match.styleName,
+    SearchRole.Current.styleName,
+  )
+
+  /** `"button.primary"` is `"button"` with `"button.primary"` layered over it. A missing step leaves the merge as it
+    * was.
+    */
+  private def mergeComponents(defined: Map[StyleName, StateStyles], name: StyleName): StateStyles =
+    name.lineage.foldLeft(StateStyles.Empty)((merged, step) => defined.get(step).fold(merged)(merged.patch))
 
   // The three shared code palettes are declared before the themes that name them: `object` members initialise top to
   // bottom, so a `val Light` that read a `LightSyntax` declared below it would capture `null`.

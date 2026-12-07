@@ -15,12 +15,14 @@ final case class BigText(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      var x = area.x
-      content.foreach { char =>
-        val glyph = BigText.Font.getOrElse(char.toUpper, BigText.Blank)
+      var x     = area.x
+      var index = 0
+      while index < content.length do
+        val codePoint = content.codePointAt(index)
+        index += Character.charCount(codePoint)
+        val glyph     = BigText.glyphFor(codePoint)
         if x + BigText.GlyphWidth <= area.right then drawGlyph(buffer, area, x, glyph)
         x += BigText.GlyphWidth + 1
-      }
 
   /** Paints one glyph's `#` pixels at column `x`, clipped to the area's rows. */
   private def drawGlyph(buffer: Buffer, area: Rect, x: Int, glyph: Vector[String]): Unit =
@@ -36,8 +38,9 @@ final case class BigText(
     * room than that.
     */
   override def widthAt(height: Int): Option[Int] =
-    val _ = height
-    Some(if content.isEmpty then 0 else content.length * (BigText.GlyphWidth + 1) - 1)
+    val _      = height
+    val glyphs = content.codePointCount(0, content.length)
+    Some(if glyphs == 0 then 0 else glyphs * (BigText.GlyphWidth + 1) - 1)
 
   /** A [[BigText]] line is exactly [[BigText.GlyphHeight]] rows tall, whatever width it is given. */
   override def heightAt(width: Int): Option[Int] =
@@ -53,6 +56,11 @@ object BigText:
   val GlyphHeight: Int = 5
 
   private[widgets] val Blank: Vector[String] = Vector("...", "...", "...", "...", "...")
+
+  /** One font glyph per code point. A supplementary character is one unknown glyph, not one per UTF-16 surrogate. */
+  private def glyphFor(codePoint: Int): Vector[String] =
+    val upper = Character.toUpperCase(codePoint)
+    if Character.isBmpCodePoint(upper) then Font.getOrElse(upper.toChar, Blank) else Blank
 
   private[widgets] val Font: Map[Char, Vector[String]] = Map(
     ' ' -> Blank,

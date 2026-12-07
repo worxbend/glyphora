@@ -60,7 +60,8 @@ trait Codec[A]:
 
   /** This codec at `current`, reading the older versions `migrate` covers: each case maps an older version to how its
     * text is read into an `A`, usually [[Codec.readAs]] over the codec of the type as it was then. Writes stay this
-    * codec's; a version neither `current` nor in `migrate` decodes as a `Left`.
+    * codec's. A version neither `current` nor in `migrate` is read by the wrapped codec when that codec can, so a
+    * second [[versioned]] keeps the older migrations; a miss there is still a `Left` naming this codec's version.
     */
   final def versioned(current: Int)(migrate: PartialFunction[Int, Codec.Reader => Either[String, A]]): Codec[A] =
     val underlying = this
@@ -69,7 +70,12 @@ trait Codec[A]:
       def write(value: A, out: StringBuilder): Unit                             = underlying.write(value, out)
       def read(in: Codec.Reader): Either[String, A]                             = underlying.read(in)
       override def readVersion(older: Int, in: Codec.Reader): Either[String, A] =
-        migrate.lift(older).fold(super.readVersion(older, in))(_(in))
+        migrate.lift(older) match
+          case Some(read) => read(in)
+          case None       =>
+            underlying.readVersion(older, in) match
+              case hit @ Right(_) => hit
+              case Left(_)        => super.readVersion(older, in)
 
   /** The whole text form of `value`, behind its version tag. */
   final def encode(value: A): String =

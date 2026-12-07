@@ -1,5 +1,7 @@
 package io.worxbend.tui.core
 
+import scala.concurrent.duration.*
+
 import org.scalatest.funsuite.AnyFunSuite
 
 final class MotionSpec extends AnyFunSuite:
@@ -30,6 +32,20 @@ final class MotionSpec extends AnyFunSuite:
     val backPeak = (1 to 99).map(i => Easing.BackOut(i / 100.0)).max
     assert(backPeak > 1.0) // BackOut overshoots past the target before settling
     assert(math.abs(Easing.BackOut(1.0) - 1.0) < 1e-6)
+
+  test("a non-positive tween duration is already at its target"):
+    val zero     = Tween(2.0, 9.0, Duration.Zero)
+    assert(zero.at(0.nanos) == 9.0)
+    assert(zero.at(1.second) == 9.0)
+    val negative = 1.millis - 2.millis
+    assert(negative < Duration.Zero)
+    assert(Tween(2.0, 9.0, negative).at(0.nanos) == 9.0)
+
+  test("a positive tween duration still eases across the interval"):
+    val tween = Tween(0.0, 10.0, 1.second, Easing.Linear)
+    assert(tween.at(0.nanos) == 0.0)
+    assert(tween.at(500.millis) == 5.0)
+    assert(tween.at(1.second) == 10.0)
 
   test("a spring converges on its target and reports settled"):
     val spring = Spring(frequency = 8.0, damping = 1.0)

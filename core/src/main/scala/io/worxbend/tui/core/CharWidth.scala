@@ -231,12 +231,13 @@ object CharWidth:
           var done = false
           while !done && pending.hasNext do
             val cp = pending.head
-            // Consume the joiner before peeking across the next fragment. Only emoji join; a stray ZWJ still
-            // attaches as a format continuation, but cannot pull an ordinary following character into this cell.
+            // Consume the joiner before peeking across the next fragment. Only a real emoji base joins; a stray
+            // ZWJ still attaches as a format continuation, but cannot pull the next character into this cell.
+            // `isEmojiCapable` is too wide here: it is every So/Sm from U+2000 up, plus every keycap base, so a
+            // box-drawing character, an arrow, or a bare digit would swallow the following emoji and drop its columns.
             if cp == ZeroWidthJoiner then
               cluster.appendCodePoint(pending.next())
-              if isEmojiCapable(first) && pending.hasNext && isEmojiCapable(pending.head) then
-                cluster.appendCodePoint(pending.next())
+              if pending.hasNext && zwjJoins(first, cluster, pending.head) then cluster.appendCodePoint(pending.next())
             else if isClusterContinuation(cp) then cluster.appendCodePoint(pending.next())
             else done = true
         cluster.toString
@@ -325,6 +326,19 @@ object CharWidth:
   private def isKeycapBase(cp: Int): Boolean =
     (cp >= 0x30 && cp <= 0x39) || cp == 0x23 || cp == 0x2a
 
+  /** Whether a ZWJ may pull `next` into the cluster that started at `base`.
+    *
+    * The base has to be a real emoji: the emoji planes, an extended pictograph (the legacy dingbats and symbols, so
+    * heart-on-fire stays one cluster), or a keycap that has already taken VS16. A box, an arrow, or a bare digit is not
+    * one of those, and the emoji after the joiner keeps the columns it actually occupies.
+    */
+  private def zwjJoins(base: Int, cluster: java.lang.StringBuilder, next: Int): Boolean =
+    isZwjBase(base, cluster) && isEmojiCapable(next)
+
+  private def isZwjBase(base: Int, cluster: java.lang.StringBuilder): Boolean =
+    (base >= 0x1f000 && base <= 0x1faff) || Character.isExtendedPictographic(base) ||
+      (isKeycapBase(base) && containsCodePoint(cluster, EmojiPresentationSelector))
+
   private def secondCodePointIsRegionalIndicator(cluster: String, base: Int): Boolean =
     val next = Character.charCount(base)
     next < cluster.length && isRegionalIndicator(cluster.codePointAt(next))
@@ -351,11 +365,11 @@ object CharWidth:
   private def isRegionalIndicator(cp: Int): Boolean =
     cp >= 0x1f1e6 && cp <= 0x1f1ff
 
-  private def containsCodePoint(text: String, target: Int): Boolean =
+  private def containsCodePoint(text: CharSequence, target: Int): Boolean =
     var index = 0
     var found = false
     while !found && index < text.length do
-      val cp = text.codePointAt(index)
+      val cp = Character.codePointAt(text, index)
       found = cp == target
       index += Character.charCount(cp)
     found

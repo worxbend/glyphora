@@ -78,7 +78,8 @@ object RgbaImage:
     RgbaImage(width, height, bytes)
 
   /** An opaque image from rows of colours — the shape the half-block `Image` widget takes. Ragged rows are padded with
-    * black; `Left` when there are no pixels at all.
+    * black; `Left` when there are no pixels at all. Channels outside `0..255` are clamped on the way in, the same way
+    * [[Color.approximateRgb]] reads an unchecked [[Color.Rgb]], so the stored pixel matches every other reader.
     */
   def fromColors(rows: Seq[Seq[Color.Rgb]]): Either[String, RgbaImage] =
     val width = rows.map(_.size).maxOption.getOrElse(0)
@@ -86,6 +87,8 @@ object RgbaImage:
     else
       Right(tabulate(width, rows.size) { (x, y) =>
         rows(y).lift(x) match
-          case Some(Color.Rgb(r, g, b)) => 0xff000000 | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff)
-          case None                     => 0xff000000
+          case Some(color) =>
+            val (r, g, b) = Color.approximateRgb(color)
+            0xff000000 | (r << 16) | (g << 8) | b
+          case None        => 0xff000000
       })

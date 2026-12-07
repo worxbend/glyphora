@@ -70,6 +70,26 @@ final class BufferSpec extends AnyFunSuite:
     buf.setString(2, 0, "你", Style.Default)
     assert(buf.get(2, 0) == Cell.Empty)
 
+  test("a wide cluster anchored one column left of the buffer blanks its in-buffer half"):
+    // the anchor fails `area.contains`, but the cursor still spends both columns. Leaving column 0 as "W" would
+    // show a glyph the write has already passed, one column left of "a".
+    val style = Style.Default.withBg(Color.Blue)
+    val buf   = buffer(4, 1)
+    buf.setString(0, 0, "Wxyz", Style.Default)
+    buf.setString(-1, 0, "你ab", style)
+    assert(buf.get(0, 0) == Cell(" ", style))
+    assert(!buf.isContinuation(0, 0))
+    assert(buf.get(1, 0) == Cell("a", style))
+    assert(buf.get(2, 0) == Cell("b", style))
+    assert(buf.get(3, 0) == Cell("z", Style.Default))
+
+    val offset = Buffer(Rect(10, 2, 4, 1))
+    offset.setString(10, 2, "Wxyz", Style.Default)
+    offset.setString(9, 2, "你a", style)
+    assert(offset.get(10, 2) == Cell(" ", style))
+    assert(offset.get(11, 2) == Cell("a", style))
+    assert(offset.get(12, 2).symbol == "y")
+
   test("setString clips text past the right edge"):
     val buf = buffer(3, 1)
     buf.setString(0, 0, "abcdef", Style.Default)
@@ -553,6 +573,17 @@ final class BufferSpec extends AnyFunSuite:
     buf.fill(Rect(1, 0, 3, 1), Cell.Empty)
     assert(buf.get(0, 0) == Cell.Empty)
     assert(!buf.isContinuation(1, 0))
+
+  test("a wide cluster whose columns do not fit in an Int is dropped instead of wrapping the cursor"):
+    // the buffer is one legal cell at the last Int column. `column + width` wraps to a negative Int and used to
+    // pass the fit check, store a styled blank, and return a wrapped count.
+    val x       = Int.MaxValue - 1
+    val buf     = Buffer(Rect(x, 0, 1, 1))
+    val written = buf.setString(x, 0, "你", Style.Default, 2)
+    assert(written == 0)
+    assert(buf.get(x, 0) == Cell.Empty)
+    assert(buf.setString(x, 0, "a", Style.Default, 1) == 1)
+    assert(buf.get(x, 0).symbol == "a")
 
   test("setString accepts a column budget too large to add to x without overflowing"):
     // Int.MaxValue is the natural spelling for "no column limit" (LayoutSolver already uses it for an uncapped

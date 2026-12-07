@@ -106,7 +106,9 @@ final case class AnimatedText(
         if distance == 0 then highlightStyle
         else if distance > 0 && distance <= AnimatedText.ShimmerTail then highlightStyle.dim
         else style
-      val glyph     = if distance == 0 && CharWidth.of(sparkle) > 0 then sparkle else cluster
+      // a narrower sparkle would advance `ClusterRow.put` by its own width and pull the rest of the line left
+      val glyph     =
+        if distance == 0 && CharWidth.of(sparkle) == ClusterRow.renderedWidth(cluster) then sparkle else cluster
       x = ClusterRow.put(buffer, x, area.y, glyph, cellStyle, area.right)
 
   private def renderBounce(area: Rect, buffer: Buffer, trail: Int, cycles: Double): Unit =

@@ -87,11 +87,13 @@ final class LayoutSpacerSpec extends AnyFunSuite:
     assert(spacerExtents(layout, Rect(0, 0, 11, 1)) == Seq(2, 1, 1, 1))
 
   test("Flex.SpaceAround gives each segment a half-gap on either side"):
-    // 10 cells, 6 used, 4 free split into six halves (0,1,1,1,1,0 by earliest-slot remainder): ends get one half,
-    // each inner gap gets two adjacent halves
+    // 10 cells, 6 used, 4 free split into six halves (1,1,1,1,0,0 by earliest-slot remainder): the last edge is empty
+    // and the first inner gap takes two spare halves.
     val layout = Layout(Direction.Horizontal, Seq(2, 2, 2).map(Constraint.Length.apply), flex = Flex.SpaceAround)
     assert(spacerExtents(layout, Rect(0, 0, 10, 1)).sum == 4)
     assert(spacerExtents(layout, Rect(0, 0, 10, 1)) == Seq(1, 2, 1, 0))
+    // 12 cells, 6 free, one cell per half-slot: each inner gap is the two halves that meet there, so twice an edge
+    assert(spacerExtents(layout, Rect(0, 0, 12, 1)) == Seq(1, 2, 2, 1))
 
   test("constraints that overrun the area report only gaps that are really on screen"):
     // three 6-wide segments and two 2-cell gaps demand 22 cells in an 8-cell area. The solver gives the first segment

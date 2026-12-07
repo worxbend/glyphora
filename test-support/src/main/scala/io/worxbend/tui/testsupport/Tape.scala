@@ -91,8 +91,12 @@ object Tape:
     command match
       case "Type"       =>
         quoted(argument).toRight("Type takes a double-quoted string: Type \"text\"").map(TapeCommand.Type(_))
-      case "Enter"      => Right(TapeCommand.Key("enter"))
-      case "Tab"        => Right(TapeCommand.Key("tab"))
+      case "Enter"      =>
+        if argument.isEmpty then Right(TapeCommand.Key("enter"))
+        else Left(s"Enter takes no argument, not '$argument'")
+      case "Tab"        =>
+        if argument.isEmpty then Right(TapeCommand.Key("tab"))
+        else Left(s"Tab takes no argument, not '$argument'")
       case "Key"        =>
         KeyEvent
           .parse(argument)
@@ -144,8 +148,9 @@ object Tape:
     val matcher = SleepSpec.matcher(text)
     Option.when(matcher.matches()) {
       val amount = BigDecimal(matcher.group(1))
-      val millis = if matcher.group(2) == "s" then amount * 1000 else amount
-      TapeCommand.Sleep(millis.toLong.millis)
+      // `toLong` on the millisecond count drops a fraction, so 2.9ms becomes 2ms and 0.5ms becomes zero
+      val nanos  = if matcher.group(2) == "s" then amount * 1000000000L else amount * 1000000L
+      TapeCommand.Sleep(nanos.toLong.nanos)
     }
 
   /** Performs `tape` against the app `app` starts over the backend it is handed, writing `<name>.cast` and every

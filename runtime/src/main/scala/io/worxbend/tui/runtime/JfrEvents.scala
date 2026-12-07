@@ -88,7 +88,11 @@ object JfrEvents:
     * Only computed while a recording has `FrameDrawn` enabled.
     */
   private[runtime] def dirtyCells(previous: Option[Buffer], next: Buffer): Int =
-    previous.filter(_.area == next.area).getOrElse(Buffer(next.area)).diff(next).size
+    val base = previous.filter(_.area == next.area).getOrElse(Buffer(next.area))
+    // `diff(next).size` builds a tuple per changed cell only to count them; the visitor walk does not
+    var n    = 0
+    base.diff(next, (_, _, _) => n += 1)
+    n
 
 /** One composed and flushed frame. Its duration spans composition and the backend draw — the two phases [[FrameTiming]]
   * reports as `compositionNanos` and `drawNanos`.

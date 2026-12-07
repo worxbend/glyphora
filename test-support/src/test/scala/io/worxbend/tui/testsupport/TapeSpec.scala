@@ -52,6 +52,18 @@ final class TapeSpec extends AnyFunSuite:
     assert(Tape.parse("Screenshot a/b").left.exists(_.contains("Screenshot")))
     assert(Tape.parse("Set Width zero").left.exists(_.contains("Set Width")))
     assert(Tape.parse("Wait hi").left.exists(_.contains("/regex/")))
+    assert(Tape.parse("Enter now") == Left("line 1: Enter takes no argument, not 'now'"))
+    assert(Tape.parse("Tab later") == Left("line 1: Tab takes no argument, not 'later'"))
+
+  test("Sleep keeps a fractional millisecond"):
+    def nanos(script: String): Long =
+      Tape.parse(script).fold(problem => fail(problem), _.commands.head) match
+        case TapeCommand.Sleep(duration) => duration.toNanos
+        case other                       => fail(s"expected a Sleep, got $other")
+    assert(nanos("Sleep 2.9ms") == 2900000L)
+    assert(nanos("Sleep 0.5ms") == 500000L)
+    assert(nanos("Sleep 500ms") == 500.millis.toNanos)
+    assert(nanos("Sleep 1.5s") == 1500.millis.toNanos)
 
   /** An app that paints what has been typed so far on its first row and quits on Escape. */
   private def echo(backend: HeadlessBackend): Either[RunnerError, Unit] =

@@ -238,12 +238,13 @@ final case class ColorPicker(
       if mode == ColorPickerMode.Rgb then renderFields(area, buffer, state)
 
   /** The RGB field drawn at `x`, `y` when the picker is rendered into `area` — `None` in [[ColorPickerMode.Palette]],
-    * and for any cell that is not on one of the three field rows right of the grid. A click goes through this.
+    * outside `area`, and for any cell that is not on one of the three field rows right of the grid. A click goes
+    * through this.
     */
   def channelAt(area: Rect, x: Int, y: Int): Option[ColorChannel] =
     val fieldX = area.x + gridWidth + ColorPicker.FieldGap
     val inside = mode == ColorPickerMode.Rgb && x >= fieldX && x < math.min(area.right, fieldX + ColorPicker.FieldWidth)
-    ColorChannel.values.lift(y - area.y).filter(_ => inside && y >= area.y)
+    ColorChannel.values.lift(y - area.y).filter(_ => inside && y >= area.y && y < area.bottom)
 
   private def gridWidth: Int = ColorPicker.Grid.map(_.size).max * ColorPicker.SwatchWidth
 

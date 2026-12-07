@@ -188,6 +188,20 @@ final class CharWidthSpec extends AnyFunSuite:
     assert(CharWidth.graphemeClusters(heartOnFire).size == 1)
     assert(CharWidth.of(heartOnFire) == 2)
 
+  test("a ZWJ does not fold an emoji into a box, an arrow, or a bare digit"):
+    // those bases pass `isEmojiCapable` (So/Sm from U+2000, or a keycap base) and used to swallow the emoji, so the
+    // cluster was only as wide as the base and the text after it shifted left
+    val fire   = "🔥"
+    assert(CharWidth.graphemeClusters("\u2500" + ZeroWidthJoiner + fire + "X").toSeq.size == 3)
+    assert(CharWidth.of("\u2500" + ZeroWidthJoiner + fire + "X") == 4)
+    assert(CharWidth.graphemeClusters("\u2190" + ZeroWidthJoiner + fire).toSeq.size == 2)
+    assert(CharWidth.of("\u2190" + ZeroWidthJoiner + fire) == 3)
+    assert(CharWidth.graphemeClusters("4" + ZeroWidthJoiner + fire).toSeq.size == 2)
+    assert(CharWidth.of("4" + ZeroWidthJoiner + fire) == 3)
+    val keycap = "4" + EmojiPresentationSelector + ZeroWidthJoiner + fire
+    assert(CharWidth.graphemeClusters(keycap).toSeq.size == 1)
+    assert(CharWidth.of(keycap) == 2)
+
   test("clusterCount agrees with the general path on its ASCII fast path"):
     // clusterCount carries its own copy of the printable-ASCII shortcut, so it needs the same guard `of` has
     assert(CharWidth.clusterCount("abc") == 3)

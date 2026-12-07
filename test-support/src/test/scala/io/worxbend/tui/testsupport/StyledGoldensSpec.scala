@@ -61,6 +61,22 @@ final class StyledGoldensSpec extends AnyFunSuite:
       GoldenFrames.assertMatchesStyledText("hand-edited", source, BufferExport.ansi(source) + "\n", directory)
     }
 
+  test("a named underline colour is not outlined when its ANSI matches"):
+    def frame(tail: String): Buffer =
+      val buffer = Buffer(Rect(0, 0, 4, 1))
+      buffer.setString(0, 0, "ab", Style.Default.withUnderlineColor(Color.Green))
+      buffer.setString(2, 0, tail, Style.Default)
+      buffer
+    val expected                    = frame("cd")
+    val actual                      = frame("xy")
+    TempWorkspace.withWorkspace("glyphora-styled") { directory =>
+      val _    = intercept[AssertionError] {
+        GoldenFrames.assertMatchesStyledText("underline-loss", actual, BufferExport.ansi(expected), directory)
+      }
+      val html = Files.readString(directory.resolve("underline-loss.diff.html"))
+      assert(html.contains("2 of 4 cells differ"))
+    }
+
   test("text mismatches preserve exact diagnostics and cell report counts"):
     val expected = styledFrame("ab")
     val actual   = styledFrame("xy")
