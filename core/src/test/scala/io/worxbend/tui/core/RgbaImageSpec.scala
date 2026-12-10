@@ -13,3 +13,7 @@ final class RgbaImageSpec extends AnyFunSuite:
     val intact = RgbaImage.fromColors(Seq(Seq(Color.Rgb(1, 2, 3)))).toOption.get
     assert(intact.color(0, 0) == Color.Rgb(1, 2, 3))
     assert(intact.copyRgbaBytes.toSeq == Seq(1, 2, 3, 255.toByte))
+
+  test("tabulate rejects a size whose byte count overflows an Int, naming the size"):
+    val error = intercept[IllegalArgumentException](RgbaImage.tabulate(40000, 40000)((_, _) => 0))
+    assert(error.getMessage.contains("40000x40000"))

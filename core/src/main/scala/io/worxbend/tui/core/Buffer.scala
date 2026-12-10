@@ -114,8 +114,9 @@ final class Buffer(val area: Rect):
   private def setMeasured(x: Int, y: Int, cell: Cell, width: Int): Unit =
     if area.contains(x, y) then
       val index = indexOf(x, y)
-      // the column was the right half of a wide grapheme, which can no longer draw across a column this write claims
-      if continuations(index) then cells(index - 1) = Cell.Empty
+      // the column was the right half of a wide grapheme, which can no longer draw across a column this write claims;
+      // its left half becomes a blank in the glyph's own style, so the cut does not punch a default-coloured hole
+      if continuations(index) then cells(index - 1) = Cell(" ", cells(index - 1).style)
       // an empty symbol is the blank `Cell.isBlank` says it is, spelled as the one-column space a terminal can be handed
       if cell.symbol.isEmpty then write(index, x, Cell(" ", cell.style), 1)
       else write(index, x, cell, width)
@@ -141,13 +142,16 @@ final class Buffer(val area: Rect):
       if x + 2 < area.right && continuations(index + 2) then releaseContinuation(index + 2)
       claimContinuation(index + 1)
 
-  /** Gives up the continuation flag at `index`, blanking the cell with it.
+  /** Gives up the continuation flag at `index`, blanking the cell in the style of its owner at `index - 1`.
     *
-    * A flagged cell only ever holds [[Cell.Empty]], so this can never destroy content. Leaving a stale flag set would
-    * make [[diff]] suppress a column the frame has already blanked.
+    * A flagged cell only ever holds [[Cell.Empty]], so this can never destroy content. The freed column takes the
+    * owner's style — the rule [[blit]] follows for a cut half — so a wide glyph replaced inside a coloured panel does
+    * not leave a default-coloured hole. A flagged index is never a row's first column, and every caller releases before
+    * it overwrites the owner. Leaving a stale flag set would make [[diff]] suppress a column the frame has already
+    * blanked.
     */
   private def releaseContinuation(index: Int): Unit =
-    cells(index) = Cell.Empty
+    cells(index) = Cell(" ", cells(index - 1).style)
     continuations(index) = false
 
   /** Reserves `index` as the second column of the two-column grapheme to its left.

@@ -264,7 +264,7 @@ final class Style private (
         ++ clearedModifiers.builderNames.map(name => s"not${name.updated(0, name.charAt(0).toUpper)}")
         ++ Option.when(underlineStyle != UnderlineStyle.None)(s"withUnderlineStyle(UnderlineStyle.$underlineStyle)")
         ++ underlineColor.map(color => s"withUnderlineColor(${color.asSource})")
-        ++ link.map(url => s"withLink(${Style.quote(url)})")
+        ++ link.map(url => s"withLink(${StyleSyntax.quote(url)})")
     calls.foldLeft("Style.Default")((expression, call) => s"$expression.$call")
 
 object Style:
@@ -358,13 +358,3 @@ object Style:
     */
   def render(style: Style): String =
     StyleSyntax.render(style)
-
-  /** `value` as a Scala string literal, with the two characters that would break out of one escaped, so a link
-    * containing a quote or a backslash still pastes back as the same string.
-    */
-  private def quote(value: String): String =
-    val escaped = value.flatMap:
-      case '\\'  => "\\\\"
-      case '"'   => "\\\""
-      case other => other.toString
-    "\"" + escaped + "\""

@@ -167,3 +167,15 @@ final class BufferExportSpec extends AnyFunSuite:
     // the <pre> block alone is well-formed XML: every span and anchor is closed, every glyph escaped
     val pre       = html.slice(html.indexOf("<pre"), html.indexOf("</pre>") + "</pre>".length)
     assert(parse(pre).getDocumentElement.getTagName == "pre")
+
+  test("a Reset background in the options paints the default background, not the foreground"):
+    val html = BufferExport.html(frame(), ExportOptions(background = Color.Reset))
+    assert(html.contains("""<pre style="background:#1e1e1e;color:#d4d4d4;"""))
+
+  test("a Reset foreground in the options paints the default foreground"):
+    val html = BufferExport.html(frame(), ExportOptions(foreground = Color.Reset))
+    assert(html.contains("""<pre style="background:#1e1e1e;color:#d4d4d4;"""))
+
+  test("a Reset background in the options fills the SVG backdrop with the default background"):
+    val svg = BufferExport.svg(frame(), ExportOptions(background = Color.Reset))
+    assert(svg.contains("""<rect width="100%" height="100%" fill="#1e1e1e"/>"""))

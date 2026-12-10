@@ -72,7 +72,10 @@ private[core] object StyleSyntax:
       if started then words += word.result()
       error.toLeft(words.result())
 
-  private def quote(text: String): String =
+  /** `text` as a double-quoted literal that both [[Style.parse]] and Scala read back as `text`: backslash, quote and
+    * the line-breaking controls are escaped, so a link holding any of them survives `render` and `Style.asSource`.
+    */
+  private[core] def quote(text: String): String =
     "\"" + text.flatMap {
       case '\\' => "\\\\"
       case '"'  => "\\\""

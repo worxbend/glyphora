@@ -623,3 +623,17 @@ final class BufferSpec extends AnyFunSuite:
     val red = Style.Default.withBg(Color.Red)
     buf.fill(Rect(0, 0, 3, 1), Cell("", red))
     assert((0 until 3).forall(x => buf.get(x, 0) == Cell(" ", red)))
+
+  test("overwriting the right half of a wide grapheme blanks its left half in the grapheme's own style"):
+    val buf = buffer(4, 1)
+    val red = Style.Default.withBg(Color.Red)
+    buf.setString(0, 0, "漢", red)
+    buf.set(1, 0, Cell("x", red))
+    assert(buf.get(0, 0) == Cell(" ", red))
+
+  test("overwriting a wide grapheme with a narrow one blanks the freed column in the grapheme's own style"):
+    val buf = buffer(4, 1)
+    val red = Style.Default.withBg(Color.Red)
+    buf.setString(0, 0, "漢", red)
+    buf.set(0, 0, Cell("a", red))
+    assert(buf.get(1, 0) == Cell(" ", red))

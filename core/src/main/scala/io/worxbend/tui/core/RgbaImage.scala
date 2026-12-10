@@ -47,6 +47,9 @@ final class RgbaImage private (val width: Int, val height: Int, private val byte
 
 object RgbaImage:
 
+  /** The largest byte array a JVM reliably allocates: a few words under `Int.MaxValue` are reserved for its header. */
+  private val MaxBytes: Long = Int.MaxValue - 8
+
   /** An image over `rgba`, which must hold exactly `width * height * 4` bytes; `Left` names what is wrong otherwise. */
   def fromRgba(width: Int, height: Int, rgba: IArray[Byte]): Either[String, RgbaImage] =
     if width <= 0 || height <= 0 then Left(s"an image needs a positive size, not ${width}x$height")
@@ -58,10 +61,15 @@ object RgbaImage:
     * `java.awt.image.BufferedImage.getRGB`, so a decoded picture converts without reshuffling bytes.
     *
     * @throws IllegalArgumentException
-    *   if either dimension is not positive — a programmer error, not a condition to recover from.
+    *   if either dimension is not positive, or the image needs more bytes than one array can hold — a programmer error,
+    *   not a condition to recover from.
     */
   def tabulate(width: Int, height: Int)(pixel: (Int, Int) => Int): RgbaImage =
     require(width > 0 && height > 0, s"an image needs a positive size, not ${width}x$height")
+    require(
+      width.toLong * height * 4 <= MaxBytes,
+      s"an image of ${width}x$height is too large: ${width.toLong * height * 4} bytes",
+    )
     val bytes = new Array[Byte](width * height * 4)
     var y     = 0
     while y < height do

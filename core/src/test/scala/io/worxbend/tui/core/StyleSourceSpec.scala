@@ -76,6 +76,9 @@ final class StyleSourceSpec extends AnyFunSuite:
     assert(style.asSource == """Style.Default.withLink("https://example.com/a\"b\\c")""")
     assert(Style.Default.withLink("""https://example.com/a"b\c""") == style)
 
+  test("a link containing a line break is escaped so the source stays a single-line literal"):
+    assert(Style.Default.withLink("a\nb").asSource == "Style.Default.withLink(\"a\\nb\")")
+
   test("two equal styles built in different orders print identically"):
     // this is the property that makes the output pasteable: the text is a function of the value, not of the chain
     assert(Style.Default.bold.italic.asSource == Style.Default.italic.bold.asSource)

@@ -17,8 +17,8 @@ final case class ExportOptions(
     cellWidth: Int = 9,
     cellHeight: Int = 18,
     palette: ExportPalette = ExportPalette.Default,
-    foreground: Color = Color.Rgb(0xd4, 0xd4, 0xd4),
-    background: Color = Color.Rgb(0x1e, 0x1e, 0x1e),
+    foreground: Color = ExportOptions.DefaultForeground,
+    background: Color = ExportOptions.DefaultBackground,
     title: String = "",
     ansiColors: AnsiColors = AnsiColors.TrueColor,
 )
@@ -27,6 +27,12 @@ object ExportOptions:
 
   /** A monospace stack that falls back gracefully: the browser picks the first installed face. */
   val DefaultFont: String = "'JetBrains Mono', 'Fira Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+
+  /** The text colour of a bare `ExportOptions()`, and what a `foreground` of `Color.Reset` falls back to. */
+  private[core] val DefaultForeground: Color = Color.Rgb(0xd4, 0xd4, 0xd4)
+
+  /** The page colour of a bare `ExportOptions()`, and what a `background` of `Color.Reset` falls back to. */
+  private[core] val DefaultBackground: Color = Color.Rgb(0x1e, 0x1e, 0x1e)
 
 /** Pure renderings of a [[Buffer]] into files a person can open without a terminal: an SVG picture, an HTML page and an
   * ANSI text dump.
@@ -60,7 +66,7 @@ object BufferExport:
     out ++= s""" font-family="${escapeXml(options.font)}" font-size="$fontSize">"""
     out += '\n'
     if options.title.nonEmpty then out ++= s"  <title>${escapeXml(options.title)}</title>\n"
-    out ++= s"""  <rect width="100%" height="100%" fill="${hex(resolve(options, options.background))}"/>"""
+    out ++= s"""  <rect width="100%" height="100%" fill="${hex(resolveBackground(options))}"/>"""
     out += '\n'
     val runs       = segments(buffer)
     val background = runs.flatMap { run =>
@@ -110,8 +116,8 @@ object BufferExport:
     out ++= "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n"
     if options.title.nonEmpty then out ++= s"<title>${escapeXml(options.title)}</title>\n"
     out ++= "</head>\n<body>\n"
-    out ++= s"""<pre style="background:${hex(resolve(options, options.background))};"""
-    out ++= s"""color:${hex(resolve(options, options.foreground))};font-family:${escapeXml(options.font)};"""
+    out ++= s"""<pre style="background:${hex(resolveBackground(options))};"""
+    out ++= s"""color:${hex(resolveForeground(options))};font-family:${escapeXml(options.font)};"""
     out ++= s"""line-height:1.2;padding:1em;margin:0">"""
     var y   = buffer.area.y
     segments(buffer).foreach { run =>
@@ -311,10 +317,10 @@ object BufferExport:
   private object Painted:
     def apply(style: Style, options: ExportOptions): Painted =
       val fg         =
-        style.fg.filter(_ != Color.Reset).map(options.palette.rgb).getOrElse(resolve(options, options.foreground))
+        style.fg.filter(_ != Color.Reset).map(options.palette.rgb).getOrElse(resolveForeground(options))
       val bg         = style.bg.filter(_ != Color.Reset).map(options.palette.rgb)
       val reversed   = style.modifiers.hasAny(Modifiers.Reverse)
-      val foreground = if reversed then bg.getOrElse(resolve(options, options.background)) else fg
+      val foreground = if reversed then bg.getOrElse(resolveBackground(options)) else fg
       val background = if reversed then Some(fg) else bg
       val lines      = Seq(
         Option.when(style.modifiers.hasAny(Modifiers.Underline) || style.underlineStyle != UnderlineStyle.None)(
@@ -332,9 +338,16 @@ object BufferExport:
         decoration = Option.when(lines.nonEmpty)(lines.mkString(" ")),
       )
 
-  /** `Color.Reset` stands for the export's own default, which the palette never sees. */
-  private def resolve(options: ExportOptions, color: Color): Rgb =
-    if color == Color.Reset then options.palette.rgb(options.foreground) else options.palette.rgb(color)
+  /** The export's text colour. A `Color.Reset` there means the default foreground, which the palette never sees. */
+  private def resolveForeground(options: ExportOptions): Rgb =
+    resolveRole(options, options.foreground, ExportOptions.DefaultForeground)
+
+  /** The export's page colour. A `Color.Reset` there means the default background, never the foreground. */
+  private def resolveBackground(options: ExportOptions): Rgb =
+    resolveRole(options, options.background, ExportOptions.DefaultBackground)
+
+  private def resolveRole(options: ExportOptions, color: Color, fallback: Color): Rgb =
+    options.palette.rgb(if color == Color.Reset then fallback else color)
 
   private def hex(rgb: Rgb): String =
     f"#${rgb.r}%02x${rgb.g}%02x${rgb.b}%02x"

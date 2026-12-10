@@ -32,7 +32,7 @@ object KeySpecLiteral:
     import q.reflect.report
     (sc.value, args) match
       case (Some(context), Varargs(Seq())) =>
-        val spec = context.parts.mkString
+        val spec = processEscapes(context.parts.mkString, sc)
         KeyEvent.parse(spec) match
           case Right(event)  => encode(event)
           case Left(problem) => report.errorAndAbort(s"bad key spec \"$spec\": $problem", sc)
@@ -44,6 +44,13 @@ object KeySpecLiteral:
         )
       case (None, _)                       =>
         report.errorAndAbort("a key spec must be a string literal", sc)
+
+  /** `part` with its string escapes applied, so `key"ctrl+\\"` names the backslash key as `"ctrl+\\"` does. */
+  private def processEscapes(part: String, sc: Expr[StringContext])(using q: Quotes): String =
+    try StringContext.processEscapes(part)
+    catch
+      case e: StringContext.InvalidEscapeException =>
+        q.reflect.report.errorAndAbort(s"bad key spec: ${e.getMessage}", sc)
 
   /** Rebuilds an already-parsed event as code, so the compiled program constructs it rather than parsing a string. */
   private def encode(event: KeyEvent)(using Quotes): Expr[KeyEvent] =

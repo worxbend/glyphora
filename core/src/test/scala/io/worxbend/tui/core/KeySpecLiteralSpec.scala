@@ -19,6 +19,10 @@ final class KeySpecLiteralSpec extends AnyFunSuite:
     assert(key"G" == KeyEvent(KeyCode.Char('G'), KeyModifiers.None))
     assert(key"volumeup" == KeyEvent(KeyCode.Media(MediaKey.RaiseVolume), KeyModifiers.None))
 
+  test("string escapes are processed, so a backslash key can be named"):
+    assert(key"ctrl+\\" == KeyEvent(KeyCode.Char('\\'), KeyModifiers.Ctrl))
+    assert(key"\\" == KeyEvent(KeyCode.Char('\\'), KeyModifiers.None))
+
   test("several modifiers are all carried through"):
     val chord = key"ctrl+alt+shift+delete"
     assert(chord.code == KeyCode.Delete)
