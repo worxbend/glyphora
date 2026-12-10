@@ -21,11 +21,15 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
   * A terminal that does not implement a query never answers, so every read is bounded by a timeout and a silence is
   * reported as "unknown" (`None`, or [[TerminalCapabilities.unknown]] from [[probeCapabilities]]), never as an I/O
   * failure: nothing broke, the terminal simply cannot say.
+  *
+  * `env` is the backend's own environment map, so the probe override is decided by the same map as every other
+  * `GLYPHORA_*` knob rather than by the process environment.
   */
 private[terminal] final class ReplyQueries(
     screenOwnership: AnyRef,
     emit: String => Unit,
     decoder: InputDecoder,
+    env: Map[String, String],
 ):
 
   /** Writes the capability queries and reads what comes back, or skips the round trip entirely.
@@ -36,12 +40,12 @@ private[terminal] final class ReplyQueries(
     * answers nothing at all costs the timeout once, at start-up, and leaves every field unknown — which is exactly
     * today's behaviour, since unknown means "use it".
     *
-    * `GLYPHORA_NO_CAPABILITY_PROBE` set to any non-empty value skips the round trip, for a CI harness or a terminal
-    * where even a short start-up read is unwanted. Skipping is safe by construction: it produces the same unknown value
-    * a silent terminal would.
+    * `GLYPHORA_NO_CAPABILITY_PROBE` set to any non-empty value in `env` ([[EnvironmentOverrides.skipsCapabilityProbe]])
+    * skips the round trip, for a CI harness or a terminal where even a short start-up read is unwanted. Skipping is
+    * safe by construction: it produces the same unknown value a silent terminal would.
     */
   def probeCapabilities(timeout: FiniteDuration): TerminalCapabilities =
-    if sys.env.get("GLYPHORA_NO_CAPABILITY_PROBE").exists(_.nonEmpty) then TerminalCapabilities.unknown
+    if EnvironmentOverrides.skipsCapabilityProbe(env) then TerminalCapabilities.unknown
     else
       // the queries are one critical section, so a Ctrl+Z handover cannot land between the question and the fence;
       // `emit` re-enters the reentrant monitor per query

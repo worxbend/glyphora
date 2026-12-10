@@ -2,8 +2,13 @@ package io.worxbend.tui.terminal
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import scala.collection.mutable.ArrayBuffer
+import scala.concurrent.duration.DurationInt
+
+import io.worxbend.tui.terminal.ScriptedInput.{csi, decoder}
+
 /** The `GLYPHORA_*` switches a user sets when a terminal misreports itself: colour depth, keyboard protocol, mouse mode
-  * and escape delay. Each one only ever narrows what the library would otherwise do.
+  * escape delay and the capability probe. Each one only ever narrows what the library would otherwise do.
   */
 final class EnvironmentOverridesSpec extends AnyFunSuite:
 
@@ -39,3 +44,19 @@ final class EnvironmentOverridesSpec extends AnyFunSuite:
       EnvironmentOverrides.escapeDelayMillis(Map("GLYPHORA_ESCAPE_DELAY" -> "soon")) ==
         InputDecoder.DefaultEscapeTimeoutMillis
     )
+
+  test("GLYPHORA_NO_CAPABILITY_PROBE is read from the given environment, trimmed, and only when non-empty"):
+    assert(EnvironmentOverrides.skipsCapabilityProbe(Map("GLYPHORA_NO_CAPABILITY_PROBE" -> "1")))
+    assert(!EnvironmentOverrides.skipsCapabilityProbe(Map("GLYPHORA_NO_CAPABILITY_PROBE" -> "  ")))
+    assert(!EnvironmentOverrides.skipsCapabilityProbe(Map.empty))
+
+  test("GLYPHORA_NO_CAPABILITY_PROBE in the injected environment writes no query at all"):
+    val written = ArrayBuffer.empty[String]
+    val queries = ReplyQueries(
+      Object(),
+      query => { val _ = written += query },
+      decoder(csi("?62;1;4c")*),
+      Map("GLYPHORA_NO_CAPABILITY_PROBE" -> "1"),
+    )
+    assert(queries.probeCapabilities(2.seconds) == TerminalCapabilities.unknown)
+    assert(written.isEmpty)

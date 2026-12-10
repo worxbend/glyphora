@@ -52,6 +52,7 @@ final class ImageProtocolProbeSpec extends AnyFunSuite:
 
   test("the probe asks the kitty graphics question before the DA1 fence"):
     val queries = scala.collection.mutable.ArrayBuffer.empty[String]
-    val _ = ReplyQueries(Object(), query => { val _ = queries += query }, decoder(Da1*)).probeCapabilities(2.seconds)
+    val _       = ReplyQueries(Object(), query => { val _ = queries += query }, decoder(Da1*), Map.empty)
+      .probeCapabilities(2.seconds)
     assert(queries.contains(KittyGraphics.Query))
     assert(queries.indexOf(KittyGraphics.Query) < queries.indexOf(AnsiSequences.QueryPrimaryDeviceAttributes))

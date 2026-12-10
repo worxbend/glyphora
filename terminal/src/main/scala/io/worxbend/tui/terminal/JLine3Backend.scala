@@ -131,7 +131,7 @@ final class JLine3Backend private (
   private val pump          = EventPump(decoder)
   // `write` is the backend's monitored write, passed the way TitleStack receives it: the collaborators emit through
   // it and so own no writer, no flush and no monitor of their own.
-  private val queries       = ReplyQueries(screenOwnership, sequence => write(sequence), decoder)
+  private val queries       = ReplyQueries(screenOwnership, sequence => write(sequence), decoder, env)
   private val scrollRegions = ScrollRegions(sequence => write(sequence), terminal, baseline)
   private val titleStack    = TitleStack(sequence => Backend.attempt(write(sequence)))
   private val dressing      = TerminalDressing(this)

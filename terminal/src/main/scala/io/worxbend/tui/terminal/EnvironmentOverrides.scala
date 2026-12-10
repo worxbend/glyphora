@@ -13,19 +13,21 @@ import java.util.Locale
   *   - `GLYPHORA_ESCAPE_DELAY` = milliseconds, `1`..`2000` — how long a lone `Esc` waits for the rest of a sequence
   *     before it is reported as the Escape key (50 by default). Raise it over a slow SSH link where arrow keys arrive
   *     as Escape plus letters; lower it if Escape feels sluggish.
+  *   - `GLYPHORA_NO_CAPABILITY_PROBE` = any non-empty value — skips the start-up capability probe, leaving every
+  *     capability unknown, exactly as a terminal that answers nothing would.
   *
-  * Values compare case-insensitively under `Locale.ROOT`; an unrecognised value is ignored, never an error. The others
-  * — `GLYPHORA_ASCII`, `GLYPHORA_NO_CAPABILITY_PROBE` — are read where they act, and all of them are listed on the
-  * troubleshooting page.
+  * Values are trimmed and compare case-insensitively under `Locale.ROOT`; an unrecognised value is ignored, never an
+  * error. `GLYPHORA_ASCII` is read where it acts, and all of them are listed on the troubleshooting page.
   *
   * Pure functions of the environment map they are given; safe from any thread.
   */
 object EnvironmentOverrides:
 
-  val ColorDepthVar: String  = "GLYPHORA_COLOR_DEPTH"
-  val KeyboardVar: String    = "GLYPHORA_KEYBOARD"
-  val MouseVar: String       = "GLYPHORA_MOUSE"
-  val EscapeDelayVar: String = "GLYPHORA_ESCAPE_DELAY"
+  val ColorDepthVar: String        = "GLYPHORA_COLOR_DEPTH"
+  val KeyboardVar: String          = "GLYPHORA_KEYBOARD"
+  val MouseVar: String             = "GLYPHORA_MOUSE"
+  val EscapeDelayVar: String       = "GLYPHORA_ESCAPE_DELAY"
+  val NoCapabilityProbeVar: String = "GLYPHORA_NO_CAPABILITY_PROBE"
 
   private val MaxEscapeDelayMillis: Long = 2000L
 
@@ -60,3 +62,6 @@ object EnvironmentOverrides:
     read(env, EscapeDelayVar)
       .flatMap(_.toLongOption)
       .fold(InputDecoder.DefaultEscapeTimeoutMillis)(millis => math.max(1L, math.min(MaxEscapeDelayMillis, millis)))
+
+  /** Whether `GLYPHORA_NO_CAPABILITY_PROBE` holds a non-empty value (after trimming), skipping the capability probe. */
+  def skipsCapabilityProbe(env: Map[String, String]): Boolean = read(env, NoCapabilityProbeVar).nonEmpty
