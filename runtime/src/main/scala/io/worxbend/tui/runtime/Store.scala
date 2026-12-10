@@ -29,8 +29,9 @@ final class Store[S] private (initial: S, limit: Int)(using SignalEquality[S]):
 
   private val signal: Signal[S] = Signal(initial)
 
-  // most recent first; `past.head` is the state one undo away
-  private var past: List[S]   = Nil
+  // most recent last; `past.last` is the state one undo away. A Vector so a full history drops its oldest entry in
+  // effectively constant time instead of rebuilding the whole list on every dispatch.
+  private var past: Vector[S] = Vector.empty
   private var future: List[S] = Nil
 
   /** The state as a read-only reactive value, for a `Computed` or a view that wants to read it directly. */
@@ -66,13 +67,13 @@ final class Store[S] private (initial: S, limit: Int)(using SignalEquality[S]):
   /** Steps back one state; `false` when there is none (no history configured, or all of it already undone). */
   def undo(): Boolean =
     signal.checkMutation()
-    past match
-      case Nil               => false
-      case previous :: older =>
-        future = signal.peek :: future
-        past = older
-        signal.set(previous)
-        true
+    if past.isEmpty then false
+    else
+      val previous = past.last
+      future = signal.peek :: future
+      past = past.init
+      signal.set(previous)
+      true
 
   /** Steps forward one state undone by [[undo]]; `false` when there is none. */
   def redo(): Boolean =
@@ -80,13 +81,13 @@ final class Store[S] private (initial: S, limit: Int)(using SignalEquality[S]):
     future match
       case Nil           => false
       case next :: newer =>
-        past = signal.peek :: past
+        past = past :+ signal.peek
         future = newer
         signal.set(next)
         true
 
   private def remember(state: S): Unit =
-    if limit > 0 then past = (state :: past).take(limit)
+    if limit > 0 then past = (if past.size >= limit then past.drop(1) else past) :+ state
 
 object Store:
 

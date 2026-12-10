@@ -315,6 +315,23 @@ final class ReactiveSpec extends AnyFunSuite:
     doubled.dispose()
     assert(signal.subscriberCount == 0)
 
+  test("a computed that keeps reading the same signal holds exactly one edge to it across recomputations"):
+    val signal  = Signal(0)
+    val doubled = Computed(signal.get * 2)
+    for n <- 1 to 50 do
+      signal.set(n)
+      assert(doubled.peek == n * 2)
+    assert(signal.subscriberCount == 1)
+
+  test("a computed recomputed many times is still notified by the next set"):
+    val signal  = Signal(0)
+    val doubled = Computed(signal.get * 2)
+    for n <- 1 to 50 do
+      signal.set(n)
+      val _ = doubled.peek
+    signal.set(100)
+    assert(doubled.peek == 200)
+
   test("chained derivations stay transparent to the reading scope"):
     var invalidations = 0
     val scope         = ReactiveScope.onInvalidation(() => invalidations += 1)

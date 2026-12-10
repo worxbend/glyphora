@@ -65,9 +65,9 @@ final class Signal[A] private (initial: A, equality: SignalEquality[A]) extends 
   def peek: A = currentValue
 
   def get(using scope: ReactiveScope): A =
-    // Subscribe validates both connected components before either can be claimed by this read.
+    // Every tracked scope subscribes, and subscribe validates both connected components before either can be claimed by
+    // this read, so no second owner check is needed. An untracked read is a `peek`, which any thread may make.
     scope.track(this)
-    if scope ne ReactiveScope.untracked then ownership.check()
     currentValue
 
   /** Validate before a compound owner (Store) changes its own bookkeeping. */
@@ -96,8 +96,9 @@ object Signal:
 /** A value derived from other reactive values.
   *
   * Lazily cached: `set` on a dependency only marks this stale (cascading to dependents); the thunk re-runs on the next
-  * read. Each recomputation first unsubscribes from the previous dependency set, then re-subscribes to exactly what the
-  * thunk reads this time — the mechanism that makes conditional dependencies correct.
+  * read. Each recomputation subscribes to exactly what the thunk reads this time, then drops every edge from the
+  * previous set that it did not read again — the mechanism that makes conditional dependencies correct, without
+  * churning the edges a recomputation keeps.
   *
   * The dependency graph must be acyclic. A thunk that reads the value it is itself computing — directly, or around a
   * cycle through other computeds — throws `IllegalStateException` on the read that closes the loop, rather than
@@ -113,7 +114,8 @@ object Signal:
   */
 final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A], Subscriber, SubscriberRegistry:
 
-  override private[runtime] def reactiveOwner: Option[ReactiveOwner] = Some(ownership)
+  // a val, not a def: subscribe and unsubscribe read it on every tracked read, and a fresh `Some` per read is garbage
+  override private[runtime] val reactiveOwner: Option[ReactiveOwner] = Some(ownership)
 
   private var cachedValue: A = uninitialized
   private var stale          = true
@@ -121,21 +123,30 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
   // while its own thunk was running
   private var dirtyEpoch     = 0L
   private var recomputing    = false
-  private val dependencies   = mutable.LinkedHashSet[Subscribable]()
+  // Two buffers swapped per recomputation, as in GenerationalScope: `renewed` collects what the running thunk reads,
+  // and only edges in `dependencies` that it did not renew are unsubscribed afterwards.
+  private var dependencies   = mutable.LinkedHashSet[Subscribable]()
+  private var renewed        = mutable.LinkedHashSet[Subscribable]()
 
   override private[runtime] def detached(dependency: Subscribable): Unit =
     val _ = dependencies.remove(dependency)
+    val _ = renewed.remove(dependency)
 
   def peek: A =
     ownership.check()
-    if stale then recompute()
-    cachedValue
+    cachedOrRecomputed()
 
   def get(using scope: ReactiveScope): A =
-    // Subscribe validates both connected components before either can be claimed by this read.
-    scope.track(this)
-    if scope ne ReactiveScope.untracked then ownership.check()
-    peek
+    if scope eq ReactiveScope.untracked then peek
+    else
+      // Every tracked scope subscribes, and subscribe validates both connected components before either can be claimed
+      // by this read, so the owner check `peek` would repeat is already done.
+      scope.track(this)
+      cachedOrRecomputed()
+
+  private def cachedOrRecomputed(): A =
+    if stale then recompute()
+    cachedValue
 
   /** Flags this value dirty and cascades to dependents.
     *
@@ -187,19 +198,29 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
         "Computed value depends on itself: its body read the value it is in the middle of computing, " +
           "directly or through a cycle of other Computed values"
       )
-    dependencies.toSeq.foreach(_.unsubscribe(this))
-    dependencies.clear()
+    renewed.clear()
     val recomputeScope: ReactiveScope = dependency =>
       dependency.subscribe(this)
-      val _ = dependencies.add(dependency)
+      val _ = renewed.add(dependency)
     val epochBefore                   = dirtyEpoch
     recomputing = true
     cachedValue =
       try thunk(using recomputeScope)
-      finally recomputing = false
+      finally
+        recomputing = false
+        retireUnrenewedDependencies()
     // a thunk that wrote to one of its own dependencies invalidated the value it just produced: stay stale so the next
     // read re-runs, rather than caching a value that is already out of date
     stale = dirtyEpoch != epochBefore
+
+  private def retireUnrenewedDependencies(): Unit =
+    // subscribe is idempotent, so a kept edge cost nothing above; unsubscribe only what this run stopped reading
+    if !dependencies.forall(renewed.contains) then
+      dependencies.toSeq.foreach(dependency => if !renewed.contains(dependency) then dependency.unsubscribe(this))
+    val swap = dependencies
+    dependencies = renewed
+    renewed = swap
+    renewed.clear()
 
 object Computed:
   def apply[A](thunk: ReactiveScope ?=> A): Computed[A] = new Computed(thunk)

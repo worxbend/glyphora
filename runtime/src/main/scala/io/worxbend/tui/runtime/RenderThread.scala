@@ -292,6 +292,15 @@ object RenderThread:
   private[runtime] def currentOwner: Option[RenderLoop] =
     Option(loops.get(Thread.currentThread())).map(_.head)
 
+  /** Whether `owner` is the calling thread's innermost owner — `currentOwner == owner` without allocating, for the
+    * reactive owner check that runs on every tracked read.
+    */
+  private[runtime] def isCurrentOwner(owner: Option[RenderLoop]): Boolean =
+    val own = loops.get(Thread.currentThread())
+    owner match
+      case Some(loop) => own != null && (own.head eq loop) // scalafix:ok DisableSyntax; java.util.concurrent interop
+      case None       => own == null                       // scalafix:ok DisableSyntax; java.util.concurrent interop
+
   /** The loop that should receive work queued from *this* thread, resolved in three steps.
     *
     *   1. The calling thread's own innermost registration, when it has one — a runner's own continuations always come

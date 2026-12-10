@@ -17,7 +17,7 @@ final class GenerationalScope private[runtime] (onInvalidate: () => Unit) extend
   private val ownership              = new ReactiveOwner
   private var disposed               = false
   private val subscriber: Subscriber = new Subscriber:
-    override private[runtime] def reactiveOwner: Option[ReactiveOwner]     = Some(ownership)
+    override private[runtime] val reactiveOwner: Option[ReactiveOwner]     = Some(ownership)
     override private[runtime] def detached(dependency: Subscribable): Unit =
       val _ = previous.remove(dependency)
       val _ = current.remove(dependency)
@@ -69,7 +69,7 @@ object ReactiveScope:
   def onInvalidation(onInvalidate: () => Unit): ReactiveScope =
     val ownership              = new ReactiveOwner
     val subscriber: Subscriber = new Subscriber:
-      override private[runtime] def reactiveOwner: Option[ReactiveOwner] = Some(ownership)
+      override private[runtime] val reactiveOwner: Option[ReactiveOwner] = Some(ownership)
       def markStale(): Unit                                              =
         ownership.check()
         onInvalidate()
