@@ -14,7 +14,7 @@ import io.worxbend.tui.core.{
   Widget,
 }
 import io.worxbend.tui.terminal.PointerShape
-import io.worxbend.tui.runtime.{LogLevel, LogRing}
+import io.worxbend.tui.runtime.{LogLevel, LogRing, RenderThread}
 import io.worxbend.tui.widgets as w
 
 import java.util.logging.{Level, Logger}
@@ -206,9 +206,10 @@ private[dsl] final case class PointerElement(inner: Element, pointerId: Int, tra
   * a half-drawn widget leaves no debris — and the failure is logged at `SEVERE` on the `io.worxbend.tui.dsl` logger,
   * where a `JulBridge` ring and a `logConsole` can show it; built with a `ring` (`errorBoundary(fallback, ring)`) it is
   * appended to that [[LogRing]] at `Error` under the same logger name instead, with no bridge needed. Logged, the same
-  * failure again (same type, message and throw site), as a subtree that stays broken produces on every frame, goes out
-  * at `FINE`. Nothing is remembered between frames: the view is rebuilt on the next redraw and the subtree gets to try
-  * again, so a failure that was transient heals on its own.
+  * failure again (same type, message and throw site) in the same sink — the same ring, or the same app's log — as a
+  * subtree that stays broken produces on every frame, goes out at `FINE`. Nothing is remembered between frames: the
+  * view is rebuilt on the next redraw and the subtree gets to try again, so a failure that was transient heals on its
+  * own.
   *
   * Transparent otherwise, like every decorator: a healthy subtree measures, focuses and routes events as itself. Fatal
   * throwables (`OutOfMemoryError`, `InterruptedException`) are not caught.
@@ -246,10 +247,14 @@ final case class ErrorBoundaryElement(
 private object ErrorBoundaryElement:
   private val log = Logger.getLogger("io.worxbend.tui.dsl")
 
-  /** The failures already logged at `SEVERE`, by type, message and throw site — bounded, forgotten wholesale when full.
-    * A view is rebuilt on every frame, so a subtree that stays broken would otherwise log the same stack trace on each.
+  /** The failures already reported at `Error`/`SEVERE`, per sink, by phase, type, message and throw site — each set
+    * bounded and forgotten wholesale when full. A view is rebuilt on every frame, so a subtree that stays broken would
+    * otherwise log the same stack trace on each. Keyed by the sink the dedupe protects — the [[LogRing]] itself, or the
+    * render loop logging through `java.util.logging` — so one app's failure never demotes another app's first report;
+    * weak keys let a finished ring or loop take its set with it. Guarded by its own monitor: painting runs on each
+    * runner's render thread, and several runners can share the JVM.
     */
-  private val reported = java.util.HashSet[String]()
+  private val reported = java.util.WeakHashMap[AnyRef, java.util.HashSet[String]]()
 
   private val RememberedFailures = 256
 
@@ -259,20 +264,22 @@ private object ErrorBoundaryElement:
     */
   private def report(phase: String, error: Throwable, ring: Option[LogRing]): Unit =
     val message = s"errorBoundary: the subtree threw while $phase; painting the fallback instead"
-    val first   = isFirstReport(phase, error)
+    val first   = isFirstReport(phase, error, ring.getOrElse(RenderThread.capture()))
     ring match
       case Some(target) =>
         target.log(if first then LogLevel.Error else LogLevel.Debug, log.getName, message, Some(error))
       case None         => log.log(if first then Level.SEVERE else Level.FINE, message, error)
 
-  /** Whether this failure — by phase, type, message and throw site — has not been reported since the set last filled.
+  /** Whether this failure — by phase, type, message and throw site — has not been reported to `sink` since that sink's
+    * set last filled.
     */
-  private def isFirstReport(phase: String, error: Throwable): Boolean =
+  private def isFirstReport(phase: String, error: Throwable, sink: AnyRef): Boolean =
     val site = error.getStackTrace.headOption.fold("")(_.toString)
     val seen = s"$phase|${error.getClass.getName}|${error.getMessage}|$site"
     reported.synchronized {
-      if reported.size >= RememberedFailures then reported.clear()
-      reported.add(seen)
+      val forSink = reported.computeIfAbsent(sink, _ => java.util.HashSet[String]())
+      if forSink.size >= RememberedFailures then forSink.clear()
+      forSink.add(seen)
     }
 
 /** Wraps an element marked `.ensureVisible` during the focus pass, so the area it is handed is reported to the

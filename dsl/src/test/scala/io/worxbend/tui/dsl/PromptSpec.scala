@@ -75,6 +75,28 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines.contains("? Tier team"))
     assert(backend.keptInlineRows.contains(1))
 
+  test("select: on a terminal shorter than the page, the cursor row stays on screen"):
+    val backend         = HeadlessBackend(Size(40, 5))
+    val (pilot, result) = asking(backend)(Prompt.select("Pick", (1 to 7).map(_.toString)))
+    pilot.waitForIdle().press("down", "down", "down", "down", "down").waitForIdle()
+    val pointer         = Messages.active.promptPointer
+    assert(pilot.screenLines.filter(_.contains(pointer)).map(_.trim) == Seq(s"${pointer}6"), pilot.screenLines)
+    pilot.press("enter")
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(Some("6")))
+
+  test("select: past the page, the window scrolls so the cursor is its last row"):
+    val backend         = HeadlessBackend(Size(40, 12))
+    val (pilot, result) = asking(backend)(Prompt.select("Pick", (1 to 10).map(_.toString)))
+    pilot.waitForIdle().press("down", "down", "down", "down", "down", "down", "down", "down").waitForIdle()
+    val pointer         = Messages.active.promptPointer
+    val shown           = pilot.screenLines.map(_.trim).filter(line => line.nonEmpty && line.forall(_.isDigit))
+    assert(shown == (3 to 8).map(_.toString), pilot.screenLines)
+    assert(pilot.screenLines.exists(_.startsWith(s"${pointer}9")), pilot.screenLines)
+    pilot.press("enter")
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(Some("9")))
+
   test("select: Ctrl-C, as a signal or as a key, answers None"):
     val first         = HeadlessBackend(Size(40, 8))
     val (signal, one) = asking(first)(Prompt.select("Tier", Seq("free", "pro", "team")))

@@ -348,9 +348,11 @@ private[dsl] object PromptWidgets:
     new Widget with Measured:
       def render(area: Rect, buffer: Buffer): Unit   =
         if !area.isEmpty then
-          val first = math.max(0, math.min(state.cursor - visible + 1, labels.size - visible)).max(0)
-          val start = math.min(first, state.cursor)
-          labels.indices.slice(start, start + math.min(visible, area.height)).zipWithIndex.foreach { (index, row) =>
+          // a short terminal clamps the inline strip below `visible` rows, so the window is what actually fits
+          val window = math.min(visible, area.height)
+          val first  = math.max(0, math.min(state.cursor - window + 1, labels.size - window))
+          val start  = math.min(first, state.cursor)
+          labels.indices.slice(start, start + window).zipWithIndex.foreach { (index, row) =>
             val here   = index == state.cursor
             val glyphs = Messages.active
             val marker = if here then glyphs.promptPointer else " " * CharWidth.of(glyphs.promptPointer)

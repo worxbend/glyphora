@@ -88,3 +88,14 @@ final class MemoSpec extends AnyFunSuite:
     }
     assert(builds == 1)
     assert(built.widget != null) // scalafix:ok DisableSyntax; the point is that a real element came back
+
+  test("a NaN dep compares equal to itself, so useMemo builds once across frames"):
+    val store                  = ViewState()
+    var builds                 = 0
+    def view(dep: Double): Int = useMemo(dep) {
+      builds += 1
+      builds
+    }
+    val _                      = frame(store)(view(Double.NaN))
+    val _                      = frame(store)(view(Double.NaN))
+    assert(builds == 1)

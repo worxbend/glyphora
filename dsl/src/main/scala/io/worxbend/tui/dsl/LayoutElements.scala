@@ -110,17 +110,20 @@ final case class PanelElement(
 
   def widget: Widget =
     (area, buffer) =>
-      val framed  = block
-      framed.render(area, buffer)
-      val inner   = framed.inner(area)
-      w.Column(columnItems(this.content), spacing, flex).render(inner, buffer)
-      // the content style goes *under* whatever the children drew, as `withStyle` does: a child's own colour wins,
-      // and a cell nobody styled — a gap between children, the background — takes the panel's
-      val content = props.style
-      if content != Style.Default then buffer.mapStyle(inner)(content.patch)
-      shownHeader.foreach(slot => PanelSlots.paintSlot(slot, area, area.y, headerAlignment, borders, buffer))
-      if area.height > 1 then
-        shownFooter.foreach(slot => PanelSlots.paintSlot(slot, area, area.bottom - 1, footerAlignment, borders, buffer))
+      if !area.isEmpty then
+        val framed  = block
+        framed.render(area, buffer)
+        val inner   = framed.inner(area)
+        w.Column(columnItems(this.content), spacing, flex).render(inner, buffer)
+        // the content style goes *under* whatever the children drew, as `withStyle` does: a child's own colour wins,
+        // and a cell nobody styled — a gap between children, the background — takes the panel's
+        val content = props.style
+        if content != Style.Default then buffer.mapStyle(inner)(content.patch)
+        shownHeader.foreach(slot => PanelSlots.paintSlot(slot, area, area.y, headerAlignment, borders, buffer))
+        if area.height > 1 then
+          shownFooter.foreach(slot =>
+            PanelSlots.paintSlot(slot, area, area.bottom - 1, footerAlignment, borders, buffer)
+          )
 
   def withFlex(mode: Flex): PanelElement    = copy(flex = mode)
   def withSpacing(cells: Int): PanelElement = copy(spacing = math.max(0, cells))

@@ -40,7 +40,7 @@ final class FormAccessibleSpec extends AnyFunSuite with PilotFixture:
     pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
     assert(pilot.awaitTermination())
 
-  test("a disabled field is out of the tab order, dimmed, and announced as disabled; enabling it brings it back"):
+  test("a disabled field is out of the tab order and announced as disabled; enabling it brings it back"):
     val state   = newState()
     state.disable("username")
     assert(state.isDisabled("username"))
@@ -59,3 +59,23 @@ final class FormAccessibleSpec extends AnyFunSuite with PilotFixture:
     assert(state.bindings.collectFirst { case FieldBinding.TextLike(_, input, _) => input.value }.contains("x"))
     pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
     assert(pilot.awaitTermination())
+
+  test("Form(state) draws a disabled checkbox in the theme's disabled style, and its handlers do not run"):
+    val state   = newState()
+    state.disable("subscribe")
+    val backend = HeadlessBackend(Size(40, 12))
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element = Form(state)
+    val pilot   = startPilot(backend) { app.runWith(backend) }.waitForIdle()
+    assert(pilot.screenLines(1).contains("subscribe"), pilot.screenText)
+    assert(pilot.cellAt(0, 1).style == app.theme.disabled, pilot.cellAt(0, 1))
+    pilot.click(0, 1).waitForIdle()
+    assert(state.bindings.collectFirst { case FieldBinding.BoolLike(_, value, _) => value.peek }.contains(false))
+    pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
+    assert(pilot.awaitTermination())
+
+  test("setDisabled on a name no field has is ignored"):
+    val state = newState()
+    state.setDisabled("nope", true)
+    assert(state.disabled.peek.isEmpty)

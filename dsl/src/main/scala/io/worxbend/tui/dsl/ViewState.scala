@@ -140,7 +140,7 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
   /** Refreshes one memo slot. Commit deps before rebuilding: a throwing rebuild retains the previous value. */
   private[dsl] def memo[A](deps: Seq[Any])(build: () => A): A =
     val cell = slot(() => ViewState.MemoCell(deps, build()))
-    if cell.deps != deps then
+    if !ViewState.sameDeps(cell.deps, deps) then
       cell.deps = deps
       cell.value = build()
     cell.value
@@ -266,6 +266,19 @@ object ViewState:
   /** A slot value that holds something to release — a running effect, a task scope — when its call site goes away. */
   private[dsl] trait HookResource:
     def dispose(): Unit
+
+  /** Whether two hook dep lists are the same, element by element. `Double`/`Float` deps compare by their IEEE-754 total
+    * order, as `SignalEquality` does: under `==` a `NaN` dep never equals itself, which rebuilt a memo and restarted an
+    * effect on every frame.
+    */
+  private[dsl] def sameDeps(previous: Seq[Any], current: Seq[Any]): Boolean =
+    previous.sizeCompare(current) == 0 && previous.lazyZip(current).forall(sameDep)
+
+  private def sameDep(previous: Any, current: Any): Boolean =
+    (previous, current) match
+      case (a: Double, b: Double) => java.lang.Double.compare(a, b) == 0
+      case (a: Float, b: Float)   => java.lang.Float.compare(a, b) == 0
+      case _                      => previous == current
 
   private def isResource(value: Any): Boolean =
     value match

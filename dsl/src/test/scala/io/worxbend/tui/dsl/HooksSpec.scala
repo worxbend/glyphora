@@ -60,6 +60,26 @@ final class HooksSpec extends AnyFunSuite with PilotFixture:
     pilot.interrupt()
     val _                = pilot.awaitTermination()
 
+  test("a NaN dep compares equal to itself, so useEffect does not restart on an unrelated redraw"):
+    val backend  = HeadlessBackend(Size(20, 3))
+    val counters = Counters()
+    val other    = Signal(0)
+    val app      = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("o", "unrelated redraw")(other.update(_ + 1)))
+      def view(using ReactiveScope, Theme): Element =
+        val _ = other.get
+        useEffect(Double.NaN) {
+          counters.starts += 1
+          () => counters.cancels += 1
+        }
+        text("nan")
+    val pilot    = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.press("o").waitForIdle()
+    assert(pilot.readOnRenderThread((counters.starts, counters.cancels)) == (1, 0))
+    pilot.interrupt()
+    val _        = pilot.awaitTermination()
+
   test("an effect still running when the app stops is cancelled"):
     val backend  = HeadlessBackend(Size(20, 3))
     val counters = Counters()

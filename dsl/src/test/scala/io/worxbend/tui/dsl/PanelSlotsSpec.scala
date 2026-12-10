@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{BufferAssertions, GoldenFrames}
 
@@ -33,6 +33,11 @@ final class PanelSlotsSpec extends AnyFunSuite with PilotFixture:
     assert(out.get(5, 2).symbol == "┘")
     assert(out.get(2, 2).symbol == "漢")
     assert(out.get(4, 2).symbol != "字", "half an ideograph is never drawn")
+
+  test("handed a zero-height area, a panel with a header writes nothing, not even on the row below"):
+    val node = panel("A")(text("x")).header(text("3"))
+    val out  = BufferAssertions.renderedInto(node.widget, Rect(0, 1, 10, 0), 10, 3)
+    assert(BufferAssertions.lines(out) == Seq.fill(3)(" " * 10))
 
   test("slots cost no content row"):
     val plain = panel("t")(text("body"))

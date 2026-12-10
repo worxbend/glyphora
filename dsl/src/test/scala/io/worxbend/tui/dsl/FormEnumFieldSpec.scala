@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{CharWidth, Size}
 import io.worxbend.tui.macros.{FieldInput, FormFieldType, deriveForm}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.Pilot
@@ -15,6 +15,9 @@ object Environment:
   given FormFieldType[Environment] = FormFieldType.ofEnum[Environment]
 
 final case class Deployment(service: String, environment: Environment, dryRun: Boolean)
+
+/** A field named in ideographs: its label column is measured in display columns, four for two characters. */
+final case class NamedForm(名前: String)
 
 /** A derived form with an enum field: how the picklist renders, what it submits, and what a validator on it can do. */
 final class FormEnumFieldSpec extends AnyFunSuite with PilotFixture:
@@ -83,6 +86,9 @@ final class FormEnumFieldSpec extends AnyFunSuite with PilotFixture:
     submit(pilot)
     assert(state.errors.peek.get("environment").contains("production needs an approval"))
     assert(state.result.peek.isEmpty)
+    // the row under the field, indented past the label column: the longest name, "environment", plus ": "
+    assert(pilot.screenLines(2).trim == "! production needs an approval", pilot.screenText)
+    assert(pilot.screenLines(2).indexOf('!') == "environment".length + 2, pilot.screenText)
     quitApp(pilot)
 
   test("an enum validator cannot replace the choice with a String"):
@@ -117,3 +123,14 @@ final class FormEnumFieldSpec extends AnyFunSuite with PilotFixture:
         FieldInput.BoolField,
       )
     )
+
+  test("a CJK field name widens the label column by display width, so the input and its error line up"):
+    val spec  = deriveForm[NamedForm]
+    val state = FormState.of(spec, spec.field(_.名前).validate(_.nonEmpty, "required"))
+    val pilot = startApp(state)(Form(state))
+    submit(pilot)
+    val label = CharWidth.of("名前") + 2
+    assert(pilot.cellAt(label, 1).symbol == "!", pilot.screenText)
+    pilot.typeText("x").waitForIdle()
+    assert(pilot.cellAt(label, 0).symbol == "x", pilot.screenText)
+    quitApp(pilot)

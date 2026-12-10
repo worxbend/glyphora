@@ -50,7 +50,7 @@ def useEffect(deps: Any*)(start: => Cancelable): Unit =
     created = true
     EffectCell(deps)
   }
-  if created || cell.deps != deps then
+  if created || !ViewState.sameDeps(cell.deps, deps) then
     cell.deps = deps
     store.onAfterPaint(() => cell.restart(() => start))
 
@@ -87,7 +87,7 @@ def useTask[A](deps: Any*)(work: => A): Loadable[A] =
     created = true
     TaskCell[A](deps)
   }
-  if store.startResources && (created || cell.deps != deps) then
+  if store.startResources && (created || !ViewState.sameDeps(cell.deps, deps)) then
     cell.deps = deps
     cell.launch(() => work, store.requestFrame)
   cell.value
