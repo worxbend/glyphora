@@ -3,6 +3,7 @@ package io.worxbend.tui.macros
 import scala.annotation.implicitNotFound
 import scala.compiletime.{constValueTuple, erasedValue, summonInline}
 import scala.deriving.Mirror
+import scala.util.control.NonFatal
 
 /** How a value becomes a compact line of text and comes back again — the typeclass behind persisted signals.
   *
@@ -245,7 +246,15 @@ object Codec:
               case Left(why)    => error = Some(why)
           index += 1
         }
-        error.toLeft(fromProduct(Tuple.fromArray(values)))
+        error.toLeft(()).flatMap(_ => constructed(fromProduct(Tuple.fromArray(values))))
+
+  // A case class may reject its fields in its constructor (`require`); a hand-edited file can violate that, and the
+  // contract is a message for such a file, not an exception.
+  private def constructed[A](build: => A): Either[String, A] =
+    try Right(build)
+    catch
+      case NonFatal(rejected) =>
+        Left(s"invalid value: ${Option(rejected.getMessage).getOrElse(rejected.getClass.getName)}")
 
   /** The codec of a sum type: the case's name as one atom, then the case's own encoding. `ordinal` is the mirror's. */
   def sum[A](labels: List[String], cases: List[Codec[?]], ordinal: A => Int): Codec[A] =

@@ -168,3 +168,22 @@ final class StdioCaptureSpec extends AnyFunSuite:
       )
       assert(backend.printedAbove == Seq("back"))
     }
+
+  test("i2-32 a line longer than the capture bound is split rather than buffered without limit"):
+    val lines   = Vector.newBuilder[String]
+    val capture = StdioCapture(line => lines += line, _ => ())
+    capture.outStream.print("a" * (StdioCapture.MaxLineBytes + 10) + "\n")
+    assert(lines.result() == Vector("a" * StdioCapture.MaxLineBytes, "a" * 10))
+
+  test("i2-32 a long carriage-return-only progress stream emits only its final update"):
+    val lines   = Vector.newBuilder[String]
+    val capture = StdioCapture(line => lines += line, _ => ())
+    (1 to 200_000).foreach(i => capture.outStream.print(s"\r$i%"))
+    capture.outStream.print("\r\n")
+    assert(lines.result() == Vector("200000%"))
+
+  test("i2-32 a split never cuts a multi-byte character in half"):
+    val lines   = Vector.newBuilder[String]
+    val capture = StdioCapture(line => lines += line, _ => ())
+    capture.outStream.print("a" * (StdioCapture.MaxLineBytes - 1) + "é\n")
+    assert(lines.result() == Vector("a" * (StdioCapture.MaxLineBytes - 1) + "é"))

@@ -89,3 +89,33 @@ final class PersistedSpec extends AnyFunSuite:
       assert(Files.isRegularFile(path))
       assert(Files.readString(path) == "recovered|2")
     }
+
+  test("i2-11 a decode that throws falls back to the initial value rather than failing to start"):
+    withTempDir { dir =>
+      val path   = dir.resolve("state.txt")
+      Files.writeString(path, "anything")
+      val signal = Persisted.signal(path, "fresh" -> 0)(encode, _ => throw IllegalArgumentException("broken parser"))
+      assert(signal.peek == ("fresh", 0))
+    }
+
+  test("i2-8 a refused write does not stop later subscribers from hearing the change"):
+    withTempDir { dir =>
+      val path     = dir.resolve("state.txt")
+      val signal   = Persisted.signal(path, "fresh" -> 0)(encode, decode)
+      val derived  = Computed(signal.get._2)
+      assert(derived.peek == 0)
+      // fill the detached owner's callback capacity, so the writer's Async.run is refused at admission
+      (1 to RenderThread.DetachedQueueLimit).foreach(_ => RenderThread.runLater(()))
+      signal.set("refused" -> 1)
+      assert(derived.peek == 1)
+      RenderThread.drainPending()
+      signal.set("written" -> 2)
+      var reported = false
+      val deadline = System.nanoTime() + 3_000_000_000L
+      while !(reported && Files.isRegularFile(path)) && System.nanoTime() < deadline do
+        try RenderThread.drainPending()
+        catch case _: java.util.concurrent.RejectedExecutionException => reported = true
+        Thread.sleep(2)
+      assert(reported, "the refused write must be reported once the writer runs again, not swallowed")
+      assert(Files.readString(path) == "written|2")
+    }

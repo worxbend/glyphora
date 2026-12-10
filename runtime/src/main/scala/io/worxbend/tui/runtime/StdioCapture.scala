@@ -74,6 +74,12 @@ private[runtime] final class StdioCapture(outSink: String => Unit, errSink: Stri
 
 private[runtime] object StdioCapture:
 
+  /** The most bytes one captured line buffers before it is emitted as a line of its own, so output that never prints a
+    * newline cannot grow the buffer for the whole run. A split waits for a character boundary, so a line may exceed
+    * this by up to three continuation bytes.
+    */
+  val MaxLineBytes: Int = 64 * 1024
+
   // Only the first capture replaces root handlers; only the last restores them. Per-run snapshots would reinstall
   // raw or already-retired handlers when concurrent runners finish out of order.
   private val julOwnership = Object()
@@ -144,20 +150,23 @@ private[runtime] object StdioCapture:
       case Some(active) => active.passthrough(body)
       case None         => body
 
-  /** Buffers bytes until a newline, then hands the decoded line (without its terminator, a trailing `\r` trimmed) to
-    * `sink`. In passthrough mode every byte goes straight to `original` instead. All methods synchronise on the stream,
-    * so lines written concurrently from two threads come out whole, if interleaved by line.
+  /** Buffers bytes until a newline, then hands the decoded line (without its terminator) to `sink`. A carriage return
+    * starts a new update of the same line: the bytes before it are dropped as soon as the next update begins, and a
+    * `\r` directly before the newline terminates the preceding update rather than an empty one. A line reaching
+    * [[MaxLineBytes]] is emitted early. In passthrough mode every byte goes straight to `original` instead. All methods
+    * synchronise on the stream, so lines written concurrently from two threads come out whole, if interleaved by line.
     */
   private final class LineStream(sink: String => Unit, original: PrintStream) extends OutputStream:
 
     private val pending     = new ByteArrayOutputStream
+    // carriage returns seen since the last other byte, capped at 2: one before a newline is a CRLF terminator, two or
+    // more leave an empty final update
+    private var pendingCrs  = 0
     private var passthrough = false
     private var released    = false
 
     override def write(b: Int): Unit = synchronized {
-      if passthrough then original.write(b)
-      else if b == '\n' then emitPending()
-      else pending.write(b)
+      if passthrough then original.write(b) else accept(b.toByte)
     }
 
     override def write(bytes: Array[Byte], offset: Int, length: Int): Unit = synchronized {
@@ -166,10 +175,23 @@ private[runtime] object StdioCapture:
         var index = offset
         val end   = offset + length
         while index < end do
-          val b = bytes(index)
-          if b == '\n' then emitPending() else pending.write(b.toInt)
+          accept(bytes(index))
           index += 1
     }
+
+    private def accept(b: Byte): Unit =
+      if b == '\n' then
+        if pendingCrs > 1 then pending.reset()
+        emitPending()
+      else if b == '\r' then pendingCrs = math.min(pendingCrs + 1, 2)
+      else
+        if pendingCrs > 0 then
+          pending.reset()
+          pendingCrs = 0
+        if pending.size() >= MaxLineBytes && !isContinuationByte(b) then emitPending()
+        pending.write(b.toInt)
+
+    private def isContinuationByte(b: Byte): Boolean = (b & 0xc0) == 0x80
 
     /** Nothing to do while capturing: a flush must not break a line that is still being written. */
     override def flush(): Unit = synchronized { if passthrough then original.flush() }
@@ -188,14 +210,16 @@ private[runtime] object StdioCapture:
     }
 
     private def emitPending(): Unit =
-      val text      = pending.toString(UTF_8)
+      val text = pending.toString(UTF_8)
       pending.reset()
-      val completed = text.stripSuffix("\r") // CRLF terminates the preceding update, not an empty one
-      sink(completed.drop(completed.lastIndexOf('\r') + 1))
+      pendingCrs = 0
+      sink(text)
 
     private def flushPendingToOriginal(terminate: Boolean = false): Unit =
-      if pending.size() > 0 then
+      if pending.size() > 0 || pendingCrs > 0 then
         pending.writeTo(original)
+        (0 until pendingCrs).foreach(_ => original.write('\r'))
         pending.reset()
+        pendingCrs = 0
         if terminate then original.println()
         original.flush()

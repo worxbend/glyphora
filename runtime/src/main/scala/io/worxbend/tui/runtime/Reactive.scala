@@ -2,6 +2,7 @@ package io.worxbend.tui.runtime
 
 import scala.collection.mutable
 import scala.compiletime.uninitialized
+import scala.util.control.NonFatal
 
 /** A readable reactive value: a mutable [[Signal]], a cached [[Computed]], or a transparent [[Derived]] view.
   *
@@ -117,16 +118,19 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
   // a val, not a def: subscribe and unsubscribe read it on every tracked read, and a fresh `Some` per read is garbage
   override private[runtime] val reactiveOwner: Option[ReactiveOwner] = Some(ownership)
 
-  private var cachedValue: A = uninitialized
-  private var stale          = true
+  private var cachedValue: A    = uninitialized
+  private var stale             = true
   // counts invalidations rather than just flagging them, so a recomputation can tell whether it was invalidated again
   // while its own thunk was running
-  private var dirtyEpoch     = 0L
-  private var recomputing    = false
+  private var dirtyEpoch        = 0L
+  private var recomputing       = false
+  // a thunk that threw leaves this node stale, yet a dependent that caught the failure has already seen an outcome and
+  // cached on it, so the next invalidation must reach that dependent even though this node never became fresh
+  private var failedSinceNotify = false
   // Two buffers swapped per recomputation, as in GenerationalScope: `renewed` collects what the running thunk reads,
   // and only edges in `dependencies` that it did not renew are unsubscribed afterwards.
-  private var dependencies   = mutable.LinkedHashSet[Subscribable]()
-  private var renewed        = mutable.LinkedHashSet[Subscribable]()
+  private var dependencies      = mutable.LinkedHashSet[Subscribable]()
+  private var renewed           = mutable.LinkedHashSet[Subscribable]()
 
   override private[runtime] def detached(dependency: Subscribable): Unit =
     val _ = dependencies.remove(dependency)
@@ -153,12 +157,14 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
     * Dependents are notified when this node *becomes* stale — an already-stale node has told them once and does not
     * repeat itself. The exception is an invalidation raised while the thunk is running (a dependency written from
     * inside it): that one arrived after the notification that started this recomputation, refers to the value being
-    * produced right now, and would otherwise never reach anyone.
+    * produced right now, and would otherwise never reach anyone. A thunk that threw also counts as an outcome its
+    * dependents saw: a dependent that caught the failure cached on it, so the next invalidation is passed on.
     */
   def markStale(): Unit =
     ownership.check()
     dirtyEpoch += 1
-    val wasFresh = !stale
+    val wasFresh = !stale || failedSinceNotify
+    failedSinceNotify = false
     stale = true
     if wasFresh || recomputing then notifySubscribers()
 
@@ -184,6 +190,7 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
     dependencies.toSeq.foreach(_.unsubscribe(this))
     dependencies.clear()
     stale = true
+    failedSinceNotify = false
     dirtyEpoch += 1
     notifySubscribers()
     clearSubscribers()
@@ -206,6 +213,10 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
     recomputing = true
     cachedValue =
       try thunk(using recomputeScope)
+      catch
+        case NonFatal(error) =>
+          failedSinceNotify = true
+          throw error
       finally
         recomputing = false
         retireUnrenewedDependencies()

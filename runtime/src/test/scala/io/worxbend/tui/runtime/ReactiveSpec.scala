@@ -376,3 +376,11 @@ final class ReactiveSpec extends AnyFunSuite:
     val _                          = intercept[IllegalStateException](cyclic.peek)
     source.set(2)
     assert(cyclic.peek == 20)
+
+  test("i2-7 a computed whose thunk threw still tells its dependents when its input changes"):
+    val source    = Signal(0)
+    val failing   = Computed(if source.get == 0 then sys.error("not yet") else source.get)
+    val recovered = Computed(scala.util.Try(failing.get).getOrElse(-1))
+    assert(recovered.peek == -1)
+    source.set(1)
+    assert(recovered.peek == 1)

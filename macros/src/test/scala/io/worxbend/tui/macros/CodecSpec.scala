@@ -18,6 +18,10 @@ enum Filter:
   case ByName(needle: String)
   case ByRange(low: Long, high: Long)
 
+/** A case class that rejects some field values in its constructor, the way a hand-edited file can violate it. */
+final case class Positive(width: Int):
+  require(width > 0, s"width must be positive, was $width")
+
 /** `Codec` round-trips values through a compact text form with no reflection: everything is derived from `Mirror`s at
   * compile time. The assertions are on round-tripping plus the handful of failure shapes a file on disk can present.
   */
@@ -67,6 +71,11 @@ final class CodecSpec extends AnyFunSuite:
     val pane    = deriveCodec[Pane]
     assert(pane.decode(pane.encode(Pane.Right)) == Right(Pane.Right))
     assert(pane.decode(summon[Codec[String]].encode("Middle")).left.exists(_.contains("Middle")))
+
+  test("i2-10 decoding a value its constructor rejects is a Left with the reason, never a throw"):
+    val codec   = deriveCodec[Positive]
+    val decoded = codec.decode(codec.encode(Positive(5)).replace("1:5", "2:-5"))
+    assert(decoded.left.exists(_.contains("width must be positive, was -5")), decoded)
 
   test("a primitive that fails to parse reports the offending text"):
     assert(summon[Codec[Int]].decode(summon[Codec[String]].encode("twelve")).left.exists(_.contains("twelve")))

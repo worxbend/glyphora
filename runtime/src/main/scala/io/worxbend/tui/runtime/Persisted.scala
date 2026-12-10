@@ -20,12 +20,14 @@ import scala.util.control.NonFatal
   * crash mid-write leaves the previous file intact rather than a truncated one. Missing parent directories are created.
   *
   * Loading is synchronous, on the thread creating the signal — a constructor or `onStart`, before the first frame. A
-  * missing file, an unreadable one or text `decode` rejects all yield `initial`: a persisted value is a convenience the
-  * app must be able to run without, so the file is never a reason not to start. A write failure is reported the way a
-  * failing `Async.run` is — to the render loop that owns the signal, which surfaces it as `RunnerError.QueuedTask` when
-  * the app exits — and the signal keeps its in-memory value regardless. A drain reports its first write failure,
-  * attempts newer pending values, and releases its gate so later changes can recover; it does not retain an unbounded
-  * list of failures during a burst.
+  * missing file, an unreadable one or text `decode` rejects (or throws on) all yield `initial`: a persisted value is a
+  * convenience the app must be able to run without, so the file is never a reason not to start. A write failure is
+  * reported the way a failing `Async.run` is — to the render loop that owns the signal, which surfaces it as
+  * `RunnerError.QueuedTask` when the app exits — and the signal keeps its in-memory value regardless. A drain reports
+  * its first write failure, attempts newer pending values, and releases its gate so later changes can recover; it does
+  * not retain an unbounded list of failures during a burst. A write the async owner refuses at admission (its callback
+  * capacity is full) never throws out of `set`: the value stays pending, the next change retries it, and that drain
+  * reports the refusal.
   *
   * Ownership and threads: the render-thread rules of `Signal` are unchanged; `set` is a render-thread call. The encoded
   * text is produced on the render thread at change time, so `encode` sees a consistent value, and only the finished
@@ -39,25 +41,35 @@ object Persisted:
   def signal[A](path: Path, initial: A)(encode: A => String, decode: String => Either[String, A])(using
       SignalEquality[A]
   ): Signal[A] =
-    val loaded = load(path).flatMap(text => decode(text).toOption).getOrElse(initial)
+    val loaded = load(path).flatMap(text => decoded(text, decode)).getOrElse(initial)
     val value  = Signal(loaded)
     val writer = new Writer(path)
     value.subscribe(new Subscriber:
       def markStale(): Unit = writer.schedule(encode(value.peek)))
     value
 
+  // `decode` is caller code (a hand-written parser, a case-class `require`): a throw is a rejection like any `Left`
+  private def decoded[A](text: String, decode: String => Either[String, A]): Option[A] =
+    try decode(text).toOption
+    catch case NonFatal(_) => None
+
   private def load(path: Path): Option[String] =
     try if Files.isRegularFile(path) then Some(Files.readString(path, StandardCharsets.UTF_8)) else None
     catch case NonFatal(_) => None
 
   /** Single-flight, latest-wins file writer. `pending` holds the newest text not yet on disk; `inFlight` is whether a
-    * worker is currently draining it. Both are atomics because `schedule` runs on the render thread and `drain` on a
-    * worker.
+    * worker is currently draining it; `refused` is an admission failure not yet reported. All are atomics because
+    * `schedule` runs on the render thread and `drain` on a worker.
     */
   private final class Writer(path: Path):
     private val pending  = AtomicReference(Option.empty[String])
     private val inFlight = AtomicBoolean(false)
+    private val refused  = AtomicReference(Option.empty[Throwable])
 
+    /** Runs inside `Signal.set`'s subscriber notification, so it never throws: a throw would stop every later
+      * subscriber (the view, a `Computed`) from hearing the change. A refused `Async.run` keeps the text pending and
+      * the error retained; the next change retries the write and its drain reports the refusal.
+      */
     def schedule(text: String): Unit =
       pending.set(Some(text))
       if inFlight.compareAndSet(false, true) then
@@ -65,10 +77,10 @@ object Persisted:
         catch
           case NonFatal(error) =>
             inFlight.set(false)
-            throw error
+            val _ = refused.compareAndSet(None, Some(error))
 
     private def drain(): Unit =
-      var failure  = Option.empty[Throwable]
+      var failure  = refused.getAndSet(None)
       var draining = true
       try
         while draining do
