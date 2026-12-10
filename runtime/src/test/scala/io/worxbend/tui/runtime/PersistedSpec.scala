@@ -68,6 +68,18 @@ final class PersistedSpec extends AnyFunSuite:
       assert(signal.peek == ("fresh", 0))
     }
 
+  test("i2-33 a file that does not decode is kept aside as .unreadable before the first write replaces it"):
+    withTempDir { dir =>
+      val path       = dir.resolve("state.txt")
+      val unreadable = dir.resolve("state.txt.unreadable")
+      Files.writeString(path, "v2:written by a newer version")
+      val signal     = Persisted.signal(path, "fresh" -> 0)(encode, decode)
+      signal.set("saved" -> 1)
+      pumpUntil(3000)(Files.exists(path) && Files.readString(path) == "saved|1")
+      assert(Files.readString(path) == "saved|1")
+      assert(Files.readString(unreadable) == "v2:written by a newer version")
+    }
+
   test("RTP-3 a failed write releases the writer and later changes recover"):
     withTempDir { dir =>
       val parent      = dir.resolve("blocked")

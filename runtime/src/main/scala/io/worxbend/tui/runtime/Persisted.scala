@@ -21,13 +21,15 @@ import scala.util.control.NonFatal
   *
   * Loading is synchronous, on the thread creating the signal — a constructor or `onStart`, before the first frame. A
   * missing file, an unreadable one or text `decode` rejects (or throws on) all yield `initial`: a persisted value is a
-  * convenience the app must be able to run without, so the file is never a reason not to start. A write failure is
-  * reported the way a failing `Async.run` is — to the render loop that owns the signal, which surfaces it as
-  * `RunnerError.QueuedTask` when the app exits — and the signal keeps its in-memory value regardless. A drain reports
-  * its first write failure, attempts newer pending values, and releases its gate so later changes can recover; it does
-  * not retain an unbounded list of failures during a burst. A write the async owner refuses at admission (its callback
-  * capacity is full) never throws out of `set`: the value stays pending, the next change retries it, and that drain
-  * reports the refusal.
+  * convenience the app must be able to run without, so the file is never a reason not to start. Text that was read but
+  * did not decode (a file from a newer app version, a hand-edit typo) is first moved aside to a sibling
+  * `<name>.unreadable`, replacing any earlier one, so the first write does not destroy it; if that move fails the
+  * fallback still applies and the original is left for the first write to replace. A write failure is reported the way
+  * a failing `Async.run` is — to the render loop that owns the signal, which surfaces it as `RunnerError.QueuedTask`
+  * when the app exits — and the signal keeps its in-memory value regardless. A drain reports its first write failure,
+  * attempts newer pending values, and releases its gate so later changes can recover; it does not retain an unbounded
+  * list of failures during a burst. A write the async owner refuses at admission (its callback capacity is full) never
+  * throws out of `set`: the value stays pending, the next change retries it, and that drain reports the refusal.
   *
   * Ownership and threads: the render-thread rules of `Signal` are unchanged; `set` is a render-thread call. The encoded
   * text is produced on the render thread at change time, so `encode` sees a consistent value, and only the finished
@@ -41,7 +43,9 @@ object Persisted:
   def signal[A](path: Path, initial: A)(encode: A => String, decode: String => Either[String, A])(using
       SignalEquality[A]
   ): Signal[A] =
-    val loaded = load(path).flatMap(text => decoded(text, decode)).getOrElse(initial)
+    val loaded = load(path) match
+      case Some(text) => decoded(text, decode).getOrElse { keepUnreadable(path); initial }
+      case None       => initial
     val value  = Signal(loaded)
     val writer = new Writer(path)
     value.subscribe(new Subscriber:
@@ -52,6 +56,12 @@ object Persisted:
   private def decoded[A](text: String, decode: String => Either[String, A]): Option[A] =
     try decode(text).toOption
     catch case NonFatal(_) => None
+
+  // Best effort: the file is a convenience, so a failed move must not stop the app from starting either.
+  private def keepUnreadable(path: Path): Unit =
+    val aside = path.resolveSibling(s"${path.getFileName}.unreadable")
+    try { val _ = Files.move(path, aside, StandardCopyOption.REPLACE_EXISTING) }
+    catch case NonFatal(_) => ()
 
   private def load(path: Path): Option[String] =
     try if Files.isRegularFile(path) then Some(Files.readString(path, StandardCharsets.UTF_8)) else None

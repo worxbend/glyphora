@@ -225,6 +225,9 @@ given Codec[Prefs] =
 `versioned(current)` writes `@2;…` from then on and hands text of any version its
 partial function covers to that reader; a file written before the tag existed counts as
 version 1, and a version nobody covers decodes as a failure and so yields `initial`.
+The text that failed is not lost: before anything is written, the file is moved aside to
+`<name>.unreadable` next to it, so a newer version's state or a hand-edit typo can be
+recovered.
 
 Writes coalesce — a burst of changes leaves at most one write in flight and the newest
 value pending — and each one lands through an atomic rename, so the file always holds a
