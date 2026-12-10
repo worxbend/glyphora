@@ -104,3 +104,18 @@ final class TextAreaViewSpec extends AnyFunSuite:
     assert(buffer.get(2, 1).style.modifiers.hasAny(Modifiers.Underline))
     assert(!buffer.get(0, 1).style.modifiers.hasAny(Modifiers.Underline))
     assert(editor.caretAt(Rect(0, 0, 10, 3), state) == Some(Position(4, 2)))
+
+  test("a scrolled editor underlines the matches on its visible lines, a wrapped line's later rows included"):
+    val state  = TextAreaState((0 until 20).map(line => s"$line foo").mkString("\n") + "\nfoo foo foo")
+    val editor = TextArea(showCursor = false, options = TextAreaOptions(wrap = true))
+    state.moveTo(TextPosition(20, 11))
+    state.openSearch()
+    state.updateSearch("foo")
+    state.closeSearch()
+    state.moveTo(TextPosition(20, 11))
+    val buffer = rendered(editor, state, 8, 3)
+    assert(trimmedLines(buffer) == Seq("19 foo", "foo foo", "foo"))
+    assert(buffer.get(3, 0).style.modifiers.hasAny(Modifiers.Underline))
+    assert(buffer.get(4, 1).style.modifiers.hasAny(Modifiers.Underline))
+    assert(buffer.get(0, 2).style.modifiers.hasAny(Modifiers.Underline))
+    assert(!buffer.get(3, 1).style.modifiers.hasAny(Modifiers.Underline))

@@ -186,6 +186,41 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
       lexedLines += lines(index)
     if target == 0 then LexState.Initial else lexedEnds(target - 1)
 
+  // Each line's token styles, keyed like `wrapCache` by the identity of the line's cluster vector and checked against
+  // the lexer, theme and start state they were lexed with: a repaint — a cursor blink included — lexes only the lines
+  // an edit replaced or whose start state moved, and a wrapped line once rather than once per row.
+  private var tokenCache = java.util.IdentityHashMap[Vector[String], TextAreaState.TokenStyles]()
+
+  /** How many lines have been lexed for token styles — an instrumentation hook for the cache above. */
+  private[widgets] var tokenComputations: Long = 0L
+
+  /** Line `line`'s token styles under `lexer` and `syntax`, from the cache when the line, lexer, theme and start state
+    * are the ones they were computed for; otherwise `compute` runs on the line's start state and its answer is kept.
+    */
+  private[widgets] def tokenStylesOf(line: Int, lexer: Lexer, syntax: SyntaxTheme)(
+      compute: LexState => IndexedSeq[Style]
+  ): IndexedSeq[Style] =
+    val start    = lexStateBefore(line, lexer, syntax)
+    val clusters = clusterLines(line)
+    val cached   = tokenCache.get(clusters)
+    if cached != null && cached.isFor(lexer, syntax, start) then // scalafix:ok DisableSyntax; Java identity map miss
+      cached.styles
+    else
+      tokenComputations += 1
+      val styles = compute(start)
+      if tokenCache.size > 2 * lineCount then pruneTokenCache()
+      val _      = tokenCache.put(clusters, TextAreaState.TokenStyles(lexer, syntax, start, styles))
+      styles
+
+  /** Keeps only the entries of lines still in the document, so replaced line vectors do not pile up. */
+  private def pruneTokenCache(): Unit =
+    val kept = java.util.IdentityHashMap[Vector[String], TextAreaState.TokenStyles]()
+    clusterLines.foreach { line =>
+      val styles = tokenCache.get(line)
+      if styles != null then kept.put(line, styles) // scalafix:ok DisableSyntax; Java identity map
+    }
+    tokenCache = kept
+
   // --- incremental search ----------------------------------------------------------------------------------------
 
   private var searchOrigin: Option[TextPosition]                  = None
@@ -277,6 +312,16 @@ object TextAreaState:
       column += 1
     if !lastRow && column == until && until > from then until - 1 else column
 
+  /** Token styles cached for one line, with the lexer, theme and start state they were computed under. */
+  private[widgets] final case class TokenStyles(
+      lexer: Lexer,
+      syntax: SyntaxTheme,
+      start: LexState,
+      styles: IndexedSeq[Style],
+  ):
+    def isFor(otherLexer: Lexer, otherSyntax: SyntaxTheme, otherStart: LexState): Boolean =
+      (lexer eq otherLexer) && syntax == otherSyntax && start == otherStart
+
   /** One occurrence of a search query: `[start, end)` on a single line. */
   final case class Match(start: TextPosition, end: TextPosition)
 
@@ -363,17 +408,38 @@ final case class TextArea(
     val current                             = search.current.flatMap(found.lift)
     draw(area, buffer, state, Some(Highlighting(matchStyle, currentMatchStyle, current)))
 
+  /** The matches on lines `firstLine` to `lastLine`, grouped by line. `matches` is in document order, so the first one
+    * is found by binary search and the walk stops past `lastLine`: a frame costs the visible matches, not every match
+    * in the document.
+    */
+  private def matchesByLine(
+      matches: Vector[TextAreaState.Match],
+      firstLine: Int,
+      lastLine: Int,
+  ): Map[Int, Vector[TextAreaState.Match]] =
+    var low  = 0
+    var high = matches.size
+    while low < high do
+      val middle = (low + high) >>> 1
+      if matches(middle).start.line < firstLine then low = middle + 1 else high = middle
+    matches.iterator.drop(low).takeWhile(_.start.line <= lastLine).toVector.groupBy(_.start.line)
+
   /** How a searched render paints its matches: the match styles and which match is current. */
   private final case class Highlighting(matchStyle: Style, currentStyle: Style, current: Option[TextAreaState.Match])
 
   private def draw(area: Rect, buffer: Buffer, state: TextAreaState, searched: Option[Highlighting]): Unit =
     if !area.isEmpty then
-      val layout = layoutFor(area, state)
+      val layout  = layoutFor(area, state)
       state.wrapWidth = Option.when(options.wrap)(layout.text.width)
       state.scrollRow = layout.scrollRow
       state.scrollColumn = layout.scrollColumn
-      (layout.scrollRow until math.min(layout.rowCount, layout.scrollRow + layout.text.height)).foreach { index =>
-        renderRow(buffer, layout, layout.row(index), layout.text.y + index - layout.scrollRow, state, searched)
+      val visible = layout.scrollRow until math.min(layout.rowCount, layout.scrollRow + layout.text.height)
+      val found   =
+        if visible.isEmpty then Map.empty
+        else matchesByLine(state.matches, layout.row(visible.head).line, layout.row(visible.last).line)
+      visible.foreach { index =>
+        val row = layout.row(index)
+        renderRow(buffer, layout, row, layout.text.y + index - layout.scrollRow, state, searched, found)
       }
       for prompt <- layout.prompt; query <- state.search do
         buffer.setString(prompt.x, prompt.y, CharWidth.substringByWidth("/" + query, prompt.width), style)
@@ -497,6 +563,7 @@ final case class TextArea(
       y: Int,
       state: TextAreaState,
       searched: Option[Highlighting],
+      found: Map[Int, Vector[TextAreaState.Match]],
   ): Unit =
     val (cursorLine, cursorColumn) = state.cursor
     val clusters                   = state.clusterLines(row.line)
@@ -530,26 +597,25 @@ final case class TextArea(
       cursorStyle = cursorStyle,
       paintEndCell = false,
       tokenStyles = options.lexer.fold(IndexedSeq.empty)(lexer =>
-        tokenStyles(clusters, lexer, state.lexStateBefore(row.line, lexer, options.syntax))
+        state.tokenStylesOf(row.line, lexer, options.syntax)(start => tokenStyles(clusters, lexer, start))
       ),
-      highlights = highlightsOn(row.line, clusters.size, state, searched),
+      highlights = highlightsOn(row.line, clusters.size, state, searched, found.getOrElse(row.line, Vector.empty)),
       until = if row.last then clusters.size + 1 else row.end,
     )
 
-  /** Search matches, then the selection over them, as cluster ranges of `line`. */
+  /** Search matches `onLine` (those of `line`), then the selection over them, as cluster ranges of `line`. */
   private def highlightsOn(
       line: Int,
       size: Int,
       state: TextAreaState,
       searched: Option[Highlighting],
+      onLine: Vector[TextAreaState.Match],
   ): Seq[ClusterRow.Highlight] =
     def styleOf(hit: TextAreaState.Match): Style = searched match
       case Some(painting) => if painting.current.contains(hit) then painting.currentStyle else painting.matchStyle
       case None           => options.matchStyle
-    val found                                    = state.matches.iterator
-      .filter(_.start.line == line)
-      .map(hit => ClusterRow.Highlight(hit.start.column, hit.end.column, styleOf(hit)))
-      .toList
+    val found                                    =
+      onLine.map(hit => ClusterRow.Highlight(hit.start.column, hit.end.column, styleOf(hit))).toList
     val selection                                = state.selection.toList.collect {
       case TextRange(from, to) if from.line <= line && to.line >= line =>
         val start = if from.line == line then from.column else 0
