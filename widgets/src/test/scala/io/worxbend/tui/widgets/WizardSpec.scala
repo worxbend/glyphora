@@ -23,6 +23,13 @@ final class WizardSpec extends AnyFunSuite:
     assert(Wizard(titles, 0).widthAt(1).contains(33))
     assert(Wizard(titles, 0).heightAt(10).contains(1))
 
+  test("an out-of-range current step is measured as the step that is drawn"):
+    assert(Wizard(Seq("a", "b"), 5, doneSymbol = "✓✓ ").widthAt(1).contains(10))
+
+  test("an out-of-range current step still draws the full header when it fits"):
+    val buffer = rendered(Wizard(Seq("a", "b"), 5, doneSymbol = "✓✓ "), 10, 1)
+    assert(line(buffer, 0) == "✓✓ a ─ ● b")
+
   test("state: next stops at the last step, back at the first, and a failure is cleared by moving"):
     val state = WizardState()
     state.back()

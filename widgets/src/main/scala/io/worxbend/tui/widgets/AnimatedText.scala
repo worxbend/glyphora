@@ -122,13 +122,12 @@ final case class AnimatedText(
         val phase  = seconds * cycles * 2 * math.Pi - index * AnimatedText.BouncePhaseStep
         val height = if rows <= 1 then 0 else ((math.sin(phase) + 1) / 2 * (rows - 1)).round.toInt
         val row    = area.y + math.max(0, math.min(rows - 1, rows - 1 - height))
-        var back   = math.max(0, trail)
+        // only the rows left under the head can show a trail, so a trail longer than that costs nothing extra
+        var back   = math.min(math.max(0, trail), area.bottom - 1 - row)
         while back > 0 do
-          val trailRow = row + back
           // the after-image is the same glyph as the head, so it occupies the same columns: a two-column cluster has to
           // claim its continuation cell on the trail row too, or whatever was underneath shows through the middle of it
-          if trailRow < area.bottom then
-            val _ = ClusterRow.put(buffer, x, trailRow, cluster, style.dim, area.right)
+          val _ = ClusterRow.put(buffer, x, row + back, cluster, style.dim, area.right)
           back -= 1
         val _      = ClusterRow.put(buffer, x, row, cluster, highlightStyle, area.right)
       x += width
@@ -139,7 +138,7 @@ final case class AnimatedText(
   override def heightAt(width: Int): Option[Int] =
     val _ = width
     Some(effect match
-      case TextEffect.Bounce(trail, _) => math.max(2, trail + 2)
+      case TextEffect.Bounce(trail, _) => math.min(Int.MaxValue - 2, math.max(0, trail)) + 2
       case _                           => 1)
 
 object AnimatedText:

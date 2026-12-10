@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Cell, Rect, Style, Widget}
+import io.worxbend.tui.core.{Buffer, Cell, Measured, Rect, Style, Widget}
 
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
@@ -38,7 +38,13 @@ final case class IndeterminateBar(
     motion: IndeterminateMotion = IndeterminateMotion.Bounce,
     segmentWidth: Option[Int] = None,
     period: FiniteDuration = 1600.millis,
-) extends Widget:
+) extends Widget
+    with Measured:
+
+  /** One row, whatever `width`: the widget draws only the first row of its area. */
+  override def heightAt(width: Int): Option[Int] =
+    val _ = width
+    Some(1)
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then

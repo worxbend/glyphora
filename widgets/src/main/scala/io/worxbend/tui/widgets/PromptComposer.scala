@@ -153,9 +153,15 @@ final class PromptComposerState(
     val typed = CharWidth.graphemeClusters(editor.value).toVector
     if typed.isEmpty || !editor.isAtEnd || popup.isDefined || reverse.isDefined then None
     else
-      entries.reverseIterator.map(entry => CharWidth.graphemeClusters(entry).toVector).collectFirst {
-        case clusters if clusters.size > typed.size && clusters.startsWith(typed) => clusters.drop(typed.size).mkString
-      }
+      // a cluster prefix is always a string prefix, so the cheap test skips segmenting entries that cannot match
+      val draft = editor.value
+      entries.reverseIterator
+        .filter(entry => entry.length > draft.length && entry.startsWith(draft))
+        .map(entry => CharWidth.graphemeClusters(entry).toVector)
+        .collectFirst {
+          case clusters if clusters.size > typed.size && clusters.startsWith(typed) =>
+            clusters.drop(typed.size).mkString
+        }
 
   /** Inserts the [[ghost]] suggestion; answers whether there was one. */
   def acceptGhost(): Boolean =

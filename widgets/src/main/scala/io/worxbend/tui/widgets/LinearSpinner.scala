@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Rect, Style, Widget}
+import io.worxbend.tui.core.{Buffer, Measured, Rect, Style, Widget}
 
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
@@ -66,7 +66,8 @@ final case class LinearSpinnerOptions(
 final case class LinearSpinner(
     elapsed: FiniteDuration,
     options: LinearSpinnerOptions = LinearSpinnerOptions(),
-) extends Widget:
+) extends Widget
+    with Measured:
 
   import options.*
 
@@ -85,6 +86,24 @@ final case class LinearSpinner(
       dots.render(brightness, buffer, intensity => if intensity > resting then headStyle else style)
 
   /** One row for a horizontal track, one column for a vertical one — exact, not a bound, because the track is clipped
-    * to a single cell before anything is drawn.
+    * to a single cell before anything is drawn. The same answer [[heightAt]] and [[widthAt]] give on the thin axis.
     */
   def preferredThickness: Int = 1
+
+  /** [[preferredThickness]] for a horizontal track, whatever `width`; `None` for a vertical one, whose length is the
+    * container's to decide.
+    */
+  override def heightAt(width: Int): Option[Int] =
+    val _ = width
+    axis match
+      case LinearAxis.Horizontal => Some(preferredThickness)
+      case LinearAxis.Vertical   => None
+
+  /** [[preferredThickness]] for a vertical track, whatever `height`; `None` for a horizontal one, whose length is the
+    * container's to decide.
+    */
+  override def widthAt(height: Int): Option[Int] =
+    val _ = height
+    axis match
+      case LinearAxis.Horizontal => None
+      case LinearAxis.Vertical   => Some(preferredThickness)

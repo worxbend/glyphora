@@ -8,6 +8,9 @@ import scala.concurrent.duration.DurationInt
 
 final class IndeterminateBarSpec extends AnyFunSuite:
 
+  test("it measures exactly one row whatever the width"):
+    assert(IndeterminateBar(0.millis).heightAt(40).contains(1))
+
   /** One `period` is the whole round trip, so the segment is at the left edge at 0, at the far edge halfway through,
     * and back where it started after a full period — whatever the app's tick rate.
     */

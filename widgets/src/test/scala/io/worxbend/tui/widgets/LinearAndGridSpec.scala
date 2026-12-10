@@ -9,6 +9,16 @@ import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration}
 
 final class LinearAndGridSpec extends AnyFunSuite:
 
+  test("a horizontal track measures one row and leaves its width to the container"):
+    val spinner = LinearSpinner(0.millis)
+    assert(spinner.heightAt(40).contains(1))
+    assert(spinner.widthAt(1).isEmpty)
+
+  test("a vertical track measures one column and leaves its height to the container"):
+    val spinner = LinearSpinner(0.millis, LinearSpinnerOptions(axis = LinearAxis.Vertical))
+    assert(spinner.widthAt(40).contains(1))
+    assert(spinner.heightAt(1).isEmpty)
+
   private val Period = 1200.millis
 
   private def at(sample: Int, samples: Int): FiniteDuration =

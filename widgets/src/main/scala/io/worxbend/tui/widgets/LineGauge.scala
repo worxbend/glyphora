@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Cell, Rect, Style, Widget}
+import io.worxbend.tui.core.{Buffer, Cell, Measured, Rect, Style, Widget}
 
 /** A one-row progress meter: a caption followed by a filled/unfilled line.
   *
@@ -17,7 +17,13 @@ final case class LineGauge(
     filledStyle: Style = Style.Default,
     preset: ProgressPreset = ProgressPreset.Line,
     fillRamp: Option[ColorRamp] = None,
-) extends Widget:
+) extends Widget
+    with Measured:
+
+  /** One row, whatever `width`: the widget draws only the first row of its area. */
+  override def heightAt(width: Int): Option[Int] =
+    val _ = width
+    Some(1)
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then

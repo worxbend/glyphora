@@ -61,7 +61,7 @@ private[widgets] object Selection:
     if count <= 0 then None
     else
       val noSelectionStart = if delta > 0 then -1 else 0
-      Some(math.max(0, math.min(current.getOrElse(noSelectionStart) + delta, count - 1)))
+      Some(clampedMove(current.getOrElse(noSelectionStart), delta, count))
 
   /** `current` brought back inside a list of `count` items — the repair a render pass makes to a selection the caller
     * set, or that survived the list shrinking under it. An index past the last row is pulled to the last row, a
@@ -111,5 +111,8 @@ private[widgets] object Selection:
       // a sentinel just outside the list, so the first move in either direction lands on index 0
       val noSelectionStart = if delta > 0 then -1 else 1
       val currentIndex     = current.map(items.indexOf).filter(_ >= 0).getOrElse(noSelectionStart)
-      val nextIndex        = math.max(0, math.min(currentIndex + delta, items.size - 1))
-      Some(items(nextIndex))
+      Some(items(clampedMove(currentIndex, delta, items.size)))
+
+  /** `index + delta` clamped to `0 until count`, added in `Long` so a delta near `Int.MaxValue` cannot wrap round. */
+  private def clampedMove(index: Int, delta: Int, count: Int): Int =
+    math.max(0L, math.min(index.toLong + delta, count - 1L)).toInt

@@ -133,6 +133,14 @@ final class AnimatedTextSpec extends AnyFunSuite:
     assert(AnimatedText("x", 0.millis, TextEffect.Typewriter()).heightAt(20).contains(1))
     assert(AnimatedText("x", 0.millis, TextEffect.Bounce(trail = 3)).heightAt(20).exists(_ >= 4))
 
+  test("a bounce trail longer than the area draws only the rows below the head and finishes"):
+    val huge  = rendered(AnimatedText("ab", 0.millis, TextEffect.Bounce(trail = Int.MaxValue)), 4, 4)
+    val short = rendered(AnimatedText("ab", 0.millis, TextEffect.Bounce(trail = 3)), 4, 4)
+    assert(huge == short)
+
+  test("heightAt saturates rather than wrapping negative for a huge bounce trail"):
+    assert(AnimatedText("x", 0.millis, TextEffect.Bounce(trail = Int.MaxValue)).heightAt(20).contains(Int.MaxValue))
+
   /** Wide graphemes must not be split across the boundary or double-counted, the repo-wide rule for any glyph work. */
   test("wide graphemes keep their continuation cell"):
     every.foreach: effect =>

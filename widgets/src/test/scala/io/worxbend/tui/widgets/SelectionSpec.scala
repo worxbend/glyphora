@@ -21,6 +21,18 @@ final class SelectionSpec extends AnyFunSuite:
     assert(Selection.moveWithin(Seq("a", "b"), Some("a"), -1) == Some("a"))
   }
 
+  test("a jump far past the end lands on the last item instead of wrapping round") {
+    assert(Selection.by(Some(1), 10, Int.MaxValue) == Some(9))
+  }
+
+  test("a jump far past the start lands on the first item instead of wrapping round") {
+    assert(Selection.by(Some(5), 10, Int.MinValue) == Some(0))
+  }
+
+  test("a jump by value far past the end lands on the last item instead of wrapping round") {
+    assert(Selection.moveWithin(Seq("a", "b", "c"), Some("b"), Int.MaxValue) == Some("c"))
+  }
+
   test("an empty list has nothing to select") {
     assert(Selection.next(Some(0), 0).isEmpty)
     assert(Selection.previous(Some(0), 0).isEmpty)

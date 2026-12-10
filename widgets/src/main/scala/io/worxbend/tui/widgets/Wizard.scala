@@ -76,7 +76,6 @@ final case class Wizard(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty && titles.nonEmpty then
-      val step = math.max(0, math.min(titles.size - 1, current))
       if fullWidth <= area.width then
         var x = area.x
         titles.zipWithIndex.foreach { case (title, index) =>
@@ -93,7 +92,10 @@ final case class Wizard(
 
   private def fullWidth: Int =
     val labels = titles.zipWithIndex.map { case (title, index) =>
-      val symbol = if index < current then doneSymbol else if index == current then currentSymbol else pendingSymbol
+      val symbol = if index < step then doneSymbol else if index == step then currentSymbol else pendingSymbol
       CharWidth.of(symbol + title)
     }
     labels.sum + CharWidth.of(separator) * math.max(0, titles.size - 1)
+
+  /** `current` clamped to a real step, so measuring and drawing agree on which steps are done. */
+  private def step: Int = math.max(0, math.min(titles.size - 1, current))
