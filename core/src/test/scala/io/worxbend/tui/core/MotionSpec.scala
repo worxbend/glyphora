@@ -57,6 +57,22 @@ final class MotionSpec extends AnyFunSuite:
     assert(steps < 10000, "spring did not settle")
     assert(math.abs(state.position - 1.0) < 1e-2)
 
+  test("a spring reports settled from the state step returns"):
+    val spring = Spring(frequency = 8.0, damping = 1.0)
+    var state  = Spring.State(0.0, 0.0)
+    var steps  = 0
+    while !spring.settled(state, 1.0) && steps < 10000 do
+      state = spring.step(state, 1.0)
+      steps += 1
+    assert(steps < 10000, "spring did not settle")
+    assert(spring.settled(state.position, state.velocity, 1.0))
+
+  test("a spring's settled state honours an explicit epsilon"):
+    val spring = Spring()
+    val near   = Spring.State(1.05, 0.0)
+    assert(!spring.settled(near, 1.0))
+    assert(spring.settled(near, 1.0, 0.1))
+
   test("a spring cannot be built with a time step that would never advance"):
     // `while !settled(...) do step(...)` is the documented usage, and a non-positive step makes that loop hang
     assertThrows[IllegalArgumentException](Spring(deltaTime = 0.0))

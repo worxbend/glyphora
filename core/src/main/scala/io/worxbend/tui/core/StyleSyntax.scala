@@ -35,7 +35,7 @@ private[core] object StyleSyntax:
     tokens(text).flatMap {
       case Nil                                                           => Right(Style.Default)
       case single :: Nil if single.toLowerCase(Locale.ROOT) == "default" => Right(Style.Default)
-      case words                                                         => read(words, Style.Default, fgSet = false)
+      case words                                                         => read(words, Style.Default)
     }
 
   private def tokens(text: String): Either[String, List[String]] =
@@ -85,42 +85,61 @@ private[core] object StyleSyntax:
       case char => char.toString
     } + "\""
 
+  /** Folds `words` into `style` one word at a time. A second bare colour is an error rather than an override, and only
+    * the bare-colour word sets the foreground, so `style.fg` being set is exactly "a colour was already read".
+    */
   @scala.annotation.tailrec
-  private def read(words: List[String], style: Style, fgSet: Boolean): Either[String, Style] =
+  private def read(words: List[String], style: Style): Either[String, Style] =
     words match
       case Nil          => Right(style)
       case word :: rest =>
-        val key = word.toLowerCase(Locale.ROOT)
-        attribute(key) match
-          case Some(flags) => read(rest, style.patch(Style.mods(flags)), fgSet)
-          case None        =>
-            if key.startsWith("not-") && attribute(key.drop(4)).nonEmpty then
-              read(rest, style.without(attribute(key.drop(4)).getOrElse(Modifiers.None)), fgSet)
-            else
-              Underlines.find(_._1 == key) match
-                case Some((_, underline)) => read(rest, style.withUnderlineStyle(underline), fgSet)
-                case None                 =>
-                  key match
-                    case "on"              =>
-                      colour(rest, "on") match
-                        case Left(error)           => Left(error)
-                        case Right((color, after)) => read(after, style.withBg(color), fgSet)
-                    case "underline-color" =>
-                      colour(rest, "underline-color") match
-                        case Left(error)           => Left(error)
-                        case Right((color, after)) => read(after, style.withUnderlineColor(color), fgSet)
-                    case "link"            =>
-                      rest match
-                        case url :: after => read(after, style.withLink(url), fgSet)
-                        case Nil          => Left("'link' needs a target after it")
-                    case _                 =>
-                      if fgSet then Left(s"'$word' is a second foreground colour; write 'on $word' for a background")
-                      else
-                        colour(words, "") match
-                          case Left(_)               => Left(s"'$word' is not a style word or a colour")
-                          case Right((color, after)) => read(after, style.withFg(color), fgSet = true)
+        readWord(word, rest, style) match
+          case Left(error)          => Left(error)
+          case Right((next, after)) => read(after, next)
 
-  private def attribute(key: String): Option[Modifiers] = Attributes.find(_._1 == key).map(_._2)
+  /** `style` with the word at the head of `word :: rest` applied, and the words it left unread. */
+  private def readWord(word: String, rest: List[String], style: Style): Either[String, (Style, List[String])] =
+    val key = word.toLowerCase(Locale.ROOT)
+    attribute(key)
+      .map(flags => style.patch(Style.mods(flags)))
+      .orElse(clearedAttribute(key).map(flags => style.without(flags)))
+      .orElse(underline(key).map(style.withUnderlineStyle))
+      .map(next => Right(next -> rest))
+      .getOrElse(readKeyword(key, word, rest, style))
+
+  /** The words that take an argument — `on`, `underline-color`, `link` — and, failing those, a foreground colour. */
+  private def readKeyword(
+      key: String,
+      word: String,
+      rest: List[String],
+      style: Style,
+  ): Either[String, (Style, List[String])] =
+    key match
+      case "on"                    => colour(rest, "on").map((color, after) => style.withBg(color) -> after)
+      case "underline-color"       =>
+        colour(rest, "underline-color").map((color, after) => style.withUnderlineColor(color) -> after)
+      case "link"                  =>
+        rest match
+          case url :: after => Right(style.withLink(url) -> after)
+          case Nil          => Left("'link' needs a target after it")
+      case _ if style.fg.isDefined =>
+        Left(s"'$word' is a second foreground colour; write 'on $word' for a background")
+      case _                       =>
+        colour(word :: rest, "").left
+          .map(_ => s"'$word' is not a style word or a colour")
+          .map((color, after) => style.withFg(color) -> after)
+
+  /** The flag a `not-<attribute>` word clears. */
+  private def clearedAttribute(key: String): Option[Modifiers] =
+    Option.when(key.startsWith("not-"))(key.drop(4)).flatMap(attribute)
+
+  private def underline(key: String): Option[UnderlineStyle] = Underlines.find(_._1 == key).map(_._2)
+
+  /** The flag an attribute word (lower case, as [[render]] writes it) names.
+    *
+    * Package-visible so [[MarkupLiteral]] reads its tag attributes from this table instead of keeping a second one.
+    */
+  private[core] def attribute(key: String): Option[Modifiers] = Attributes.find(_._1 == key).map(_._2)
 
   /** The colour at the head of `words` — one word, or a prefix and a word — and the words after it.
     *

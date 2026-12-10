@@ -982,7 +982,9 @@ text(markup"[green]✓[/] $passed passed, [red]$failed[/] failed")
 A tag is one or more space-separated words in square brackets; it styles everything up
 to the matching `[/]`, and tags nest, each inner one layered onto the outer with
 `Style.patch`. The words are the attributes `bold`, `dim`, `italic`, `underline`, `blink`,
-`reverse`, `hidden` and `strike` (`underline=curly` and friends for a styled underline);
+`rapid-blink`, `reverse`, `hidden` and `crossed-out` (also spelled `strike`; `b`, `i` and
+`u` are short for the first three), the same words `Style.parse` reads, with
+`underline=curly` and friends for a styled underline;
 a colour in any spelling `Color.parse` reads — `red`, `bright_cyan`, `#ff8800` — plus
 `ansi(208)` for a palette index, which is the foreground, with `on <colour>` for the
 background (`[red on blue]`) or the explicit `fg=`/`bg=`; and `link=<url>`. `[[` is a

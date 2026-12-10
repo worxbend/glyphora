@@ -9,8 +9,9 @@ import scala.quoted.{Expr, Quotes, Varargs}
   * A tag is written in square brackets and holds one or more space-separated words; it styles everything up to the
   * matching `[/]`, and tags nest, each inner one layered onto the outer with [[Style.patch]]. The words are:
   *
-  *   - '''attributes''': `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `hidden`, `strike`;
-  *     `underline=double`, `underline=curly`, `underline=dotted`, `underline=dashed` for a styled underline;
+  *   - '''attributes''': `bold`, `dim`, `italic`, `underline`, `blink`, `rapid-blink`, `reverse`, `hidden`,
+  *     `crossed-out` (or `strike`); `underline=double`, `underline=curly`, `underline=dotted`, `underline=dashed` for a
+  *     styled underline;
   *   - '''colours''', in any spelling [[Color.parse]] reads — `red`, `bright red`, `bright_cyan`, `#ff8800`, `208` —
   *     plus `ansi(n)` for a palette index that reads as one at a glance. A bare colour is the foreground; `on <colour>`
   *     is the background, so `[red on blue]` is red text on blue. A two-word colour keeps its space, and `on` ignores
@@ -81,7 +82,8 @@ object MarkupLiteral:
   )
 
   private val Vocabulary: String =
-    "an attribute (bold, dim, italic, underline, blink, reverse, hidden, strike, underline=double|curly|dotted|dashed), " +
+    "an attribute (bold, dim, italic, underline, blink, rapid-blink, reverse, hidden, crossed-out or strike, " +
+      "underline=double|curly|dotted|dashed), " +
       "a colour (red, bright red, bright_cyan, #ff8800, ansi(208)) for the foreground, 'on <colour>' for the background, " +
       "fg=<colour>, bg=<colour>, link=<url>, or [/] (or [/name]) to close the innermost tag"
 
@@ -234,31 +236,41 @@ object MarkupLiteral:
   private def namesTag(name: String, open: String): Boolean =
     name == open || (!open.contains(' ') && open.contains('=') && open.takeWhile(_ != '=') == name)
 
-  /** One word of an open tag, or the reason it is not one. */
+  /** The short and alternative attribute spellings markup accepts, by the [[StyleSyntax]] word each stands for. */
+  private val AttributeAliases: Map[String, String] = Map(
+    "b"             -> "bold",
+    "i"             -> "italic",
+    "u"             -> "underline",
+    "strike"        -> "crossed-out",
+    "strikethrough" -> "crossed-out",
+    "crossedout"    -> "crossed-out",
+  )
+
+  /** One word of an open tag, or the reason it is not one. The attribute words are [[StyleSyntax]]'s, so a flag added
+    * there is a markup word too.
+    */
   private def attribute(word: String): Either[String, Attribute] =
     val lower = word.toLowerCase(java.util.Locale.ROOT)
+    StyleSyntax.attribute(AttributeAliases.getOrElse(lower, lower)) match
+      case Some(flags) => Right(Attribute.Literal(Style.mods(flags)))
+      case None        => keyedAttribute(word, lower)
+
+  /** A tag word that is not a bare attribute: a styled underline, `fg=`/`bg=`/`link=`, or a foreground colour. */
+  private def keyedAttribute(word: String, lower: String): Either[String, Attribute] =
     lower match
-      case "bold" | "b"                              => Right(Attribute.Literal(Style.Default.bold))
-      case "dim"                                     => Right(Attribute.Literal(Style.Default.dim))
-      case "italic" | "i"                            => Right(Attribute.Literal(Style.Default.italic))
-      case "underline" | "u"                         => Right(Attribute.Literal(Style.Default.underline))
-      case "blink"                                   => Right(Attribute.Literal(Style.Default.blink))
-      case "reverse"                                 => Right(Attribute.Literal(Style.Default.reverse))
-      case "hidden"                                  => Right(Attribute.Literal(Style.Default.hidden))
-      case "strike" | "strikethrough" | "crossedout" => Right(Attribute.Literal(Style.Default.crossedOut))
-      case "underline=double"                        => Right(Attribute.Literal(Style.Default.doubleUnderline))
-      case "underline=curly"                         => Right(Attribute.Literal(Style.Default.curlyUnderline))
-      case "underline=dotted"                        => Right(Attribute.Literal(Style.Default.dottedUnderline))
-      case "underline=dashed"                        => Right(Attribute.Literal(Style.Default.dashedUnderline))
-      case _ if lower.startsWith("fg=")              =>
+      case "underline=double"             => Right(Attribute.Literal(Style.Default.doubleUnderline))
+      case "underline=curly"              => Right(Attribute.Literal(Style.Default.curlyUnderline))
+      case "underline=dotted"             => Right(Attribute.Literal(Style.Default.dottedUnderline))
+      case "underline=dashed"             => Right(Attribute.Literal(Style.Default.dashedUnderline))
+      case _ if lower.startsWith("fg=")   =>
         parseColor(word.drop(3)).map(c => Attribute.Literal(Style.fg(c)))
-      case _ if lower.startsWith("bg=")              =>
+      case _ if lower.startsWith("bg=")   =>
         parseColor(word.drop(3)).map(c => Attribute.Literal(Style.bg(c)))
-      case _ if lower.startsWith("link=")            =>
+      case _ if lower.startsWith("link=") =>
         val url = word.drop(5)
         if url.isEmpty then Left("link= needs a URL, as in [link=https://example.com] or [link=$url]")
         else Right(Attribute.Literal(Style.Default.withLink(url)))
-      case _                                         =>
+      case _                              =>
         parseColor(word).map(c => Attribute.Literal(Style.fg(c)))
 
   /** A colour word: `ansi(n)` for a palette index, or anything [[Color.parse]] reads. */
@@ -347,7 +359,7 @@ object MarkupLiteral:
       case '{ $color: Color } => color
       case other              => report.errorAndAbort(s"[$key=$$…] takes a Color, not a ${other.show}", other)
 
-  /** A fully known style as the expression that rebuilds it. */
+  /** A fully known style as the expression that rebuilds it, every field included. */
   private def encodeLiteral(style: Style)(using Quotes): Expr[Style] =
     if style == Style.Default then '{ Style.Default }
     else
@@ -358,6 +370,7 @@ object MarkupLiteral:
         case Some(url) => '{ Some(${ Expr(url) }) }
         case None      => '{ None }
       val modifiers                  = encodeModifiers(style.modifiers)
+      val cleared                    = encodeModifiers(style.clearedModifiers)
       val underlineStyle             = '{ UnderlineStyle.valueOf(${ Expr(style.underlineStyle.toString) }) }
       '{
         Style(
@@ -367,6 +380,7 @@ object MarkupLiteral:
           link = $link,
           underlineColor = $underlineColor,
           underlineStyle = $underlineStyle,
+          clearedModifiers = $cleared,
         )
       }
 

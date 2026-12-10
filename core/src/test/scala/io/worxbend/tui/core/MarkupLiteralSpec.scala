@@ -21,6 +21,15 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     val text = markup"[bold red]error[/] in plain"
     assert(text == Text(Seq(Line(Seq(Span("error", Style.fg(Color.Red).bold), Span.raw(" in plain"))))))
 
+  test("markup reads Style.parse's attribute words, rapid-blink and crossed-out included"):
+    val text = markup"[rapid-blink crossed-out]x[/]"
+    assert(text.lines.head.spans.head.style == Style.Default.rapidBlink.crossedOut)
+
+  test("a literal tag's generated style equals the folded style field for field"):
+    val style = markup"[bold red on blue]x[/]".lines.head.spans.head.style
+    assert(style == Style.Default.bold.withFg(Color.Red).withBg(Color.Blue))
+    assert(style.clearedModifiers == Style.Default.bold.clearedModifiers)
+
   private inline def errorsOf(inline snippet: String): String =
     scala.compiletime.testing.typeCheckErrors(snippet).map(_.message).mkString("; ")
 

@@ -103,6 +103,17 @@ final class PatternSpec extends AnyFunSuite:
     // 65 steps exist (0..64); 61 frames each spreading nine cells over several steps used to cost far more
     assert(inner.calls <= Effect.PatternLevels + 1, s"${inner.calls} evaluations")
 
+  test("patterned clamps a custom pattern's out-of-range progress to the run's ends"):
+    // cells 0..2 ask for -1, 3..5 for 5 and 6..8 for NaN: none may reach a step outside 0..PatternLevels
+    val wild: Pattern = (_, x, _, _) => if x < 3 then -1.0 else if x < 6 then 5.0 else Double.NaN
+    val inner         = Counting(1.second)
+    val buffer        = frame("abcdefghi")
+    Effect.patterned(wild)(inner).process(500.millis, buffer, buffer.area)
+    assert(inner.calls == 2, s"${inner.calls} evaluations")
+    assert((0 until 3).forall(x => buffer.get(x, 0).symbol == "0"))
+    assert((3 until 6).forall(x => buffer.get(x, 0).symbol == "10"))
+    assert((6 until 9).forall(x => buffer.get(x, 0).symbol == "0"))
+
   test("patterned keeps a wide grapheme when it replays a cached step"):
     val buffer = Buffer(Rect(0, 0, 4, 1))
     buffer.setString(0, 0, "漢字", Style.Default.withFg(Color.White))

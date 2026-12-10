@@ -316,6 +316,10 @@ override def onTick(): Unit =
   velocity = next.velocity
 ```
 
+`settled` takes the same `Spring.State`, so a loop that steps a spring to rest reads
+`while !spring.settled(state, target) do state = spring.step(state, target)`; pass a
+third argument for a tolerance other than the default `1e-3`.
+
 Lower damping bounces; `1.0` is approximately critically damped; higher values feel
 slower. Springs suit scroll or selection motion where a destination can change
 mid-flight.

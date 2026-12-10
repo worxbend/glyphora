@@ -93,8 +93,10 @@ object RgbaImage:
     val width = rows.map(_.size).maxOption.getOrElse(0)
     if rows.isEmpty || width == 0 then Left("an image needs at least one pixel")
     else
-      Right(tabulate(width, rows.size) { (x, y) =>
-        rows(y).lift(x) match
+      // indexed once up front: a List row read per pixel would make the conversion quadratic in the row length
+      val indexed = rows.iterator.map(_.toIndexedSeq).toIndexedSeq
+      Right(tabulate(width, indexed.size) { (x, y) =>
+        indexed(y).lift(x) match
           case Some(color) =>
             val (r, g, b) = Color.approximateRgb(color)
             0xff000000 | (r << 16) | (g << 8) | b

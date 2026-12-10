@@ -428,8 +428,7 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
       cachedArea = area
     val levels       = new Array[Int](area.area)
     area.foreachPosition: (x, y) =>
-      val local = pattern(progress, x, y, area)
-      levels((y - area.y) * area.width + (x - area.x)) = math.round(local * Effect.PatternLevels).toInt
+      levels((y - area.y) * area.width + (x - area.x)) = levelOf(pattern(progress, x, y, area))
     lazy val scratch = Buffer(buffer.area)
     // right to left, so a wide grapheme is written after the continuation column it then reclaims
     var y            = area.bottom - 1
@@ -445,6 +444,13 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
     if elapsed >= total then
       evaluated.clear()
       cachedFrame = None
+
+  /** A cell's pattern progress as its step in `0..PatternLevels`. A user [[Pattern]] is only documented to answer in
+    * `[0, 1]`, so anything outside is clamped (and `NaN` counts as not started): an unclamped step would cost an
+    * evaluation and an area's worth of cached cells per distinct value, and a negative one a negative `elapsed`.
+    */
+  private def levelOf(local: Double): Int =
+    if local.isNaN then 0 else math.round(math.max(0.0, math.min(1.0, local)) * Effect.PatternLevels).toInt
 
   /** `effect` at step `level` over a fresh copy of `rendered`, read back as the area's cells in row-major order. */
   private def evaluate(level: Int, rendered: Buffer, scratch: Buffer, area: Rect): Array[Cell] =
