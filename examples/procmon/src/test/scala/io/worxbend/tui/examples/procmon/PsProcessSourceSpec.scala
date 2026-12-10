@@ -32,3 +32,13 @@ final class PsProcessSourceSpec extends AnyFunSuite:
       assert(process.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS))
       assert(!process.isAlive)
     finally { val _ = process.destroyForcibly() }
+
+  test("a process that keeps stdout open without writing is killed at the timeout, so the read returns"):
+    val process = ProcessBuilder("sh", "-c", "exec sleep 30").start()
+    try
+      val read = java.util.concurrent.CompletableFuture.supplyAsync { () =>
+        PsProcessSource.read(process, 200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+      }
+      assert(read.get(10L, java.util.concurrent.TimeUnit.SECONDS).isEmpty)
+      assert(!process.isAlive)
+    finally { val _ = process.destroyForcibly() }

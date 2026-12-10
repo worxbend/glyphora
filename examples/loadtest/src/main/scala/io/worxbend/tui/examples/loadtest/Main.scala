@@ -2,8 +2,10 @@ package io.worxbend.tui.examples.loadtest
 
 import io.worxbend.tui.dsl.*
 
+import java.net.URI
 import java.util.Locale
 import scala.concurrent.duration.{DurationInt, DurationLong, FiniteDuration}
+import scala.util.Try
 
 /** Where the app sits in the start -> run -> summarise cycle. */
 enum Phase:
@@ -372,8 +374,22 @@ object LoadTestApp:
       requests = intFlag(flags, "--requests", 500),
       concurrency = intFlag(flags, "--concurrency", 8),
     )
-    val target = flags.get("--url").map(url => HttpTarget(url)).getOrElse(FakeTarget())
+    val target = flags.get("--url").fold(FakeTarget())(httpTargetOrFake)
     LoadTestApp(target, plan)
+
+  /** `HttpTarget` builds its request eagerly, and `HttpRequest.newBuilder` throws on anything but an absolute http(s)
+    * URL with a host, so a typo is caught here, said once on stderr, and swapped for the fake target.
+    */
+  private def httpTargetOrFake(url: String): Target =
+    val isHttpUrl = Try(URI.create(url)).toOption.exists { uri =>
+      Option(uri.getScheme).map(_.toLowerCase(Locale.ROOT)).exists(Set("http", "https")) && Option(
+        uri.getHost
+      ).isDefined
+    }
+    if isHttpUrl then HttpTarget(url)
+    else
+      System.err.println(s"loadtest: ignoring --url '$url': not an http(s) URL")
+      FakeTarget()
 
   /** An integer flag with a fallback: unparseable values are ignored, and anything that parses is clamped to at least 1
     * — a one-shot floor for the command line, deliberately simpler than the key handlers' live clamps.

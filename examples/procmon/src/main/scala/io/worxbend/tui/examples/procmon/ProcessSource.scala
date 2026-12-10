@@ -1,7 +1,8 @@
 package io.worxbend.tui.examples.procmon
 
+import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 import scala.util.{Random, Try, Using}
 
 /** One row of the process table, in the units the screen shows them in.
@@ -63,8 +64,23 @@ final class PsProcessSource extends ProcessSource:
 object PsProcessSource:
 
   private[procmon] def read(process: Process, timeout: Long, unit: TimeUnit): Seq[ProcessInfo] =
-    val lines =
-      Using.resource(scala.io.Source.fromInputStream(process.getInputStream, "UTF-8"))(_.getLines().toVector)
+    // Armed before the read: a `ps` that stalls with stdout open would otherwise block the read for ever and the
+    // `waitFor` below would never run. Killing the process closes the pipe, which ends the read. The timer is
+    // cancelled when the process exits first. The kill also closes the stream under a read in flight, so an
+    // `IOException` after the watchdog fired is the timeout, not an I/O failure; any other one propagates.
+    val killed = AtomicBoolean(false)
+    val _      = process
+      .onExit()
+      .orTimeout(timeout, unit)
+      .whenComplete { (_, failure) =>
+        Option(failure).foreach { _ =>
+          killed.set(true)
+          val _ = process.destroyForcibly()
+        }
+      }
+    val lines  =
+      try Using.resource(scala.io.Source.fromInputStream(process.getInputStream, "UTF-8"))(_.getLines().toVector)
+      catch case _: IOException if killed.get => Vector.empty
     if !process.waitFor(timeout, unit) then
       val _ = process.destroyForcibly()
     lines.flatMap(parse)

@@ -1,7 +1,7 @@
 package io.worxbend.tui.testsupport
 
 import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, Size, Style}
-import io.worxbend.tui.runtime.{EventOutcome, RunnerError, TerminalRunner}
+import io.worxbend.tui.runtime.{EventOutcome, RunnerConfig, RunnerError, TerminalRunner, Viewport}
 import io.worxbend.tui.terminal.HeadlessBackend
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -65,6 +65,9 @@ final class TapeSpec extends AnyFunSuite:
     assert(nanos("Sleep 500ms") == 500.millis.toNanos)
     assert(nanos("Sleep 1.5s") == 1500.millis.toNanos)
 
+  test("a Sleep past Long.MaxValue nanoseconds is a parse error, not a wrapped duration"):
+    assert(Tape.parse("Sleep 10000000000s").isLeft)
+
   /** An app that paints what has been typed so far on its first row and quits on Escape. */
   private def echo(backend: HeadlessBackend): Either[RunnerError, Unit] =
     var typed = ""
@@ -123,6 +126,22 @@ final class TapeSpec extends AnyFunSuite:
       }
       assert(result.frames("resized").area.size == Size(20, 4))
     }
+
+  test("a mid-tape Set Width under an inline viewport keeps the terminal's height, not the viewport's"):
+    val tape     = Tape.parse("Type \"a\"\nSet Width 30\n").fold(problem => fail(problem), identity)
+    var terminal = Option.empty[HeadlessBackend]
+    withOutput("inline-resize") { directory =>
+      val _ = Tape.run(tape, directory, "inline-resize") { backend =>
+        terminal = Some(backend)
+        TerminalRunner(backend, RunnerConfig(viewport = Viewport.Inline(3))).run(
+          _ => (),
+          (_, _) => EventOutcome.Ignored,
+          frame =>
+            frame.renderWidget((area, buffer) => buffer.setString(area.x, area.y, "x", Style.Default), frame.area),
+        )
+      }
+    }
+    assert(terminal.flatMap(_.size.toOption).contains(Size(30, 24)))
 
   /** A throwaway directory, or — when `GLYPHORA_TAPE_OUTPUT` is set, as `scripts/render-tapes.sh` sets it — a kept one
     * under it, so the artefacts this suite produces are the ones the script leaves behind.

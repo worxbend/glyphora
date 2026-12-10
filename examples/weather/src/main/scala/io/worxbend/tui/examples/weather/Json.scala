@@ -32,7 +32,7 @@ object Json:
   import scala.annotation.tailrec
 
   def parse(input: String): Either[String, Json] =
-    parseValue(input, 0).flatMap { case (value, afterValue) =>
+    parseValue(input, 0, 0).flatMap { case (value, afterValue) =>
       val trailing = skipWhitespace(input, afterValue)
       if trailing == input.length then Right(value) else Left(s"unexpected trailing content at offset $trailing")
     }
@@ -60,13 +60,19 @@ object Json:
       case JArray(items) => Some(items)
       case _             => None
 
-  private def parseValue(s: String, i: Int): Either[String, (Json, Int)] =
+  /** How many arrays and objects may nest. The reader recurses once per level, and a body is untrusted wire data: past
+    * this bound it answers `Left` rather than letting a `StackOverflowError` escape the `Either`.
+    */
+  private val MaxDepth = 512
+
+  private def parseValue(s: String, i: Int, depth: Int): Either[String, (Json, Int)] =
     val p = skipWhitespace(s, i)
     if p >= s.length then Left(s"unexpected end of input at offset $p")
+    else if depth > MaxDepth then Left(s"nesting deeper than $MaxDepth at offset $p")
     else
       s.charAt(p) match
-        case '{'                   => parseObject(s, p)
-        case '['                   => parseArray(s, p)
+        case '{'                   => parseObject(s, p, depth + 1)
+        case '['                   => parseArray(s, p, depth + 1)
         case '"'                   => parseString(s, p).map { case (value, next) => (JString(value), next) }
         case 't'                   => parseLiteral(s, p, "true", JBool(true))
         case 'f'                   => parseLiteral(s, p, "false", JBool(false))
@@ -74,19 +80,19 @@ object Json:
         case c if isNumberStart(c) => parseNumber(s, p)
         case c                     => Left(s"unexpected character '$c' at offset $p")
 
-  private def parseObject(s: String, open: Int): Either[String, (Json, Int)] =
+  private def parseObject(s: String, open: Int, depth: Int): Either[String, (Json, Int)] =
     def entry(acc: Map[String, Json], p: Int): Either[String, (Map[String, Json], Int)] =
       for
         (key, afterKey) <- parseString(s, p)
         colon = skipWhitespace(s, afterKey)
         _                 <- expect(s, colon, ':')
-        (value, afterVal) <- parseValue(s, colon + 1)
+        (value, afterVal) <- parseValue(s, colon + 1, depth)
       yield (acc + (key -> value), afterVal)
     parseDelimited(s, open, '}', Map.empty, entry, JObject(_))
 
-  private def parseArray(s: String, open: Int): Either[String, (Json, Int)] =
+  private def parseArray(s: String, open: Int, depth: Int): Either[String, (Json, Int)] =
     def element(acc: Vector[Json], p: Int): Either[String, (Vector[Json], Int)] =
-      parseValue(s, p).map { case (value, next) => (acc :+ value, next) }
+      parseValue(s, p, depth).map { case (value, next) => (acc :+ value, next) }
     parseDelimited(s, open, ']', Vector.empty, element, JArray(_))
 
   /** The shared skeleton of `parseObject` and `parseArray`: skip whitespace, parse one element, skip whitespace, then
@@ -101,18 +107,19 @@ object Json:
       element: (A, Int) => Either[String, (A, Int)],
       finish: A => Json,
   ): Either[String, (Json, Int)] =
+    // tail-recursive per element, so a long array costs no stack; only nesting recurses, and that is bounded
+    @tailrec
     def loop(pos: Int, acc: A): Either[String, (Json, Int)] =
       val p = skipWhitespace(s, pos)
       if p < s.length && s.charAt(p) == close then Right((finish(acc), p + 1))
       else
-        for
-          (next, afterElement) <- element(acc, p)
-          sep = skipWhitespace(s, afterElement)
-          result <-
+        element(acc, p) match
+          case Left(problem)               => Left(problem)
+          case Right((next, afterElement)) =>
+            val sep = skipWhitespace(s, afterElement)
             if sep < s.length && s.charAt(sep) == ',' then loop(sep + 1, next)
             else if sep < s.length && s.charAt(sep) == close then Right((finish(next), sep + 1))
             else Left(s"expected ',' or '$close' at offset $sep")
-        yield result
     loop(open + 1, empty)
 
   private def parseString(s: String, quote: Int): Either[String, (String, Int)] =

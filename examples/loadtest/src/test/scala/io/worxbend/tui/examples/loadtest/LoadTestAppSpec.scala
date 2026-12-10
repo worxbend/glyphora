@@ -29,6 +29,17 @@ final class LoadTestAppSpec extends AnyFunSuite:
       body(app, pilot)
     }
 
+  test("a --url that is not an absolute http(s) URL falls back to the fake target instead of crashing"):
+    Seq("example.com", "not a url", "ftp://example.com/").foreach { url =>
+      val backend = HeadlessBackend(Size(88, 30))
+      val app     = LoadTestApp.fromArgs(Array("--url", url))
+      Pilot.using(backend) { app.runWith(backend) } { pilot =>
+        pilot.waitUntil(s"the fake target to be named for --url '$url'")(pilot.screenText.contains("fake://in-memory"))
+        pilot.press("q")
+        assert(pilot.awaitTermination())
+      }
+    }
+
   private def liveThreadsNamed(prefix: String): Seq[String] =
     Thread.getAllStackTraces.keySet.asScala.toSeq
       .filter(thread => thread.isAlive && thread.getName.startsWith(prefix))

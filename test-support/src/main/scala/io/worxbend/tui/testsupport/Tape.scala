@@ -149,12 +149,13 @@ object Tape:
 
   private def sleep(text: String): Option[TapeCommand.Sleep] =
     val matcher = SleepSpec.matcher(text)
-    Option.when(matcher.matches()) {
+    if !matcher.matches() then None
+    else
       val amount = BigDecimal(matcher.group(1))
       // `toLong` on the millisecond count drops a fraction, so 2.9ms becomes 2ms and 0.5ms becomes zero
       val nanos  = if matcher.group(2) == "s" then amount * 1000000000L else amount * 1000000L
-      TapeCommand.Sleep(nanos.toLong.nanos)
-    }
+      // past Long.MaxValue `toLong` keeps only the low 64 bits, so the duration would wrap negative
+      Option.when(nanos <= BigDecimal(Long.MaxValue))(TapeCommand.Sleep(nanos.toLong.nanos))
 
   /** Performs `tape` against the app `app` starts over the backend it is handed, writing `<name>.cast` and every
     * screenshot into `directory` (created if need be). The terminal starts at the size the leading `Set Width`/`Set
@@ -182,7 +183,13 @@ object Tape:
     val screenshots                 = Seq.newBuilder[Path]
     var frames: Map[String, Buffer] = Map.empty
     var recordedFrames              = 0L
+    // the terminal, not the last frame: an inline viewport draws a frame shorter than the terminal it sits in
+    var terminal                    = size
     val pilot                       = Pilot.start(size)(app)
+    def resize(next: Size): Unit    =
+      terminal = next
+      pilot.resize(next.width, next.height)
+      record()
     def record(): Unit              =
       pilot.waitForIdle(waitTimeout)
       if pilot.backend.drawCount > 0 then
@@ -202,7 +209,8 @@ object Tape:
           pilot.press(spec)
           record()
         case TapeCommand.Sleep(duration)   =>
-          clock += duration.toNanos
+          // saturates: several near-maximal sleeps must not wrap the cast's timestamps negative
+          clock = if duration.toNanos > Long.MaxValue - clock then Long.MaxValue else clock + duration.toNanos
         case TapeCommand.Wait(regex)       =>
           val pattern = Pattern.compile(regex)
           pilot.waitUntil(s"the screen to match /$regex/", waitTimeout)(pattern.matcher(pilot.screenText).find())
@@ -216,12 +224,8 @@ object Tape:
           Files.write(svg, BufferExport.svg(frame).getBytes(StandardCharsets.UTF_8))
           screenshots += text += svg
           frames = frames.updated(label, frame)
-        case TapeCommand.SetWidth(columns) =>
-          pilot.resize(columns, pilot.lastFrame.area.height)
-          record()
-        case TapeCommand.SetHeight(rows)   =>
-          pilot.resize(pilot.lastFrame.area.width, rows)
-          record()
+        case TapeCommand.SetWidth(columns) => resize(terminal.copy(width = columns))
+        case TapeCommand.SetHeight(rows)   => resize(terminal.copy(height = rows))
       }
     finally
       try pilot.close()

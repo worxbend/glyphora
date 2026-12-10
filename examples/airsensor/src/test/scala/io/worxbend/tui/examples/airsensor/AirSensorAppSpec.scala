@@ -62,6 +62,17 @@ final class AirSensorAppSpec extends AnyFunSuite:
       assert(pilot.awaitTermination())
     }
 
+  test("a halved interval that is not a whole number of seconds is labelled in milliseconds, not truncated"):
+    withApp(Vector(Right(clean))) { (_, pilot, _) =>
+      pilot.waitUntil("the first reading to render")(pilot.screenText.contains("640 ppm"))
+      pilot.press("-") // 10s -> 5s
+      pilot.press("-") // 5s -> 2500ms
+      pilot.waitUntil("the headline to show the new cadence")(pilot.screenText.contains("every 2500ms"))
+
+      pilot.press("q")
+      assert(pilot.awaitTermination())
+    }
+
   test("a failed poll explains itself and keeps the last good reading on screen"):
     withApp(Vector(Right(clean), Left("sensor offline"))) { (app, pilot, _) =>
       pilot.waitUntil("the first reading to render")(pilot.screenText.contains("640 ppm"))

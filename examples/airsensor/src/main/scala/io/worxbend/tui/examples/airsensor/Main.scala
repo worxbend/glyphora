@@ -208,8 +208,10 @@ class AirSensorApp(
   private def trendOf(metric: Metric)(using ReactiveScope): Trend =
     Trend.between(history.get.map(metric.read), deadband = metric.gaugeMax * AirSensorApp.DeadbandFraction)
 
+  /** Whole seconds only when the interval is one; halving 5s gives 2500ms, which `toSeconds` would print as 2s. */
   private def describe(duration: FiniteDuration): String =
-    if duration < 1.second then s"${duration.toMillis}ms" else s"${duration.toSeconds}s"
+    if duration < 1.second || duration.toMillis % 1000 != 0 then s"${duration.toMillis}ms"
+    else s"${duration.toSeconds}s"
 
 /** The polling half of [[AirSensorApp]]: arming and re-arming the timer, keeping slower-than-the-interval sensors from
   * queueing reads behind each other, and folding each finished read into the signals the view renders from.

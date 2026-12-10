@@ -104,6 +104,13 @@ final class WeatherBoundarySpec extends AnyFunSuite:
       finally { val _ = Thread.interrupted() }
     }
 
+  test("a flat JSON array of 200k elements parses without growing the stack per element"):
+    val body = Vector.fill(200000)("1").mkString("[", ",", "]")
+    assert(Json.parse(body).toOption.flatMap(_.asArray).map(_.size).contains(200000))
+
+  test("JSON nested deeper than the parser's bound is a Left, not a StackOverflowError"):
+    assert(Json.parse("[" * 100000).left.exists(_.contains("nesting deeper than")))
+
   test("JSON model covers escapes, nested values, numeric coercion and existing permissive syntax"):
     val parsed = Json.parse("""{"s":"a\n\u65e5","a":[true,false,null,-1.25e2],"n":2.9}""").toOption.get
     assert(parsed.field("s").flatMap(_.asString).contains("a\n日"))
