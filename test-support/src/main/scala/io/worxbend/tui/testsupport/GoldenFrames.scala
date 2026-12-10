@@ -18,8 +18,8 @@ import scala.util.Using
   * plane was considered and rejected — it would make every fixture unreadable in review, which is the one thing a text
   * snapshot is for.
   *
-  * To (re)generate fixtures, run the tests with `GLYPHORA_GOLDEN_UPDATE=<resources-dir>` — each assertion then writes
-  * its actual frame there instead of comparing, and the diff shows up in review like any code change.
+  * To (re)generate fixtures, run the tests with `GLYPHORA_GOLDEN_UPDATE=<absolute resources-dir>` — each assertion then
+  * writes its actual frame there instead of comparing, and the diff shows up in review like any code change.
   *
   * Comparison ignores trailing line terminators on both sides, so trailing blank rows are not significant: a fixture
   * generated under `GLYPHORA_GOLDEN_UPDATE` always matches the frame it was generated from, and a frame that stops
@@ -53,7 +53,8 @@ object GoldenFrames:
   private val TrailingNewlines: Pattern = Pattern.compile("\\R+$")
 
   /** Compares `buffer` against the `golden/<name>.txt` fixture on the test classpath, or — when
-    * `GLYPHORA_GOLDEN_UPDATE` names a test-resources directory — writes the frame there instead of comparing.
+    * `GLYPHORA_GOLDEN_UPDATE` names a test-resources directory — writes the frame there instead of comparing. A
+    * relative path fails rather than writing into the test JVM's sandbox.
     */
   def assertMatches(name: String, buffer: Buffer): Unit =
     recordingDirectory match
@@ -84,9 +85,9 @@ object GoldenFrames:
     *
     * A blank value is not a setting: `export GLYPHORA_GOLDEN_UPDATE=` (or a CI job that leaks the variable empty rather
     * than unset) must not silently drop every golden assertion in the process to a no-op — see the same "empty is not a
-    * setting" rule for `LC_ALL` in `terminal.TerminalGlyphs`.
+    * setting" rule for `LC_ALL` in `terminal.TerminalGlyphs`. A relative path fails (see [[EnvPaths]]).
     */
-  private def recordingDirectory: Option[Path] = sys.env.get(UpdateEnvVar).filter(_.nonEmpty).map(Path.of(_))
+  private def recordingDirectory: Option[Path] = EnvPaths.absoluteDirectory(UpdateEnvVar)
 
   /** Recording asserts nothing. Say so on stderr, so a run that only rewrote fixtures (a CI job that leaked the
     * environment variable, say) is distinguishable from a run whose golden tests actually compared frames.
@@ -102,7 +103,7 @@ object GoldenFrames:
     if stream == null then // scalafix:ok DisableSyntax; getResourceAsStream returns null when the fixture is absent
       CallSite.fail(
         s"missing golden fixture $FixtureDirectory/$name$extension" +
-          s" — run once with GLYPHORA_GOLDEN_UPDATE=<test-resources-dir>"
+          s" — run once with GLYPHORA_GOLDEN_UPDATE=<absolute test-resources dir>"
       )
     Using.resource(Source.fromInputStream(stream, "UTF-8"))(_.mkString)
 

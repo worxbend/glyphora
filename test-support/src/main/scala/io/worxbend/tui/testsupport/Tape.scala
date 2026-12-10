@@ -60,8 +60,11 @@ object Tape:
     */
   val OutputEnvVar: String = "GLYPHORA_TAPE_OUTPUT"
 
-  /** The directory `GLYPHORA_TAPE_OUTPUT` names, if any. */
-  def outputDirectory: Option[Path] = sys.env.get(OutputEnvVar).filter(_.nonEmpty).map(Path.of(_))
+  /** The directory `GLYPHORA_TAPE_OUTPUT` names, or `None` when it is unset or blank. Fails with an `AssertionError`
+    * when the path is relative: the forked test JVM runs in a Mill sandbox that the next run wipes, so a relative path
+    * would lose every artefact. `scripts/render-tapes.sh` passes an absolute one.
+    */
+  def outputDirectory: Option[Path] = EnvPaths.absoluteDirectory(OutputEnvVar)
 
   /** The virtual time one typed key takes in a recording, so `Type` plays back as typing rather than a paste. */
   val TypingDelay: FiniteDuration = 50.millis

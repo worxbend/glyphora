@@ -31,7 +31,7 @@ private[testsupport] object CallSite:
     * assertion adds its reference here.
     */
   private val Helpers: Set[String] =
-    (Set[Object](BufferAssertions, GoldenFixtures, GoldenFrames, CallSite).map(_.getClass.getName) +
+    (Set[Object](BufferAssertions, EnvPaths, GoldenFixtures, GoldenFrames, CallSite).map(_.getClass.getName) +
       classOf[Pilot].getName)
       .map(_.stripPrefix(LibraryPackage).takeWhile(_ != '$'))
 

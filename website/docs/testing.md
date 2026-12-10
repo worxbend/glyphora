@@ -235,7 +235,8 @@ GLYPHORA_GOLDEN_UPDATE=$PWD/widgets/src/test/resources ./mill widgets.test
 
 Give it an **absolute** path (`$PWD/…` from the repository root). A test JVM forked by
 Mill runs in a sandbox directory that the next run wipes, so a relative path writes the
-files there and they silently disappear.
+files there and they would silently disappear — so a relative path fails the first
+golden assertion instead. `GLYPHORA_TAPE_OUTPUT` follows the same rule.
 
 Nothing is compared during such a run — every `assertMatches` records and returns —
 so each one also prints a line on stderr saying so, which is how a job that
