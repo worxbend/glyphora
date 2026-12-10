@@ -131,6 +131,30 @@ final class BufferExportSpec extends AnyFunSuite:
     assert(a.flatMap(_.fg).contains(Color.Indexed(196)))
     assert(b.flatMap(_.bg).contains(Color.Rgb(1, 2, 3)) && b.exists(_.modifiers.hasAny(Modifiers.Italic)))
 
+  test("html writes spaces for a hidden run and does not keep the concealed characters"):
+    val secret = "s3cret"
+    val buffer = Buffer(Rect(0, 0, 8, 1))
+    buffer.setString(0, 0, secret, Style.Default.hidden)
+    val html   = BufferExport.html(buffer)
+    assert(!html.contains(secret))
+    assert(html.contains("visibility:hidden"))
+    assert(!BufferExport.svg(buffer).contains(secret))
+
+  test("html and svg allow http and https links and drop every other scheme"):
+    val buffer = Buffer(Rect(0, 0, 4, 1))
+    buffer.setString(0, 0, "go", Style.Default.withLink("javascript:alert(1)"))
+    assert(!BufferExport.html(buffer).contains("javascript:"))
+    assert(!BufferExport.svg(buffer).contains("javascript:"))
+    assert(BufferExport.html(buffer).contains("go"))
+    buffer.setString(0, 0, "go", Style.Default.withLink("data:text/html,owned"))
+    assert(!BufferExport.html(buffer).contains("data:text/html"))
+    assert(!BufferExport.svg(buffer).contains("data:text/html"))
+    buffer.setString(0, 0, "go", Style.Default.withLink("file:///tmp/owned"))
+    assert(!BufferExport.html(buffer).contains("file:"))
+    buffer.setString(0, 0, "go", Style.Default.withLink("HTTP://example.com/a"))
+    assert(BufferExport.html(buffer).contains("""href="HTTP://example.com/a""""))
+    assert(BufferExport.svg(buffer).contains("""href="HTTP://example.com/a""""))
+
   test("html wraps the frame in a <pre>, styles runs with spans and links them with <a>"):
     val html      = BufferExport.html(frame(), ExportOptions(title = "page"))
     assert(html.contains("<title>page</title>"))

@@ -51,6 +51,17 @@ final class CellFilterSpec extends AnyFunSuite:
     assert(outer.get(0, 0).symbol == "#" && outer.get(5, 3).symbol == "#")
     assert(outer.get(1, 1).isBlank && outer.get(4, 2).isBlank)
 
+  test("filtered does not erase a wide grapheme whose continuation the filter rejects"):
+    Seq(CellFilter.text, CellFilter.fg(Color.Red)).foreach { filter =>
+      val buffer = Buffer(Rect(0, 0, 4, 1))
+      buffer.setString(0, 0, "漢字", Style.Default.withFg(Color.Red))
+      Effect.fadeOut(1.second, Easing.Linear).filtered(filter).process(1.second, buffer, buffer.area)
+      assert(buffer.get(0, 0).symbol == "漢", filter)
+      assert(buffer.isContinuation(1, 0), filter)
+      assert(buffer.get(2, 0).symbol == "字", filter)
+      assert(buffer.isContinuation(3, 0), filter)
+    }
+
   test("and, or, not and where compose"):
     val buffer = mixedBuffer()
     val filter = CellFilter.text.and(CellFilter.fg(Color.Blue).not).or(CellFilter.where(_.symbol == "d"))

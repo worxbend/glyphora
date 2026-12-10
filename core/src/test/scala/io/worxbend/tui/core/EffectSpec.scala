@@ -99,6 +99,43 @@ final class EffectSpec extends AnyFunSuite:
     assert(visibleCells(during) == 6)
     assert(effect.isDone(2.seconds))
 
+  test("sequence at its exact duration paints the inner effect's end state"):
+    val effect = Effect.sequence(Effect.fadeOut(1.second, Easing.Linear))
+    val buffer = filledBuffer()
+    effect.process(1.second, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.Rgb(0, 0, 0)))
+
+  test("sequence at an interior boundary starts the next effect"):
+    val effect = Effect.sequence(Effect.fadeOut(1.second, Easing.Linear), Effect.dissolve(1.second, Easing.Linear))
+    val buffer = filledBuffer()
+    effect.process(1.second, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.White))
+    assert(!buffer.get(0, 0).isBlank)
+
+  test("sequence of two at its exact duration paints the last effect's end state"):
+    val effect = Effect.sequence(Effect.fadeIn(1.second, Easing.Linear), Effect.fadeOut(1.second, Easing.Linear))
+    val buffer = filledBuffer()
+    effect.process(2.seconds, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.Rgb(0, 0, 0)))
+
+  test("repeat once at its exact duration paints the effect's end state"):
+    val effect = Effect.repeat(Effect.fadeOut(1.second, Easing.Linear), 1)
+    val buffer = filledBuffer()
+    effect.process(1.second, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.Rgb(0, 0, 0)))
+
+  test("repeat at the boundary between cycles restarts the effect"):
+    val effect = Effect.repeat(Effect.fadeOut(1.second, Easing.Linear), 2)
+    val buffer = filledBuffer()
+    effect.process(1.second, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.White))
+
+  test("repeat at its exact duration paints the last cycle's end state"):
+    val effect = Effect.repeat(Effect.fadeOut(1.second, Easing.Linear), 2)
+    val buffer = filledBuffer()
+    effect.process(2.seconds, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.Rgb(0, 0, 0)))
+
   test("delay holds the effect at progress zero, then plays it"):
     val effect  = Effect.delay(1.second, Effect.sweepIn(1.second, Easing.Linear))
     val held    = filledBuffer()

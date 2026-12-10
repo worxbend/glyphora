@@ -119,8 +119,11 @@ private[core] object StyleSyntax:
 
   private def attribute(key: String): Option[Modifiers] = Attributes.find(_._1 == key).map(_._2)
 
-  /** The colour at the head of `words` — one word, or a prefix and a word — and the words after it. */
-  private def colour(words: List[String], after: String): Either[String, (Color, List[String])] =
+  /** The colour at the head of `words` — one word, or a prefix and a word — and the words after it.
+    *
+    * Package-visible so [[MarkupLiteral]] reads tag colours with this reader instead of a second one.
+    */
+  private[core] def colour(words: List[String], after: String): Either[String, (Color, List[String])] =
     words match
       case Nil                                                                                =>
         Left(s"'$after' needs a colour after it")

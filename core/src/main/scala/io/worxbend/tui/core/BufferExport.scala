@@ -1,5 +1,7 @@
 package io.worxbend.tui.core
 
+import java.net.{URI, URISyntaxException}
+
 /** What an export of a [[Buffer]] looks like: the typeface and cell geometry of the picture, the palette named colours
   * resolve through, the colours a cell with no colour of its own is painted in, and a title.
   *
@@ -29,11 +31,12 @@ object ExportOptions:
 /** Pure renderings of a [[Buffer]] into files a person can open without a terminal: an SVG picture, an HTML page and an
   * ANSI text dump.
   *
-  * All three keep colours, text attributes, wide glyphs and OSC 8 links. They are the substrate for documentation
-  * screenshots that cannot drift from the code (render the real widget, write the SVG), for the visual diff a styled
-  * golden fixture reports, and for "export what is on screen" commands. Everything here is a function of its arguments
-  * and allocates only the string it returns, so it may be called from any thread — including, for a frame snapshot, off
-  * the render thread.
+  * All three keep colours, text attributes and wide glyphs. ANSI keeps every OSC 8 link. SVG and HTML write an `href`
+  * only for an `http` or `https` URL, and HTML replaces SGR-hidden characters with spaces so the secret is not in the
+  * file. They are the substrate for documentation screenshots that cannot drift from the code (render the real widget,
+  * write the SVG), for the visual diff a styled golden fixture reports, and for "export what is on screen" commands.
+  * Everything here is a function of its arguments and allocates only the string it returns, so it may be called from
+  * any thread — including, for a frame snapshot, off the render thread.
   *
   * The ANSI forms write each colour in its own natural SGR spelling (named colours as `30`–`37`/`90`–`97`, indexed as
   * `38;5;n`, RGB as `38;2;r;g;b`) rather than resolving it through the palette, so the colours survive a round trip
@@ -92,7 +95,7 @@ object BufferExport:
         painted.decoration.foreach(decoration => attributes ++= s""" text-decoration="$decoration"""")
         val text       = s"<text${attributes.result()}>${escapeXml(shown)}</text>"
         out ++= "    "
-        out ++= run.style.link.fold(text)(url => s"""<a href="${escapeXml(url)}">$text</a>""")
+        out ++= run.style.link.flatMap(webHref).fold(text)(url => s"""<a href="${escapeXml(url)}">$text</a>""")
         out += '\n'
     }
     out ++= "  </g>\n</svg>\n"
@@ -116,8 +119,9 @@ object BufferExport:
         out += '\n'
         y = run.y
       val painted = Painted(run.style, options)
-      // Every cell occupies its column, including gaps between differently styled runs.
-      val text    = padded(run)
+      // Every cell occupies its column, including gaps between differently styled runs. A hidden run keeps that
+      // width as spaces: `visibility:hidden` would still leave the characters in the file.
+      val text    = if painted.hidden then " " * run.columns else padded(run)
       if text.nonEmpty then
         val css  = StringBuilder()
         css ++= s"color:${hex(painted.foreground)}"
@@ -128,7 +132,9 @@ object BufferExport:
         if painted.hidden then css ++= ";visibility:hidden"
         painted.decoration.foreach(decoration => css ++= s";text-decoration:$decoration")
         val span = s"""<span style="${css.result()}">${escapeXml(text)}</span>"""
-        out ++= run.style.link.fold(span)(url => s"""<a href="${escapeXml(url)}" style="color:inherit">$span</a>""")
+        out ++= run.style.link
+          .flatMap(webHref)
+          .fold(span)(url => s"""<a href="${escapeXml(url)}" style="color:inherit">$span</a>""")
     }
     out ++= "</pre>\n</body>\n</html>\n"
     out.result()
@@ -332,6 +338,15 @@ object BufferExport:
 
   private def hex(rgb: Rgb): String =
     f"#${rgb.r}%02x${rgb.g}%02x${rgb.b}%02x"
+
+  /** `url` when its scheme is `http` or `https`, otherwise none. Any other scheme is dropped rather than written into
+    * an `href`: XML escaping does not stop `javascript:` or `data:` from running when the file is opened.
+    */
+  private def webHref(url: String): Option[String] =
+    val scheme =
+      try Option(new URI(url).getScheme)
+      catch case _: URISyntaxException => None
+    scheme.filter(name => name.equalsIgnoreCase("http") || name.equalsIgnoreCase("https")).map(_ => url)
 
   private def escapeXml(text: String): String =
     val out = StringBuilder()

@@ -35,6 +35,9 @@ object Effect:
     * rendered once `effect` has run. The filter is asked about the cell as rendered, before `effect` touched it, so
     * `filtered(CellFilter.fg(Color.Red))(fadeOut(…))` keeps fading the red text however dark it has become.
     *
+    * A continuation cell is not written back. Restoring the lead reclaims its filler, and writing that blank would
+    * erase the wide grapheme the filter kept.
+    *
     * Costs one snapshot of the buffer per frame. The duration is `effect`'s.
     */
   def filtered(filter: CellFilter)(effect: Effect): Effect =
@@ -45,7 +48,7 @@ object Effect:
         effect.process(elapsed, buffer, area)
         area.foreachPosition: (x, y) =>
           val cell = rendered.get(x, y)
-          if !filter.matches(cell, x, y, area) then buffer.set(x, y, cell)
+          if !filter.matches(cell, x, y, area) && !rendered.isContinuation(x, y) then buffer.set(x, y, cell)
 
   /** `effect` played with a spatial shape: each cell runs through `effect` at its own progress, which `pattern` derives
     * from the whole run's progress and the cell's position — a fade that blooms from the centre is
@@ -270,15 +273,16 @@ object Effect:
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         var remaining = elapsed
         var index     = 0
-        // walk past every effect `elapsed` has already outlived, subtracting each whole duration as we go; the walk
-        // stops at the first effect whose duration is not fully consumed, which is the one still playing
+        // a non-final effect is finished once `remaining` reaches its duration, so the next one starts. The last
+        // effect is finished only *past* its duration: at the exact end it still paints, which is its end state.
         var seeking   = true
         while seeking && index < effects.length do
+          val last = index + 1 == effects.length
           effects(index).duration match
-            case finite: FiniteDuration if remaining >= finite =>
+            case finite: FiniteDuration if remaining > finite || (remaining == finite && !last) =>
               remaining -= finite
               index += 1
-            case _                                             => seeking = false
+            case _                                                                              => seeking = false
         if index < effects.length then effects(index).process(remaining, buffer, area)
 
   /** Runs `effects` simultaneously; done when the longest finishes. */
@@ -307,9 +311,13 @@ object Effect:
         if times > 0 then
           effect.duration match
             case finite: FiniteDuration if finite.toNanos > 0 =>
-              val within = (elapsed.toNanos % finite.toNanos).nanos
-              val cycle  = elapsed.toNanos / finite.toNanos
-              if cycle < times then effect.process(within, buffer, area)
+              val elapsedNanos = elapsed.toNanos
+              val spanNanos    = finite.toNanos
+              val cycle        = elapsedNanos / spanNanos
+              val withinNanos  = elapsedNanos % spanNanos
+              // a cycle boundary's modulo is 0, the start of the next cycle. The last boundary is the end state.
+              if cycle < times then effect.process(withinNanos.nanos, buffer, area)
+              else if cycle == times.toLong && withinNanos == 0L then effect.process(finite, buffer, area)
             case _                                            => effect.process(elapsed, buffer, area)
 
   // ---- shared machinery ----
@@ -373,10 +381,12 @@ object Effect:
     else
       val foreground = MemoizedStyleTransform(fg)
       val background = MemoizedStyleTransform(bg)
-      area.foreachPosition: (x, y) =>
-        val cell  = buffer.get(x, y)
-        val style = if target.foreground && !cell.isBlank then foreground(cell.style) else cell.style
-        buffer.set(x, y, cell.copy(style = background(style)))
+      buffer.foreachIndex(area): (x, y, index) =>
+        // set on a continuation blanks the wide grapheme that owns the column
+        if !buffer.continuations(index) then
+          val cell  = buffer.cells(index)
+          val style = if target.foreground && !cell.isBlank then foreground(cell.style) else cell.style
+          buffer.set(x, y, cell.copy(style = background(style)))
 
   private def mapCells(buffer: Buffer, area: Rect)(transform: Style => Style): Unit =
     val memoized = MemoizedStyleTransform(transform)
@@ -421,10 +431,16 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
       val local = pattern(progress, x, y, area)
       levels((y - area.y) * area.width + (x - area.x)) = math.round(local * Effect.PatternLevels).toInt
     lazy val scratch = Buffer(buffer.area)
-    area.foreachPosition: (x, y) =>
-      val index = (y - area.y) * area.width + (x - area.x)
-      val cells = evaluated.getOrElseUpdate(levels(index), evaluate(levels(index), rendered, scratch, area))
-      buffer.set(x, y, cells(index))
+    // right to left, so a wide grapheme is written after the continuation column it then reclaims
+    var y            = area.bottom - 1
+    while y >= area.y do
+      var x = area.right - 1
+      while x >= area.x do
+        val index = (y - area.y) * area.width + (x - area.x)
+        val cells = evaluated.getOrElseUpdate(levels(index), evaluate(levels(index), rendered, scratch, area))
+        buffer.set(x, y, cells(index))
+        x -= 1
+      y -= 1
     // a finished run will not ask again; the cells are an area's worth per step, so do not keep them around
     if elapsed >= total then
       evaluated.clear()

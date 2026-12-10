@@ -127,6 +127,11 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     assert(only(markup"[#ff8800]x[/]") == Style.fg(Color.Rgb(255, 136, 0)))
     assert(only(markup"[ansi(208)]x[/]") == Style.fg(Color.Indexed(208)))
     assert(only(markup"[red on blue]x[/]") == Style.of(Color.Red, Color.Blue))
+    assert(only(markup"[bright red]x[/]") == Style.fg(Color.BrightRed))
+    assert(only(markup"[Bright Red]x[/]") == Style.fg(Color.BrightRed))
+    assert(only(markup"[red ON blue]x[/]") == Style.of(Color.Red, Color.Blue))
+    assert(only(markup"[on bright blue]x[/]") == Style.bg(Color.BrightBlue))
+    assert(only(markup"[LIGHT grey]x[/]") == Style.fg(Color.White))
     assert(only(markup"[fg=red bg=#000]x[/]") == Style.of(Color.Red, Color.Rgb(0, 0, 0)))
     assert(only(markup"[link=https://x.y]x[/]") == Style.Default.withLink("https://x.y"))
     assert(

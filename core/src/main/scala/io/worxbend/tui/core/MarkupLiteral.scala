@@ -11,9 +11,10 @@ import scala.quoted.{Expr, Quotes, Varargs}
   *
   *   - '''attributes''': `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `hidden`, `strike`;
   *     `underline=double`, `underline=curly`, `underline=dotted`, `underline=dashed` for a styled underline;
-  *   - '''colours''', in any spelling [[Color.parse]] reads — `red`, `bright_cyan`, `#ff8800`, `208` — plus `ansi(n)`
-  *     for a palette index that reads as one at a glance. A bare colour is the foreground; `on <colour>` is the
-  *     background, so `[red on blue]` is red text on blue. `fg=<colour>` and `bg=<colour>` are the explicit forms;
+  *   - '''colours''', in any spelling [[Color.parse]] reads — `red`, `bright red`, `bright_cyan`, `#ff8800`, `208` —
+  *     plus `ansi(n)` for a palette index that reads as one at a glance. A bare colour is the foreground; `on <colour>`
+  *     is the background, so `[red on blue]` is red text on blue. A two-word colour keeps its space, and `on` ignores
+  *     case, as every other tag word does. `fg=<colour>` and `bg=<colour>` are the explicit forms;
   *   - `link=<url>`, an OSC 8 hyperlink, carried on [[Style.link]].
   *
   * `[/]` closes the innermost open tag. A named close — `[/bold]`, `[/bold red]`, `[/link]` for a `[link=…]` — closes
@@ -81,7 +82,7 @@ object MarkupLiteral:
 
   private val Vocabulary: String =
     "an attribute (bold, dim, italic, underline, blink, reverse, hidden, strike, underline=double|curly|dotted|dashed), " +
-      "a colour (red, bright_cyan, #ff8800, ansi(208)) for the foreground, 'on <colour>' for the background, " +
+      "a colour (red, bright red, bright_cyan, #ff8800, ansi(208)) for the foreground, 'on <colour>' for the background, " +
       "fg=<colour>, bg=<colour>, link=<url>, or [/] (or [/name]) to close the innermost tag"
 
   /** Parses the literal `parts` of a template with `holeCount` interpolated values between them into rows of pieces.
@@ -130,11 +131,24 @@ object MarkupLiteral:
 
     def attributes(words: List[String]): Either[String, List[Attribute]] =
       words match
-        case Nil                    => Right(Nil)
-        case "on" :: colour :: rest =>
-          parseColor(colour).flatMap(c => attributes(rest).map(Attribute.Literal(Style.bg(c)) :: _))
-        case "on" :: Nil            => Left("'on' must be followed by a background colour, as in [red on blue]")
-        case word :: rest           => attribute(word).flatMap(a => attributes(rest).map(a :: _))
+        case Nil                                                             => Right(Nil)
+        case word :: rest if word.toLowerCase(java.util.Locale.ROOT) == "on" => backgroundColour(rest)
+        case word :: rest                                                    =>
+          attribute(word) match
+            case Right(attr) => attributes(rest).map(attr :: _)
+            case Left(error) =>
+              // a failed single word may still be the first half of `bright red` / `light blue` / `dark grey`
+              StyleSyntax.colour(words, word) match
+                case Right((color, after)) => attributes(after).map(Attribute.Literal(Style.fg(color)) :: _)
+                case Left(_)               => Left(error)
+
+    def backgroundColour(words: List[String]): Either[String, List[Attribute]] =
+      words match
+        case Nil => Left("'on' must be followed by a background colour, as in [red on blue]")
+        case _   =>
+          StyleSyntax.colour(words, "on") match
+            case Right((color, after)) => attributes(after).map(Attribute.Literal(Style.bg(color)) :: _)
+            case Left(_)               => Left(s"'${words.head}' is not a style: expected $Vocabulary")
 
     var index = 0
     var error = Option.empty[String]

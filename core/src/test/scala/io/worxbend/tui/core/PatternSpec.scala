@@ -103,6 +103,17 @@ final class PatternSpec extends AnyFunSuite:
     // 65 steps exist (0..64); 61 frames each spreading nine cells over several steps used to cost far more
     assert(inner.calls <= Effect.PatternLevels + 1, s"${inner.calls} evaluations")
 
+  test("patterned keeps a wide grapheme when it replays a cached step"):
+    val buffer = Buffer(Rect(0, 0, 4, 1))
+    buffer.setString(0, 0, "漢字", Style.Default.withFg(Color.White))
+    Effect
+      .patterned(Pattern.sweep(MotionDirection.Right))(Effect.fadeIn(1.second))
+      .process(Duration.Zero, buffer, buffer.area)
+    assert(buffer.get(0, 0).symbol == "漢")
+    assert(buffer.isContinuation(1, 0))
+    assert(buffer.get(2, 0).symbol == "字")
+    assert(buffer.isContinuation(3, 0))
+
   test("patterned re-evaluates when the rendered content changes under it"):
     val fx     = Effect.patterned(Pattern.sweep(MotionDirection.Right, softness = 0.0001))(Effect.dissolve(1.second))
     val first  = frame("abcdefghi")

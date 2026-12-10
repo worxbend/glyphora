@@ -175,6 +175,26 @@ final class BufferDiffSpec extends AnyFunSuite:
       assert(collected(previous, next).map(_._1.x) == Seq(0, 1), s"style $style")
     }
 
+  test("a double, curly, dotted or dashed underline repaints the column a wide glyph vacates"):
+    Seq(
+      Style.Default.doubleUnderline,
+      Style.Default.curlyUnderline,
+      Style.Default.dottedUnderline,
+      Style.Default.dashedUnderline,
+    ).foreach { style =>
+      val previous = Buffer(Rect(0, 0, 4, 1))
+      previous.setString(0, 0, "漢", style)
+      val next     = Buffer(Rect(0, 0, 4, 1))
+      assert(collected(previous, next).map(_._1.x) == Seq(0, 1), s"style $style")
+    }
+
+  test("a straight underline style without the underline flag does not repaint a vacated column"):
+    val previous = Buffer(Rect(0, 0, 4, 1))
+    previous.setString(0, 0, "漢", Style.Default.withUnderlineStyle(UnderlineStyle.Straight))
+    val next     = Buffer(Rect(0, 0, 4, 1))
+    next.setString(0, 0, "a", Style.Default)
+    assert(collected(previous, next).map(_._1.x) == Seq(0))
+
   test("a wide glyph whose style is invisible on a blank does not repaint its vacated column"):
     // a foreground colour and bold only tint the glyph's own ink; with the glyph gone there is nothing left to clear,
     // so this stays a targeted extra emit rather than "flush every blank beside a shrunken glyph"

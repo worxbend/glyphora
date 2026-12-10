@@ -78,6 +78,24 @@ final class EffectCatalogueSpec extends AnyFunSuite:
     assert(fgAt(at, 0, 0).contains(Color.Rgb(0, 255, 0)))
     assert(bgAt(at, 0, 0).contains(Color.Rgb(0, 255, 0)))
 
+  test("background and both colour effects keep a wide grapheme"):
+    val effects = Seq(
+      Effect.paint(Color.Blue, 1.second, target = ColorTarget.Background),
+      Effect.paint(Color.Blue, 1.second, target = ColorTarget.Both),
+      Effect.hslShift(120.0, 0.0, 0.0, 1.second, target = ColorTarget.Background),
+      Effect.hslShift(120.0, 0.0, 0.0, 1.second, target = ColorTarget.Both),
+    )
+    effects.foreach { effect =>
+      val buffer = Buffer(Rect(0, 0, 4, 1))
+      buffer.setString(0, 0, "漢字", Style.Default.withFg(red))
+      effect.process(1.second, buffer, buffer.area)
+      assert(buffer.get(0, 0).symbol == "漢", effect)
+      assert(buffer.isContinuation(1, 0), effect)
+      assert(buffer.get(2, 0).symbol == "字", effect)
+      assert(buffer.isContinuation(3, 0), effect)
+      assert(buffer.get(0, 0).style.bg.nonEmpty, effect)
+    }
+
   test("hslShift can target the background"):
     val fx = Effect.hslShift(hue = 120.0, saturation = 0.0, lightness = 0.0, 1.second, target = ColorTarget.Background)
     // blue (240°) turned 120° is red (0°)
