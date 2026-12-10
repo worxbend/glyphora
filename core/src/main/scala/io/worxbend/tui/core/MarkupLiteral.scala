@@ -91,38 +91,129 @@ object MarkupLiteral:
     * `Left` carries the first problem found, worded for a compile error.
     */
   private def parse(parts: Seq[String], holeCount: Int): Either[String, Seq[Seq[Piece]]] =
-    val lines   = ArrayBuffer(ArrayBuffer.empty[Piece])
-    val stack   = ArrayBuffer.empty[List[Attribute]] // open tags, outermost first
-    val written = ArrayBuffer.empty[String]          // each open tag's words as written, in step with `stack`
-    val run     = StringBuilder()
-    var pending = Option.empty[String]               // a tag left open at a part boundary, awaiting its hole and `]`
+    MarkupParser(parts, holeCount).result()
 
-    def steps: List[Attribute] = stack.toList.flatten
+  /** The mutable state of one [[parse]]. Created, used and dropped inside one macro expansion, on the compiler's
+    * thread.
+    */
+  private final class MarkupParser(parts: Seq[String], holeCount: Int):
+    private val lines   = ArrayBuffer(ArrayBuffer.empty[Piece])
+    private val stack   = ArrayBuffer.empty[List[Attribute]] // open tags, outermost first
+    private val written = ArrayBuffer.empty[String]          // each open tag's words as written, in step with `stack`
+    private val run     = StringBuilder()
+    private var pending = Option.empty[String] // a tag left open at a part boundary, awaiting its hole and `]`
+    private var error   = Option.empty[String]
 
-    def flushRun(): Unit =
+    /** Reads every part, stopping at the first problem, and answers the rows or that problem. */
+    def result(): Either[String, Seq[Seq[Piece]]] =
+      var index = 0
+      while error.isEmpty && index < parts.length do
+        processEscapes(parts(index)) match
+          case Left(problem) => error = Some(problem)
+          case Right(text)   => readPart(index, text)
+        index += 1
+      finish()
+
+    private def finish(): Either[String, Seq[Seq[Piece]]] =
+      (error, pending) match
+        case (Some(problem), _)             => Left(problem)
+        case (None, Some(body))             => Left(s"the tag [$body$$…] is never closed with ]")
+        case (None, None) if stack.nonEmpty =>
+          Left(s"${stack.length} tag(s) are never closed: every tag needs a matching [/]")
+        case (None, None)                   =>
+          flushRun()
+          Right(lines.map(_.toSeq).toSeq)
+
+    /** One literal part, then the hole after it unless the tag just opened took that hole as its value. */
+    private def readPart(index: Int, text: String): Unit =
+      var at = closePendingTag(text)
+      while error.isEmpty && at < text.length do
+        readAt(index, text, at) match
+          case Right(next)   => at = next
+          case Left(problem) => error = Some(problem)
+      if error.isEmpty && index < holeCount && pending.isEmpty then
+        flushRun()
+        lines.last += Piece.Hole(index, steps)
+
+    /** A hole standing as a tag value must be followed immediately by the tag's `]`: consumes it, and answers the
+      * offset reading `text` starts at.
+      */
+    private def closePendingTag(text: String): Int =
+      pending match
+        case None                            => 0
+        case Some(_) if text.startsWith("]") =>
+          pending = None
+          1
+        case Some(body)                      =>
+          error = Some(s"a tag whose value is an interpolated value must end right after it: [$body$$…]")
+          0
+
+    /** Reads what starts at offset `at` of `text` and answers the offset after it. */
+    private def readAt(index: Int, text: String, at: Int): Either[String, Int] =
+      text.charAt(at) match
+        case '[' if at + 1 < text.length && text.charAt(at + 1) == '[' =>
+          run.append('[')
+          Right(at + 2)
+        case '['                                                       => readTag(index, text, at)
+        case '\n'                                                      =>
+          flushRun()
+          lines += ArrayBuffer.empty[Piece]
+          Right(at + 1)
+        case c                                                         =>
+          run.append(c)
+          Right(at + 1)
+
+    /** The tag opened by the `[` at `at`: closed within this part, or left open for the hole after it. */
+    private def readTag(index: Int, text: String, at: Int): Either[String, Int] =
+      val close = text.indexOf(']', at + 1)
+      if close >= 0 then
+        val body = text.slice(at + 1, close)
+        openTag(body, None, body).map(_ => close + 1)
+      else
+        // the hole is consumed by the tag, not rendered as text
+        openHoleTag(text.drop(at + 1), index).map(_ => text.length)
+
+    /** A tag `body` that runs into hole `index`, which must stand as the whole value of its last `key=` word. */
+    private def openHoleTag(body: String, index: Int): Either[String, Unit] =
+      val key = body.trim.split("\\s+").lastOption.filter(_.endsWith("="))
+      if index == parts.length - 1 then Left(s"the tag [$body is never closed with ]")
+      else
+        key match
+          case None    =>
+            Left(
+              s"a tag cannot be built from an interpolated value ([$body$$…]): an interpolated value is text, " +
+                "never markup, except as the whole value of link=, fg= or bg="
+            )
+          case Some(k) =>
+            val name = k.dropRight(1)
+            HoleKeys.get(name) match
+              case None       =>
+                Left(
+                  s"'$name=' cannot take an interpolated value: only link=, fg= and bg= can, and anywhere else " +
+                    "a value is text, not markup"
+                )
+              case Some(hole) =>
+                val words = body.trim.split("\\s+").toList.dropRight(1).filter(_.nonEmpty)
+                openTag(words.mkString(" "), Some(hole(index)), body).map(_ => pending = Some(body))
+
+    private def steps: List[Attribute] = stack.toList.flatten
+
+    private def flushRun(): Unit =
       if run.nonEmpty then
         lines.last += Piece.Literal(run.result(), steps)
         run.clear()
 
-    def closeTag(): Unit =
+    private def closeTag(): Unit =
       flushRun()
       stack.remove(stack.length - 1)
       written.remove(written.length - 1)
 
-    def openTag(body: String, trailingHole: Option[Attribute], asWritten: String): Either[String, Unit] =
+    private def openTag(body: String, trailingHole: Option[Attribute], asWritten: String): Either[String, Unit] =
       val words = body.trim.split("\\s+").toList.filter(_.nonEmpty)
       if words == List("/") then
         if stack.isEmpty then Left("[/] closes nothing: there is no open tag before it")
         else Right(closeTag())
-      else if words.headOption.exists(_.startsWith("/")) && trailingHole.isEmpty then
-        val name = normalizedTag(body.trim.drop(1))
-        if stack.isEmpty then Left(s"[/$name] closes nothing: there is no open tag before it")
-        else if namesTag(name, written.last) then Right(closeTag())
-        else
-          Left(
-            s"[/$name] does not close the innermost open tag [${written.last}]: a named close must name the tag it " +
-              "closes, or use [/]"
-          )
+      else if words.headOption.exists(_.startsWith("/")) && trailingHole.isEmpty then closeNamedTag(body)
       else if words.isEmpty && trailingHole.isEmpty then Left("an empty tag [] is not a style; did you mean [[?")
       else
         attributes(words).map { resolved =>
@@ -131,7 +222,18 @@ object MarkupLiteral:
           written += normalizedTag(asWritten)
         }
 
-    def attributes(words: List[String]): Either[String, List[Attribute]] =
+    /** A `[/name]` close, checked against the innermost open tag. */
+    private def closeNamedTag(body: String): Either[String, Unit] =
+      val name = normalizedTag(body.trim.drop(1))
+      if stack.isEmpty then Left(s"[/$name] closes nothing: there is no open tag before it")
+      else if namesTag(name, written.last) then Right(closeTag())
+      else
+        Left(
+          s"[/$name] does not close the innermost open tag [${written.last}]: a named close must name the tag it " +
+            "closes, or use [/]"
+        )
+
+    private def attributes(words: List[String]): Either[String, List[Attribute]] =
       words match
         case Nil                                                             => Right(Nil)
         case word :: rest if word.toLowerCase(java.util.Locale.ROOT) == "on" => backgroundColour(rest)
@@ -144,87 +246,14 @@ object MarkupLiteral:
                 case Right((color, after)) => attributes(after).map(Attribute.Literal(Style.fg(color)) :: _)
                 case Left(_)               => Left(error)
 
-    def backgroundColour(words: List[String]): Either[String, List[Attribute]] =
+    private def backgroundColour(words: List[String]): Either[String, List[Attribute]] =
       words match
-        case Nil => Left("'on' must be followed by a background colour, as in [red on blue]")
-        case _   =>
+        case Nil        => Left("'on' must be followed by a background colour, as in [red on blue]")
+        case first :: _ =>
           StyleSyntax.colour(words, "on") match
             case Right((color, after)) => attributes(after).map(Attribute.Literal(Style.bg(color)) :: _)
-            case Left(_)               => Left(s"'${words.head}' is not a style: expected $Vocabulary")
-
-    var index = 0
-    var error = Option.empty[String]
-    while error.isEmpty && index < parts.length do
-      val part = processEscapes(parts(index))
-      part match
-        case Left(problem) => error = Some(problem)
-        case Right(text)   =>
-          var at = 0
-          // a hole standing as a tag value must be followed immediately by the tag's `]`
-          if pending.isDefined then
-            if text.startsWith("]") then
-              pending = None
-              at = 1
-            else
-              error = Some(s"a tag whose value is an interpolated value must end right after it: [${pending.get}$$…]")
-          while error.isEmpty && at < text.length do
-            val c = text.charAt(at)
-            if c == '[' then
-              if at + 1 < text.length && text.charAt(at + 1) == '[' then
-                run.append('[')
-                at += 2
-              else
-                val close = text.indexOf(']', at + 1)
-                if close >= 0 then
-                  val body = text.slice(at + 1, close)
-                  openTag(body, None, body) match
-                    case Left(problem) => error = Some(problem)
-                    case Right(())     => at = close + 1
-                else
-                  val body = text.drop(at + 1)
-                  val key  = body.trim.split("\\s+").lastOption.filter(_.endsWith("="))
-                  if index == parts.length - 1 then error = Some(s"the tag [$body is never closed with ]")
-                  else if key.isEmpty then
-                    error = Some(
-                      s"a tag cannot be built from an interpolated value ([$body$$…]): an interpolated value is text, " +
-                        "never markup, except as the whole value of link=, fg= or bg="
-                    )
-                  else
-                    val name = key.get.dropRight(1)
-                    HoleKeys.get(name) match
-                      case None       =>
-                        error = Some(
-                          s"'$name=' cannot take an interpolated value: only link=, fg= and bg= can, and anywhere else " +
-                            "a value is text, not markup"
-                        )
-                      case Some(hole) =>
-                        val words = body.trim.split("\\s+").toList.dropRight(1).filter(_.nonEmpty)
-                        openTag(words.mkString(" "), Some(hole(index)), body) match
-                          case Left(problem) => error = Some(problem)
-                          case Right(())     =>
-                            pending = Some(body)
-                            // the hole is consumed by the tag, not rendered as text
-                            at = text.length
-            else if c == '\n' then
-              flushRun()
-              lines += ArrayBuffer.empty[Piece]
-              at += 1
-            else
-              run.append(c)
-              at += 1
-          // the hole after this part, unless the tag just opened took it as its value
-          if error.isEmpty && index < holeCount && pending.isEmpty then
-            flushRun()
-            lines.last += Piece.Hole(index, steps)
-      index += 1
-
-    error match
-      case Some(problem)             => Left(problem)
-      case None if pending.isDefined => Left(s"the tag [${pending.get}$$…] is never closed with ]")
-      case None if stack.nonEmpty    => Left(s"${stack.length} tag(s) are never closed: every tag needs a matching [/]")
-      case None                      =>
-        flushRun()
-        Right(lines.map(_.toSeq).toSeq)
+            case Left(_)               => Left(s"'$first' is not a style: expected $Vocabulary")
+  end MarkupParser
 
   /** A tag's words as the error messages and the named-close check compare them: lower case, single-spaced. */
   private def normalizedTag(body: String): String =

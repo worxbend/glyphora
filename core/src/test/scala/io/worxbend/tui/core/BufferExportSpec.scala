@@ -104,6 +104,13 @@ final class BufferExportSpec extends AnyFunSuite:
     assert(rows(1).contains(s"$Esc]8;;https://example.com$Esc\\go$Esc]8;;$Esc\\"), "the link is opened and closed")
     assert(rows(1).endsWith(s"$Esc[0m  $Esc[0m"), "trailing blanks are kept so the frame's width survives a round trip")
 
+  test("ansi and ansiLines write the same OSC 8 open for a link holding a tab and control codes"):
+    val buffer   = Buffer(Rect(0, 0, 2, 1))
+    buffer.setString(0, 0, "go", Style.Default.withLink("https://ex.com/a\tb\u0007c\u009bd"))
+    val expected = s"$Esc]8;;https://ex.com/a\tbcd$Esc\\go$Esc]8;;$Esc\\"
+    assert(BufferExport.ansi(buffer).contains(expected), "ansi keeps the tab and drops C0/C1, as linkOpen does")
+    assert(BufferExport.ansiLines(buffer).contains(expected), "ansiLines writes the same bytes")
+
   test("ansi keeps indexed and RGB colours as themselves rather than through the palette"):
     val buffer = Buffer(Rect(0, 0, 2, 1))
     buffer.setString(0, 0, "a", Style.fg(Color.Indexed(196)))

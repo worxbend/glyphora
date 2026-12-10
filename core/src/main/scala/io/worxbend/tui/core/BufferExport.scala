@@ -159,9 +159,9 @@ object BufferExport:
         out += '\n'
         y = run.y
       out ++= SgrCodec.absolute(run.style, options.ansiColors)
-      run.style.link.foreach(url => out ++= s"$Esc]8;;${stripControls(url)}$Esc\\")
+      run.style.link.foreach(url => out ++= linkOpen(url))
       out ++= padded(run)
-      if run.style.link.isDefined then out ++= s"$Esc]8;;$Esc\\"
+      if run.style.link.isDefined then out ++= LinkClose
     }
     out ++= AnsiReset
     out.result()
@@ -232,8 +232,8 @@ object BufferExport:
   /** Emits the OSC-8 transitions that carry the hyperlink state from `open` to `next`, and answers `next`. */
   private def carryLink(body: StringBuilder, open: Option[String], next: Option[String]): Option[String] =
     if next != open then
-      if open.nonEmpty then body ++= s"$Esc]8;;$Esc\\"
-      next.foreach(url => body ++= s"$Esc]8;;${stripLinkControls(url)}$Esc\\")
+      if open.nonEmpty then body ++= LinkClose
+      next.foreach(url => body ++= linkOpen(url))
     next
 
   /** `symbol`, or a single blank if it is empty or carries a C0/C1 control code: a control byte written verbatim would
@@ -253,10 +253,13 @@ object BufferExport:
   private val Esc       = "\u001b"
   private val AnsiReset = s"$Esc[0m"
 
-  /** An OSC string ends at BEL or ST, so a control character inside a URL would end the link early and print the rest
-    * of it as text; dropping them is what `terminal.AnsiSequences.linkOpen` does too.
+  /** The OSC 8 open for `url`. An OSC string ends at BEL or ST, so a control character inside a URL would end the link
+    * early and print the rest of it as text; [[stripLinkControls]] drops them.
     */
-  private def stripControls(url: String): String = url.filterNot(c => c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0))
+  private def linkOpen(url: String): String = s"$Esc]8;;${stripLinkControls(url)}$Esc\\"
+
+  /** The OSC 8 close: an open with an empty URL. */
+  private val LinkClose = s"$Esc]8;;$Esc\\"
 
   /** One maximal horizontal run of cells sharing a [[Style]], with the continuation column of a wide grapheme folded
     * into the run's `columns` and a wide grapheme always in a run of its own. `text` has trailing blanks stripped;
