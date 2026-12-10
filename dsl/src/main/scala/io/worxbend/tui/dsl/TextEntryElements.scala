@@ -253,12 +253,13 @@ final case class AutocompleteElement(
     val highlight = highlightedIndex(visible)
     val input     = focusedInput(props)
     (area, buffer) =>
-      val row = Rect(area.x, area.y, area.width, 1)
+      val row  = Rect(area.x, area.y, area.width, 1)
       input.render(row, buffer, state.input)
       reportCaret(props, input.caretAt(row, state.input))
-      visible.zipWithIndex.foreach { (candidate, index) =>
+      val left = area.x + 2
+      visible.take(math.max(0, area.height - 1)).zipWithIndex.foreach { (candidate, index) =>
         val rowStyle = if index == highlight && props.focused then focusStyled(props) else props.style.dim
-        buffer.setString(area.x + 2, area.y + 1 + index, candidate, rowStyle)
+        val _        = buffer.setString(left, area.y + 1 + index, candidate, rowStyle, area.right - left)
       }
   private[dsl] def withProps(props: ElementProps): AutocompleteElement       = copy(props = props)
   private[dsl] override def claim: SizeClaim                                 = SizeClaim.rows(1 + matches.size)

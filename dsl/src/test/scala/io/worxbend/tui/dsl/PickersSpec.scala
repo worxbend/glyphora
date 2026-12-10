@@ -45,6 +45,13 @@ final class PickersSpec extends AnyFunSuite with PilotFixture:
     assert(!pilot.screenText.contains("alpha")) // no match either
     quitApp(pilot)
 
+  test("autocomplete suggestions stop at the right edge of their slot"):
+    val state = AutocompleteState()
+    val pilot = startApp(row(autocomplete(Seq("alphabetical"), state).length(6), text("XXXXXXXXXX")))
+    pilot.typeText("a").waitForIdle()
+    assert(pilot.screenLines(1) == "  alph")
+    quitApp(pilot)
+
   test("filePicker navigates directories and accepts a file"):
     val root  = Files.createTempDirectory("glyphora-picker")
     Files.createDirectories(root.resolve("docs"))

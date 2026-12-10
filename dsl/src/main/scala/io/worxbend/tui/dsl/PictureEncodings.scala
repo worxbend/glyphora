@@ -5,6 +5,8 @@ import io.worxbend.tui.runtime.{Async, TaskScope}
 import io.worxbend.tui.terminal.{ITerm2Images, ImageProtocol, KittyGraphics}
 import io.worxbend.tui.widgets.PixelImage
 
+import java.util.concurrent.RejectedExecutionException
+
 import scala.collection.mutable
 
 /** The pictures one host has encoded for its terminal's image protocol, and the ones being encoded now.
@@ -30,12 +32,15 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
   private val pending                        = mutable.HashSet.empty[RgbaImage]
   private val failed                         = mutable.HashSet.empty[RgbaImage]
   private var scope: Option[TaskScope]       = None
+  // bumped by every protocol change, so an encode started under an earlier protocol leaves the newer pending alone
+  private var generation: Long               = 0L
 
   def protocol: Option[ImageProtocol] = current
 
   def protocol_=(next: Option[ImageProtocol]): Unit =
     if next != current then
       current = next
+      generation += 1
       ready.clear()
       pending.clear()
       failed.clear()
@@ -61,13 +66,20 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
     taskScope match
       case None        => store(image, encodeNow(kind, image))
       case Some(tasks) =>
-        pending += image
-        val _ = tasks.runCatching(encodeNow(kind, image)) { result =>
-          // back on the render thread; a protocol change while it ran makes the answer stale
-          if pending.remove(image) && current.contains(kind) then
-            store(image, result.flatten)
-            requestFrame()
-        }
+        val startedIn = generation
+        try
+          val _ = tasks.runCatching(encodeNow(kind, image)) { result =>
+            // back on the render thread; a protocol change while it ran makes the answer stale
+            if startedIn == generation && pending.remove(image) then
+              store(image, result.flatten)
+              requestFrame()
+          }
+          pending += image
+        catch
+          case _: RejectedExecutionException | _: IllegalStateException =>
+            // refused (owner overloaded, or retired with this scope): this frame draws the fallback, and the next one
+            // retries under whatever render owner is current then
+            scope = None
 
   private def store(image: RgbaImage, result: Either[Throwable, GraphicPayload]): Unit =
     result match

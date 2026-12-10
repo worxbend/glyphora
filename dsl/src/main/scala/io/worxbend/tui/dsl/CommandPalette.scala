@@ -49,10 +49,12 @@ private[dsl] final class CommandPalette(declared: () => KeyBindings):
     */
   def element(using theme: Theme): Element =
     val visible = matches
-    selected = math.max(0, math.min(selected, math.max(0, visible.size - 1)))
-    val listing = visible.zipWithIndex.map { (bound, index) =>
-      val marker = if index == selected then "> " else "  "
-      val style  = if index == selected then theme.focus else theme.primary
+    selected = clampedSelection(selected, visible.size)
+    val first   = firstShownRow(selected, visible.size)
+    val listing = visible.slice(first, first + PaletteRows).zipWithIndex.map { (bound, offset) =>
+      val isSelected = first + offset == selected
+      val marker     = if isSelected then "> " else "  "
+      val style      = if isSelected then theme.focus else theme.primary
       Element.text(s"$marker${bound.label}  ${bound.description}").styled(_ => style).length(1)
     }
     val body    = Element
@@ -72,7 +74,7 @@ private[dsl] final class CommandPalette(declared: () => KeyBindings):
         close()
         true
       case KeyEvent(KeyCode.Down, _)   =>
-        selected += 1
+        selected = clampedSelection(selected + 1, matches.size)
         true
       case KeyEvent(KeyCode.Up, _)     =>
         selected = math.max(0, selected - 1)
@@ -85,9 +87,18 @@ private[dsl] final class CommandPalette(declared: () => KeyBindings):
         true
       case _                           => false
 
+  private def clampedSelection(index: Int, count: Int): Int = math.max(0, math.min(index, count - 1))
+
+  /** The first match the listing shows: the panel stops growing at [[PaletteRows]] matches, so a longer list scrolls
+    * just far enough to keep the selected row inside the window.
+    */
+  private def firstShownRow(selectedIndex: Int, count: Int): Int =
+    math.max(0, math.min(selectedIndex - PaletteRows + 1, count - PaletteRows))
+
 /** Dimensions of the built-in command palette overlay: how wide the panel is, how many rows its chrome costs on top of
   * the matches (the panel border plus the filter input), and the height it stops growing at.
   */
 private val PaletteWidth     = 46
 private val PaletteChrome    = 4
 private val PaletteMaxHeight = 14
+private val PaletteRows      = PaletteMaxHeight - PaletteChrome

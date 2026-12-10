@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Event, Size}
 import io.worxbend.tui.terminal.{BackendError, HeadlessBackend}
 import io.worxbend.tui.testsupport.Pilot
 
@@ -189,6 +189,38 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     assert(result.get.contains(None))
     assert(waited >= PromptTask.CancelJoinBound.toMillis, s"answered after only ${waited}ms")
     assert(waited < PromptTask.CancelJoinBound.toMillis + 5_000L, s"waited ${waited}ms")
+
+  test("loader: the end of input stops the remaining items once the prompt has answered None"):
+    val backend         = HeadlessBackend(Size(40, 4))
+    val worker          = AtomicReference(Option.empty[Thread])
+    val (pilot, result) = asking(backend) {
+      Prompt.loader("Endless", 1 to 10_000) { n =>
+        worker.set(Some(Thread.currentThread()))
+        Thread.sleep(20)
+        n
+      }
+    }
+    pilot.waitUntil("the first item to start")(worker.get.isDefined)
+    backend.postEvent(Event.EndOfInput)
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(None))
+    worker.get.foreach(_.join(5_000L))
+    assert(!worker.get.exists(_.isAlive), "the loader kept running items after answering None")
+
+  test("task: a backend failure after Ctrl-C answers None instead of rethrowing the interrupt"):
+    val backend         = HeadlessBackend(Size(40, 8))
+    backend.failNext(HeadlessBackend.Op.Close, BackendError.Io(java.io.IOException("the tty went away")))
+    val started         = java.util.concurrent.CountDownLatch(1)
+    val (pilot, result) = asking(backend) {
+      scala.util.Try(Prompt.task("Waiting") { _ =>
+        started.countDown()
+        Thread.sleep(60_000)
+      })
+    }
+    started.await()
+    pilot.waitForIdle().interrupt()
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(scala.util.Success(None)))
 
   test("loader drives a progress row through every item and answers the results in order"):
     val backend         = HeadlessBackend(Size(40, 4))

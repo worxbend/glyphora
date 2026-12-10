@@ -69,19 +69,36 @@ private[dsl] object PromptTask:
       case PromptSession.Shape.Terminal(backend, theme, plain, ran) =>
         val app = TaskApp(backend, theme, label, rows, body, work, detail)
         app.runWith(backend) match
-          case Left(RunnerError.Backend(_, _))        =>
+          case Left(RunnerError.Backend(_, _)) if app.isCancelled =>
+            // the terminal went away after the user cancelled: the answer is still the cancel, not the interrupt
+            // the work died of, and the interrupted worker is waited for no longer than a cancel ever is
+            app.awaitCancelled(CancelJoinBound)
+            val line = failureText(label, PromptStep.Cancelled)
+            session.record(line)
+            writeLine(Some(plain()), line)
+            None
+          case Left(RunnerError.Backend(_, _))                    =>
             // the terminal went away under the prompt: finish in the plain shape, running the work only if the run
             // never started it — work already under way is waited for, never started a second time
             app.abandon() match
               case None         => inLine(session, label, work, detail, Some(plain()))
               case Some(result) => report(session, label, detail, result, Some(plain()))
-          case Left(RunnerError.Handler(error))       => throw error
-          case Left(RunnerError.QueuedTask(failures)) => throw failures.first
-          case Right(())                              =>
+          case Left(RunnerError.Handler(error))                   =>
+            app.stopWork()
+            throw error
+          case Left(RunnerError.QueuedTask(failures))             =>
+            app.stopWork()
+            throw failures.first
+          case Right(())                                          =>
             ran()
-            session.record(app.summary)
-            if app.outcome.isEmpty then app.awaitCancelled(CancelJoinBound)
-            app.outcome match
+            // read once: stopping the work below can still change what its thread leaves behind
+            val settled = app.settled
+            session.record(app.summaryOf(settled))
+            if settled.isEmpty then
+              // the run ended without the work's answer (Ctrl-C, or the end of input): stop it before waiting on it
+              app.stopWork()
+              app.awaitCancelled(CancelJoinBound)
+            settled match
               case Some(Success(value)) => Some(value)
               case Some(Failure(error)) => throw error
               case None                 => None
@@ -176,8 +193,27 @@ private final class TaskApp[A](
   /** The work's result, `None` when cancelled. Read after the run. */
   def outcome: Option[Try[A]] = finished.peek.flatten
 
-  def summary: String =
-    outcome match
+  /** Whether the user cancelled the run. Safe from any thread. */
+  def isCancelled: Boolean = cancelled.get()
+
+  /** The work's result as the caller should hear it: [[outcome]], or — for a run that ended (the end of input) before
+    * the render thread heard a result the worker had already left — that result. `None` when cancelled or when the work
+    * is still running. Read after the run.
+    */
+  def settled: Option[Try[A]] = outcome.orElse(if finished.peek.isEmpty then produced else None)
+
+  /** Marks the run cancelled and interrupts the worker, so framework-owned loops stop at their next item boundary.
+    * Called on the calling thread once the run has ended without the work's answer.
+    */
+  def stopWork(): Unit =
+    cancelled.set(true)
+    worker.foreach(_.interrupt())
+
+  def summary: String = summaryOf(outcome)
+
+  /** The summary line for `result`, `None` reading as cancelled. */
+  def summaryOf(result: Option[Try[A]]): String =
+    result match
       case Some(Success(value)) => PromptTask.successText(label, detail(value))
       case Some(Failure(error)) =>
         PromptTask.failureText(label, Option(error.getMessage).getOrElse(error.getClass.getSimpleName))
