@@ -100,10 +100,11 @@ final case class Inspect(
           out += Inspect.Row(indent + guide, label, Inspect.header(node) + Inspect.Folded, path, expandable = true)
         case None                 =>
           out += Inspect.Row(indent + guide, label, Inspect.header(node), path, expandable = true)
-          val children = Inspect.children(node)
-          val below    = indent + (if guide.isEmpty then "" else if guide == Inspect.Last then "   " else "│  ")
+          val children  = Inspect.children(node)
+          val below     = indent + (if guide.isEmpty then "" else if guide == Inspect.Last then "   " else "│  ")
+          val lastIndex = children.size - 1 // hoisted: `children` may be a List, where `size` walks it
           children.zipWithIndex.foreach { case ((childLabel, child), index) =>
-            val childGuide = if index == children.size - 1 then Inspect.Last else Inspect.Middle
+            val childGuide = if index == lastIndex then Inspect.Last else Inspect.Middle
             emit(below, childGuide, childLabel, child, path :+ index)
           }
     emit("", "", "", value, Vector.empty)

@@ -34,13 +34,9 @@ object Shape:
   final case class Polyline(points: Seq[(Double, Double)], style: Style = Style.Default) extends Shape:
     def draw(painter: Painter): Unit =
       // one segment per adjacent pair, drawn straight on the painter: a throwaway SegmentShape per segment per frame
-      // would allocate for no reader, and the pairs are walked by index so nothing is dropped or zipped into being
-      var index = 0
-      while index + 1 < points.size do
-        val (x1, y1) = points(index)
-        val (x2, y2) = points(index + 1)
-        painter.paintSegment(x1, y1, x2, y2, style)
-        index += 1
+      // would allocate for no reader, and the pairs come from one iterator pass — indexing a List-backed Seq per pair
+      // would make a long line quadratic
+      Shape.foreachPair(points)((x1, y1, x2, y2) => painter.paintSegment(x1, y1, x2, y2, style))
 
   /** One upright bar per point: a segment from `baseline` up (or down) to the point's own y.
     *
@@ -80,14 +76,9 @@ object Shape:
       style: Style = Style.Default,
   ) extends Shape:
     def draw(painter: Painter): Unit =
-      // one filled span per adjacent pair, drawn straight on the painter — the same no-throwaway, index-walk rule as
+      // one filled span per adjacent pair, drawn straight on the painter — the same no-throwaway, single-pass rule as
       // [[Polyline]]
-      var index = 0
-      while index + 1 < points.size do
-        val (x1, y1) = points(index)
-        val (x2, y2) = points(index + 1)
-        painter.paintFilledSegment(x1, y1, x2, y2, baselineY, style)
-        index += 1
+      Shape.foreachPair(points)((x1, y1, x2, y2) => painter.paintFilledSegment(x1, y1, x2, y2, baselineY, style))
 
   /** A solid axis-aligned rectangle — a highlighted band, a selection box, a heat cell.
     *
@@ -172,6 +163,20 @@ object Shape:
   private def sampleCount(wanted: Double): Int =
     if !wanted.isFinite then MinimumSamples
     else math.max(MinimumSamples, math.min(MaximumSamples.toDouble, wanted.ceil)).toInt
+
+  /** Calls `segment` once per adjacent pair of `points`, in order, walking them in one iterator pass — constant work
+    * per pair whatever kind of `Seq` the caller built. Fewer than two points calls nothing.
+    */
+  private inline def foreachPair(points: Seq[(Double, Double)])(
+      inline segment: (Double, Double, Double, Double) => Unit
+  ): Unit =
+    val it = points.iterator
+    if it.hasNext then
+      var previous = it.next()
+      while it.hasNext do
+        val next = it.next()
+        segment(previous._1, previous._2, next._1, next._2)
+        previous = next
 
   /** The world's coastlines, in EPSG:4326 degrees: x is longitude from −180 to 180, y is latitude from −90 to 90.
     *

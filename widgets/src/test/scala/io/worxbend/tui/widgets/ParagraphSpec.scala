@@ -320,3 +320,15 @@ final class ParagraphSpec extends AnyFunSuite:
   test("a paragraph left at the default style touches no cell it did not write to"):
     val buffer = rendered(Paragraph(Text.raw("hi")), 4, 2)
     assert(buffer.get(3, 1).style == Style.Default)
+
+  test("a scrolled wrapped paragraph draws the same rows as wrapping the whole text and dropping the skipped ones"):
+    val source = "first line wraps over here\n\n  indented 你好 text that wraps\nshort\nlast one wraps too, again"
+    for
+      overflow <- Seq(Overflow.Wrap, Overflow.WrapTrimmed, Overflow.WrapPreserved)
+      blanks   <- overflow.wrapBlanks.toSeq
+      scroll   <- 0 to 10
+    do
+      val reference = Text.raw(source).lines.flatMap(Paragraph.wrapLine(_, 7, blanks)).drop(scroll).take(4)
+      val expected  = rendered(Paragraph(Text(reference)), 7, 4)
+      val actual    = rendered(Paragraph(Text.raw(source), overflow = overflow, scrollY = scroll), 7, 4)
+      assert(lines(actual) == lines(expected), s"$overflow scrolled by $scroll")

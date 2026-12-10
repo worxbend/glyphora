@@ -84,17 +84,17 @@ final case class Paragraph(
       // The `Style.Default` guard matters: without it every paragraph would touch every cell of its area on every
       // frame, and the diff-based flush would lose its cheap path for the overwhelmingly common unstyled case.
       if style != Style.Default then buffer.mapStyle(area)(_.patch(style))
+      // A negative offset is clamped to zero: `drop(-n)` drops nothing, but reading that as "scrolled to the top" is a
+      // decision worth making here rather than inheriting from the collections library.
+      val skipRows  = math.max(0, scrollY)
       // lazily: wrapping the whole document to draw one screenful makes render cost scale with the text, not the area
       val lines     = overflow.wrapBlanks match
-        case Some(blanks) => text.lines.iterator.flatMap(Paragraph.wrappedRows(_, area.width, blanks))
-        case None         => text.lines.iterator
+        case Some(blanks) => Paragraph.wrappedRowsFrom(text.lines, area.width, blanks, skipRows)
+        case None         => text.lines.iterator.drop(skipRows)
       // resolved once for the whole paragraph rather than per row: the widget's style is the floor, the text's own
       // style is laid over it, and each line then lays its own over that inside `LineRenderer`
       val baseStyle = style.patch(text.style)
-      // Skipping happens on the lazy iterator, so scrolling past a long document costs the rows skipped rather than a
-      // full layout of the text. A negative offset is clamped to zero: `drop(-n)` drops nothing, but reading that as
-      // "scrolled to the top" is a decision worth making here rather than inheriting from the collections library.
-      lines.drop(math.max(0, scrollY)).take(area.height).zipWithIndex.foreach { (line, row) =>
+      lines.take(area.height).zipWithIndex.foreach { (line, row) =>
         // the line's own alignment wins over the text's, which wins over the paragraph's argument; `None` at both
         // inner levels means "use the paragraph's", which is what every line said before either could carry one
         val placement  = line.alignment.orElse(text.alignment).getOrElse(alignment)
@@ -203,11 +203,22 @@ object Paragraph:
     * source-line width scan is involved. A short line is returned unchanged, preserving its trailing blanks and spans.
     */
   private[widgets] def wrappedRows(line: Line, width: Int, blanks: WrapBlanks): Iterator[Line] =
+    wrappedRowsOf(line, line.spanGraphemes, width, blanks)
+
+  /** [[wrappedRows]] reading `line`'s clusters from `graphemes`, which must yield exactly what `line.spanGraphemes`
+    * would — the seam that lets [[wrappedRowsFrom]] replay clusters it already read while counting.
+    */
+  private def wrappedRowsOf(
+      line: Line,
+      graphemes: => Iterator[StyledGrapheme],
+      width: Int,
+      blanks: WrapBlanks,
+  ): Iterator[Line] =
     if width <= 0 then Iterator.empty
     else
       new Iterator[Line]:
         private lazy val rows: Iterator[Line] =
-          val source  = line.spanGraphemes
+          val source  = graphemes
           val prefix  = mutable.ArrayBuffer.empty[StyledGrapheme]
           var columns = 0
           if blanks != WrapBlanks.DropAll then
@@ -237,6 +248,52 @@ object Paragraph:
 
         def hasNext: Boolean = rows.hasNext
         def next(): Line     = rows.next()
+
+  /** The wrapped rows of `lines` at `width`, starting `skip` rows in.
+    *
+    * Scrolling a long wrapped document down must not build the rows above the viewport: a whole source line that falls
+    * inside `skip` is only counted, by [[rowsWithin]], and only the line the viewport starts in is wrapped and partly
+    * dropped. The count is the same `max(1, rows)` `heightAt` sums, so the rows skipped here are exactly the rows
+    * [[wrappedRows]] would have produced. `width` must be positive.
+    */
+  private[widgets] def wrappedRowsFrom(lines: Seq[Line], width: Int, blanks: WrapBlanks, skip: Int): Iterator[Line] =
+    val source    = lines.iterator
+    var remaining = skip
+    var firstRows = Iterator.empty[Line]
+    while remaining > 0 && source.hasNext do
+      val line  = source.next()
+      val probe = RowProbe(line, width, blanks, remaining)
+      if probe.rows <= remaining then remaining -= probe.rows
+      else
+        firstRows = wrappedRowsOf(line, probe.replay, width, blanks).drop(remaining)
+        remaining = 0
+    firstRows ++ source.flatMap(wrappedRows(_, width, blanks))
+
+  /** Counts the rows `line` wraps into at `width`, reading no further than it takes to learn they exceed `limit`.
+    *
+    * `rows` is `max(1, n)` — what [[wrappedRows]] yields — when that is at most `limit`, and otherwise some number
+    * above `limit`. The early stop keeps the line a viewport starts inside from being walked to its end only to learn
+    * it is longer than the skip; `replay` then hands back every cluster of the line, the ones already read included, so
+    * that line is not read from its spans a second time. Built and used inside one render call, on the render thread.
+    */
+  private final class RowProbe(line: Line, width: Int, blanks: WrapBlanks, limit: Int):
+    private val graphemes = line.spanGraphemes
+    private val read      = mutable.ArrayBuffer.empty[StyledGrapheme]
+
+    val rows: Int =
+      val sink   = CountingSink()
+      val walker = WrapWalker(width, blanks, sink)
+      while sink.rows <= limit && graphemes.hasNext do
+        val grapheme = graphemes.next()
+        read += grapheme
+        walker.step(grapheme)
+      if sink.rows > limit then sink.rows
+      else
+        walker.finish()
+        math.max(1, sink.rows)
+
+    /** Every cluster of the line, in order: the ones counted, then the ones not yet read. */
+    def replay: Iterator[StyledGrapheme] = read.iterator ++ graphemes
 
   /** How many rows [[wrapLine]] would return for `line` at `width`, without building any of them.
     *

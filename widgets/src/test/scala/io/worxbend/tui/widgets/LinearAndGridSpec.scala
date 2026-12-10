@@ -207,3 +207,7 @@ final class LinearAndGridSpec extends AnyFunSuite:
     SpinnerPreset.All.foreach: preset =>
       val buffer = rendered(SpinnerGrid(250.millis, preset = preset), 9, 2)
       assert(buffer.area == Rect(0, 0, 9, 2), s"${preset.name} resized its area")
+
+  test("a multi-column frame is written one cluster per cell"):
+    val buffer = rendered(SpinnerGrid(0.millis, preset = SpinnerPreset.BouncingBar), 6, 1)
+    assert((0 until 6).map(x => buffer.get(x, 0).symbol) == Seq("[", "=", " ", " ", " ", "]"))

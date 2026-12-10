@@ -64,15 +64,7 @@ final case class Sparkline(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty && data.nonEmpty then
-      // The scale ignores absent points: whatever placeholder sits in `data` at an absent index is not a reading, and
-      // letting it set the ceiling would rescale the whole trace around a number nobody measured. The collect runs only
-      // when there are absent points at all — with an empty `absentColumns` the readings are the data as given, and no
-      // zipWithIndex is built to find them.
-      val ceiling              =
-        if absentColumns.isEmpty then math.max(1L, max.getOrElse(if data.isEmpty then 0L else data.max))
-        else
-          val readings = data.zipWithIndex.collect { case (value, index) if !absentColumns.contains(index) => value }
-          math.max(1L, max.getOrElse(if readings.isEmpty then 0L else readings.max))
+      val ceiling              = math.max(1L, max.getOrElse(largestReading))
       // A series shorter than the area still hugs the edge it is anchored to: LeftToRight starts at index 0,
       // RightToLeft starts windowSize points from the end so its last point lands in the last column. The window is
       // walked by plain index, because which points are absent and what `styleFor` is asked are both stated in terms of
@@ -82,10 +74,12 @@ final case class Sparkline(
       val (firstIndex, offset) = direction match
         case SparkDirection.LeftToRight => (0, 0)
         case SparkDirection.RightToLeft => (data.size - windowSize, area.width - windowSize)
+      // copied out once (at most `area.width` points), so each column reads in constant time even from a List
+      val window               = data.iterator.slice(firstIndex, firstIndex + windowSize).toIndexedSeq
       var column               = 0
       while column < windowSize do
         val index = firstIndex + column
-        val value = data(index)
+        val value = window(column)
         val x     = area.x + offset + column
         if absentColumns.contains(index) then drawAbsent(buffer, x, area)
         else
@@ -102,6 +96,27 @@ final case class Sparkline(
             set = barSet,
           )
         column += 1
+
+  /** The largest value in `data` that is a reading, or `0` when none is.
+    *
+    * The scale ignores absent points: whatever placeholder sits in `data` at an absent index is not a reading, and
+    * letting it set the ceiling would rescale the whole trace around a number nobody measured. One pass, no tuples: the
+    * index is counted alongside the iterator rather than zipped in. Only called with a non-empty `data`.
+    */
+  private def largestReading: Long =
+    if absentColumns.isEmpty then data.max
+    else
+      val values  = data.iterator
+      var index   = 0
+      var found   = false
+      var largest = 0L
+      while values.hasNext do
+        val value = values.next()
+        if !absentColumns.contains(index) && (!found || value > largest) then
+          largest = value
+          found = true
+        index += 1
+      largest
 
   /** Draws the whole of column `x` as the absent glyph, or leaves it untouched when there is none.
     *

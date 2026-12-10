@@ -76,7 +76,8 @@ final case class SpinnerGrid(
             val shade  = ramp.map: chosen =>
               val position = if frames <= 1 then 0.0 else preset.frameIndexAt(at).toDouble / (frames - 1)
               style.withFg(chosen.at(position))
-            val _      =
-              ClusterRow.put(buffer, area.x + col * slotWidth, area.y + row, glyph, shade.getOrElse(style), area.right)
+            // a frame is a whole padded string ("[=   ]"), so it is written cluster by cluster across its slot
+            val slotX  = area.x + col * slotWidth
+            RowCursor(buffer, area.y + row, slotX, slotX + slotWidth).write(glyph, shade.getOrElse(style))
             col += 1
           row += 1
