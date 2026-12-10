@@ -906,13 +906,14 @@ object JLine3Backend:
     * `Duration.Infinite.toMillis` *throws*, so an infinite timeout — which [[Backend.readEvent]] documents and
     * `HeadlessBackend` implements as "block until an event arrives" — used to be caught as an I/O failure and reported
     * as `BackendError.Io`, which the runner treats as fatal. JLine reads a non-positive timeout as an unbounded
-    * blocking read, which is exactly what was asked for.
+    * blocking read, which is exactly what was asked for — and for the same reason a positive timeout shorter than a
+    * millisecond rounds *up* to one: truncated to `0` it would turn a bounded poll into that unbounded read.
     *
     * That encoding is JLine's, not `InputDecoder.awaitReply`'s, which reads `Duration.Inf` as unbounded and a
     * non-positive wait as "already expired". Do not feed this result to the reply round trips.
     */
   private[terminal] def readTimeoutMillis(timeout: Duration): Long =
-    if timeout.isFinite then timeout.toMillis else 0L
+    if timeout.isFinite then math.max(1L, timeout.toMillis) else 0L
 
   /** Reports a teardown step that failed, always, on `System.err`.
     *

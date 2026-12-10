@@ -16,9 +16,6 @@ import scala.util.control.NonFatal
   * I/O failures are values (`Either[BackendError, A]`) because callers can meaningfully degrade (log and continue vs.
   * abort); `throw` is reserved for genuine defects.
   *
-  * `draw` flushes only the cells that changed since the previous `draw` call (diff-based updates); the first call after
-  * construction, or after the buffer area changes, flushes everything.
-  *
   * '''Threading and ownership.''' A backend belongs to the one loop that drives it, and every member runs on that
   * loop's render thread — the thread that calls [[readEvent]], and is therefore the one reader of the input stream —
   * with three exceptions that exist precisely so other threads can reach it: [[wake]], [[requestFullRedraw]] and
@@ -28,15 +25,50 @@ import scala.util.control.NonFatal
   * exceptions to it.
   */
 trait Backend:
+
+  /** The terminal's current size in character cells. `BackendError.Io` when the device cannot be asked. Render thread
+    * only.
+    */
   def size: Either[BackendError, Size]
+
+  /** Presents `buffer` as the whole screen.
+    *
+    * Flushes only the cells that changed since the previous `draw` call (diff-based updates); the first call after
+    * construction, or after the buffer area changes, flushes everything. A failed write is `BackendError.Io`. Render
+    * thread only.
+    */
   def draw(buffer: Buffer): Either[BackendError, Unit]
+
+  /** Takes the terminal out of cooked mode so every key arrives unbuffered and unechoed. Pair it with
+    * [[disableRawMode]] on every exit path. Render thread only.
+    */
   def enableRawMode(): Either[BackendError, Unit]
+
+  /** Restores the cooked mode [[enableRawMode]] replaced. `BackendError.NotInRawMode` when raw mode was never entered
+    * (or was already left), so a doubled teardown is visible rather than silent. Render thread only.
+    */
   def disableRawMode(): Either[BackendError, Unit]
+
+  /** Switches to the alternate screen, so the user's scrollback is untouched and comes back on
+    * [[leaveAlternateScreen]]. `BackendError.UnsupportedTerminal` when the terminal has none. Render thread only.
+    */
   def enterAlternateScreen(): Either[BackendError, Unit]
+
+  /** Returns to the primary screen. Safe to call when the alternate screen is not active. Render thread only. */
   def leaveAlternateScreen(): Either[BackendError, Unit]
+
+  /** Starts mouse reporting at `MouseCaptureMode.Buttons` — presses, releases, drags and the wheel, no hover. The same
+    * as `enableMouseCapture(MouseCaptureMode.Buttons)`. Render thread only.
+    */
   def enableMouseCapture(): Either[BackendError, Unit]
+
+  /** Stops mouse reporting. Safe to call when capture is already off. Render thread only. */
   def disableMouseCapture(): Either[BackendError, Unit]
+
+  /** Hides the terminal's hardware caret. Repeating it is harmless. Render thread only. */
   def hideCursor(): Either[BackendError, Unit]
+
+  /** Shows the terminal's hardware caret again. Repeating it is harmless. Render thread only. */
   def showCursor(): Either[BackendError, Unit]
 
   /** What this terminal is known to support, established once when raw mode was entered.
@@ -105,8 +137,9 @@ trait Backend:
     * without having to move anything.
     *
     * Call it *after* [[draw]], on the render thread: a frame flush is a stream of cursor moves, so a caret parked
-    * before the flush is walked away from by the flush itself. A position outside the terminal is clamped by the device
-    * rather than rejected here, so callers that care must bound it against [[size]] themselves.
+    * before the flush is walked away from by the flush itself. A position past the right or bottom edge is clamped by
+    * the device rather than rejected here, so callers that care must bound it against [[size]] themselves; a negative
+    * coordinate is sent as `0`.
     *
     * The default is a no-op for backends with no real terminal.
     */

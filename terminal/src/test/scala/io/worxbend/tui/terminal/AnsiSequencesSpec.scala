@@ -9,3 +9,7 @@ final class AnsiSequencesSpec extends AnyFunSuite:
   test("moveTo converts zero-based coordinates to one-based ANSI"):
     assert(AnsiSequences.moveTo(0, 0) == s"$Esc[1;1H")
     assert(AnsiSequences.moveTo(9, 4) == s"$Esc[5;10H")
+
+  test("moveTo clamps a negative coordinate to the first row or column instead of writing a minus sign"):
+    // `-` is a CSI intermediate byte, so `ESC[1;-4H` is malformed and the caret never moves
+    assert(AnsiSequences.moveTo(-5, -1) == s"$Esc[1;1H")

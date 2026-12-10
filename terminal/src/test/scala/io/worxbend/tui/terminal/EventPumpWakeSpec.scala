@@ -7,8 +7,11 @@ import org.scalatest.funsuite.AnyFunSuite
 import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable}
 
 import java.io.InterruptedIOException
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.DurationInt
+import scala.util.chaining.scalaUtilChainingOps
 
 /** The production boundary for a wake that lands inside a sequence: [[EventPump.poll]] turns the interrupt into
   * `Right(None)`, and the decoder underneath it must have kept the consumed prefix for the next poll.
@@ -44,3 +47,25 @@ final class EventPumpWakeSpec extends AnyFunSuite:
     val pump  = EventPump(input)
     assert(pump.poll(100.millis) == Right(None))
     assert(pump.poll(100.millis) == Right(Some(Event.Key(KeyEvent(KeyCode.Char('x'), KeyModifiers.Alt)))))
+
+  test("a wake that stalls between finding the reader and interrupting it never reaches the render thread late"):
+    // the wake thread used to read `Some(renderThread)`, stall, and interrupt it after `poll` had already returned:
+    // the stale interrupt then surfaced in frame composition or user code as an InterruptedException
+    val stalled               = CountDownLatch(1)
+    val returned              = CountDownLatch(1)
+    val waker                 = AtomicReference[Option[Thread]](None)
+    val stall: Thread => Unit = _ =>
+      stalled.countDown()
+      val _ = returned.await(200, TimeUnit.MILLISECONDS)
+    lazy val pump: EventPump  = EventPump(
+      InputDecoder { _ =>
+        waker.set(Some(Thread(() => pump.wake()).tap(_.start())))
+        assert(stalled.await(5, TimeUnit.SECONDS))
+        NothingAvailable
+      },
+      stall,
+    )
+    val _                     = pump.poll(100.millis)
+    returned.countDown()
+    waker.get().foreach(_.join(5000))
+    assert(!Thread.interrupted())

@@ -109,6 +109,12 @@ final class ModernProtocolSpec extends AnyFunSuite:
         s"${Osc}99;i=1:d=0;title$St${Osc}99;i=1:d=1:p=body;body$St"
     )
 
+  test("an OSC 9 notification whose text starts with a number and ';' is not read as a ConEmu subcommand"):
+    // `ESC]9;4;3 ST` is OSC 9;4 indeterminate taskbar progress on iTerm2 and Windows Terminal, not a notification
+    assert(
+      AnsiSequences.desktopNotification(DesktopNotificationProtocol.Osc9, "", "4;3") == s"${Osc}9;4,3$St"
+    )
+
   // ------------------------------------------------------------------ taskbar progress
 
   test("taskbar progress goes out as OSC 9;4 in whole percents, and None clears it"):

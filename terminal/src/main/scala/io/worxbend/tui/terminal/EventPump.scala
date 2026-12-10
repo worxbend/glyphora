@@ -14,13 +14,21 @@ import scala.util.control.NonFatal
   * [[postInterrupt]] and [[wake]] are safe from any thread, which is what JLine's signal-dispatch thread and the
   * runner's background work call them from.
   */
-private[terminal] final class EventPump(decoder: InputDecoder):
+private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: Thread => Unit):
+
+  /** The production pump. The two-argument constructor exists only so a test can stall [[wake]] between finding the
+    * parked reader and interrupting it.
+    */
+  def this(decoder: InputDecoder) = this(decoder, _ => ())
 
   private val pendingResize    = AtomicReference[Option[EventPump.PendingResize]](None)
   private val pendingInterrupt = AtomicBoolean(false)
   private val woken            = AtomicBoolean(false)
   // the thread currently parked in `blockingRead`, if any, so `wake` knows whom to interrupt
   private val pollingThread    = AtomicReference[Option[Thread]](None)
+  // Makes `wake`'s find-then-interrupt atomic with `blockingRead`'s clear-then-drop-interrupt, so an interrupt lands
+  // while the read is still registered (and is then cleared) or not at all — never on a thread that has moved on.
+  private val interruptGuard   = Object()
 
   /** The size of the last `Event.Resize` [[poll]] delivered. Read and written by [[poll]] alone, so render-thread
     * confined.
@@ -112,8 +120,10 @@ private[terminal] final class EventPump(decoder: InputDecoder):
       case _: InterruptedIOException => Right(None)
       case NonFatal(error)           => Left(BackendError.Io(error))
     finally
-      pollingThread.set(None) // no read is in flight any more: `wake` has nobody to interrupt
-      val _ = Thread.interrupted() // drop an interrupt that landed after the read completed
+      interruptGuard.synchronized {
+        pollingThread.set(None) // no read is in flight any more: `wake` has nobody to interrupt
+        val _ = Thread.interrupted() // drop an interrupt that landed after the read completed
+      }
   }
 
   /** Cuts short an in-flight [[poll]].
@@ -124,7 +134,12 @@ private[terminal] final class EventPump(decoder: InputDecoder):
   def wake(): Unit =
     woken.set(true)
     // a thread never interrupts its own read: the `woken` flag above already sends it back round the loop
-    pollingThread.get().filter(_ ne Thread.currentThread()).foreach(_.interrupt())
+    interruptGuard.synchronized {
+      pollingThread.get().filter(_ ne Thread.currentThread()).foreach { reader =>
+        beforeInterrupt(reader)
+        reader.interrupt()
+      }
+    }
 
 private[terminal] object EventPump:
 

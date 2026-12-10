@@ -354,7 +354,9 @@ private[terminal] object AnsiSequences:
     * ST, so a stray `ESC \` inside a message would close the notification early and let the rest of the text run as
     * terminal commands — and a notification body is exactly the kind of text that comes from somewhere else. The `;`
     * that separates the OSC 777 fields is also removed from the title, since a title containing one would push the rest
-    * of itself into the body.
+    * of itself into the body. An OSC 9 text that opens with digits and a `;` has that `;` turned into `,`, because
+    * `9;4;…`, `9;2;…` and `9;9;…` are ConEmu subcommands (taskbar progress, message box, working directory), not
+    * notifications.
     */
   def desktopNotification(protocol: DesktopNotificationProtocol, title: String, body: String): String =
     val safeTitle = stripControls(title).replace(";", ",")
@@ -362,12 +364,17 @@ private[terminal] object AnsiSequences:
     protocol match
       case DesktopNotificationProtocol.Osc9   =>
         val text = if safeTitle.isEmpty then safeBody else s"$safeTitle: $safeBody"
-        s"$Esc]9;$text$Esc\\"
+        s"$Esc]9;${withoutConEmuSubcommand(text)}$Esc\\"
       case DesktopNotificationProtocol.Osc777 => s"$Esc]777;notify;$safeTitle;$safeBody$Esc\\"
       case DesktopNotificationProtocol.Osc99  =>
         // kitty's protocol sends the title and the body as two chunks of one notification: `d=0` says more is coming,
         // `d=1` closes it, and `p=body` names the second chunk as the body rather than a second title
         s"$Esc]99;i=1:d=0;$safeTitle$Esc\\$Esc]99;i=1:d=1:p=body;$safeBody$Esc\\"
+
+  private val ConEmuSubcommand = "\\d+;.*".r
+
+  private def withoutConEmuSubcommand(text: String): String =
+    if ConEmuSubcommand.matches(text) then text.replaceFirst(";", ",") else text
 
   /** OSC 9;4 — the ConEmu progress indicator Windows Terminal, Ghostty, WezTerm and others show on the tab or taskbar.
     *
@@ -390,9 +397,13 @@ private[terminal] object AnsiSequences:
       case TaskbarState.Indeterminate      => s"$Esc]9;4;3;0$Esc\\"
       case TaskbarState.Paused(fraction)   => s"$Esc]9;4;4;${percent(fraction)}$Esc\\"
 
-  /** Moves the cursor to an absolute zero-based position (ANSI rows/columns are one-based). */
+  /** Moves the cursor to an absolute zero-based position (ANSI rows/columns are one-based).
+    *
+    * A negative coordinate is clamped to `0`: written as-is its `-` is a CSI intermediate byte, which makes the whole
+    * sequence malformed rather than merely out of range.
+    */
   def moveTo(x: Int, y: Int): String =
-    s"$Esc[${y + 1};${x + 1}H"
+    s"$Esc[${math.max(0, y) + 1};${math.max(0, x) + 1}H"
 
   /** SU — scrolls the whole screen up by `n` rows (XTerm `ctlseqs.ms`, "Scroll Up").
     *
