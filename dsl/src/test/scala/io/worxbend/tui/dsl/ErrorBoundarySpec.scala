@@ -76,6 +76,15 @@ final class ErrorBoundarySpec extends AnyFunSuite with PilotFixture:
     assert(logged.head.logger == "io.worxbend.tui.dsl")
     assert(logged.head.throwable.exists(_.getMessage == "boom"))
 
+  test("handed a LogRing, the same failure rebuilt frame after frame is recorded at Error once, then at Debug"):
+    val ring             = LogRing(10)
+    def explode: Element = throw IllegalStateException("ring stays broken")
+    (1 to 3).foreach { _ =>
+      val tree = errorBoundary(_ => text("fallback"), ring)(explode)
+      val _    = BufferAssertions.rendered(tree.widget, 20, 1)
+    }
+    assert(ring.snapshot.map(_.level) == Vector(LogLevel.Error, LogLevel.Debug, LogLevel.Debug), ring.snapshot)
+
   test("a healthy subtree is unchanged by the boundary: it renders, measures and focuses as itself"):
     val inner = text("fine").wrapped
     val tree  = errorBoundary(_ => text("fallback"))(inner)

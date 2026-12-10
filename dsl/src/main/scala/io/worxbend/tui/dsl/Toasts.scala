@@ -76,7 +76,9 @@ private[dsl] final class ToastStack(now: () => Long):
   private def styleOf(level: NoticeLevel)(using theme: Theme): Style =
     noticeLevelStyle(level).reverse
 
-/** How many toasts are drawn at once — older ones stay queued and appear as the visible ones age out. */
+/** How many toasts are drawn at once: the newest ones. Older toasts stay queued but hidden, and since toasts usually
+  * share a duration they tend to expire before a slot frees up, so a burst past this many can drop its oldest unseen.
+  */
 private val MaxVisibleToasts = 5
 
 /** How far in from the right edge the toast stack sits, and which row it starts on. Row 0 is normally an app's own

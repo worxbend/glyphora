@@ -166,12 +166,14 @@ private[dsl] object ThemeFile:
   private def renderRamp(fill: Option[ColorRamp]): String =
     fill.fold("none")(_.stops.map(_.render).mkString(", "))
 
+  private def isVariantKey(key: String): Boolean = key.startsWith("dark.") || key.startsWith("light.")
+
   def parse(text: String): Either[LineError, Theme] =
     KeyValueLines.read(text, "key = value").flatMap { lines =>
       val settings = lines.map(line => (line.number, line.key, line.value))
       val adaptive = settings.find(_._2 == "adaptive")
       val plain    = settings
-        .filterNot(entry => entry._2 == "adaptive" || entry._2.startsWith("dark.") || entry._2.startsWith("light."))
+        .filterNot(entry => entry._2 == "adaptive" || isVariantKey(entry._2))
       def read(entries: Seq[(Int, String, String)]): Either[LineError, Theme] =
         base(entries).flatMap(start => entries.foldLeft[Either[LineError, Theme]](Right(start))(apply))
       def variant(prefix: String): Either[LineError, Theme]                   =
@@ -188,7 +190,9 @@ private[dsl] object ThemeFile:
             yield theme.withVariants(Some(Theme.Variants(dark, light)))
           case Some((_, _, "false")) | None if settings.size == plain.size + adaptive.size => Right(theme)
           case Some((line, _, _)) => Left(LineError(line, "adaptive: expected true or false; variants require true"))
-          case None               => Left(LineError(1, "dark/light variants require adaptive = true"))
+          case None               =>
+            val firstVariant = settings.find(entry => isVariantKey(entry._2)).fold(1)(_._1)
+            Left(LineError(firstVariant, "dark/light variants require adaptive = true"))
       yield result
     }
 

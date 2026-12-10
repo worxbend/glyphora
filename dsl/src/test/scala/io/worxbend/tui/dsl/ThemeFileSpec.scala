@@ -98,3 +98,12 @@ final class ThemeFileSpec extends AnyFunSuite:
         Style.parse("italic #808080").toOption.get
       )
     )
+
+  test("a dark. key without adaptive = true is reported on the line that carries it"):
+    assert(Theme.parse("name = x\naccent = red\ndark.accent = blue").left.map(_.line) == Left(3))
+
+  test("an adaptive value that is not true or false is reported on its own line"):
+    assert(Theme.parse("name = x\nadaptive = maybe").left.map(_.line) == Left(2))
+
+  test("adaptive = false with a light. key is reported on the adaptive line"):
+    assert(Theme.parse("name = x\nadaptive = false\nlight.accent = red").left.map(_.line) == Left(2))

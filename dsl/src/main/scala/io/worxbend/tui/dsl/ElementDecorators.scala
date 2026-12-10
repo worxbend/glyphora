@@ -253,21 +253,27 @@ private object ErrorBoundaryElement:
 
   private val RememberedFailures = 256
 
-  /** Appends `error` to `ring` when there is one; else logs it at `SEVERE` the first time this failure is seen and at
-    * `FINE` on every repeat.
+  /** Records `error` in `ring` when there is one, else logs it through `java.util.logging` — at `Error`/`SEVERE` the
+    * first time this failure is seen and at `Debug`/`FINE` on every repeat, so a subtree that stays broken does not
+    * flood either sink with one alarm per frame.
     */
   private def report(phase: String, error: Throwable, ring: Option[LogRing]): Unit =
     val message = s"errorBoundary: the subtree threw while $phase; painting the fallback instead"
+    val first   = isFirstReport(phase, error)
     ring match
-      case Some(target) => target.log(LogLevel.Error, log.getName, message, Some(error))
-      case None         =>
-        val site  = error.getStackTrace.headOption.fold("")(_.toString)
-        val seen  = s"$phase|${error.getClass.getName}|${error.getMessage}|$site"
-        val first = reported.synchronized {
-          if reported.size >= RememberedFailures then reported.clear()
-          reported.add(seen)
-        }
-        log.log(if first then Level.SEVERE else Level.FINE, message, error)
+      case Some(target) =>
+        target.log(if first then LogLevel.Error else LogLevel.Debug, log.getName, message, Some(error))
+      case None         => log.log(if first then Level.SEVERE else Level.FINE, message, error)
+
+  /** Whether this failure — by phase, type, message and throw site — has not been reported since the set last filled.
+    */
+  private def isFirstReport(phase: String, error: Throwable): Boolean =
+    val site = error.getStackTrace.headOption.fold("")(_.toString)
+    val seen = s"$phase|${error.getClass.getName}|${error.getMessage}|$site"
+    reported.synchronized {
+      if reported.size >= RememberedFailures then reported.clear()
+      reported.add(seen)
+    }
 
 /** Wraps an element marked `.ensureVisible` during the focus pass, so the area it is handed is reported to the
   * enclosing `scrollView` through [[RevealProbe]]. `id` identifies the request across frames — the element's focus key
