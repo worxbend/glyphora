@@ -3,7 +3,7 @@ package io.worxbend.tui.examples.loadtest
 import io.worxbend.tui.runtime.Async
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
-import java.util.concurrent.{ConcurrentLinkedQueue, ExecutorService, Executors, ThreadFactory, TimeUnit}
+import java.util.concurrent.{ExecutorService, Executors, ThreadFactory, TimeUnit}
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 /** How many requests to fire, and how many at a time. */
@@ -33,7 +33,7 @@ enum RunOutcome:
   */
 final class LoadRunner(target: Target):
 
-  private val completed   = ConcurrentLinkedQueue[Sample]()
+  private val completed   = GenerationQueue[Sample]()
   private val cancelled   = AtomicBoolean(false)
   private val liveWorkers = AtomicInteger(0)
   private val generation  = AtomicInteger(0)
@@ -62,7 +62,6 @@ final class LoadRunner(target: Target):
   def start(plan: Plan)(onFinished: RunOutcome => Unit): Unit =
     val mine = generation.incrementAndGet()
     cancelled.set(false)
-    completed.clear()
     Async.runCatching(driveRun(plan, mine)) {
       case Right(outcome) => onFinished(outcome)
       case Left(failure)  => onFinished(RunOutcome.Crashed(Option(failure.getMessage).getOrElse(failure.toString)))
@@ -82,13 +81,7 @@ final class LoadRunner(target: Target):
     * few thousand requests a second queue a few thousand continuations a second onto the render loop and the frame
     * never finishes. Batching at the frame rate costs nothing, because the screen cannot show more than that anyway.
     */
-  def drain(): Vector[Sample] =
-    val batch = Vector.newBuilder[Sample]
-    var next  = completed.poll()
-    while next != null do // scalafix:ok DisableSyntax; java.util.concurrent interop
-      batch += next
-      next = completed.poll()
-    batch.result()
+  def drain(): Vector[Sample] = completed.drain(generation.get())
 
   /** Runs on one `Async` worker thread: owns the pool, waits for it, and reports how it ended. */
   private def driveRun(plan: Plan, mine: Int): RunOutcome =
@@ -117,12 +110,12 @@ final class LoadRunner(target: Target):
     liveWorkers.incrementAndGet()
     try
       while generation.get() == mine && !cancelled.get() && remaining.getAndDecrement() > 0 do
-        // The generation check also guards the enqueue: a worker from a run that was reset a moment ago must not drop
-        // a stale sample into the next run's counters.
         val sample = target.fire() match
           case Right(latency) => Sample.Ok(latency.toMicros)
           case Left(reason)   => Sample.Failed(reason)
-        if generation.get() == mine then completed.add(sample)
+        // Stamped rather than checked here: a check-then-add can be preempted between the two, so the stale sample of
+        // a run that was reset a moment ago is dropped by `drain` instead.
+        completed.offer(mine, sample)
     catch case _: InterruptedException => () // `shutdownNow` reached us mid-request; stopping is what was asked for
     finally liveWorkers.decrementAndGet()
 
