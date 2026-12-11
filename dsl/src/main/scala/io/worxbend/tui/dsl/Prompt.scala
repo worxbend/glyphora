@@ -76,10 +76,14 @@ object Prompt:
   def confirm(label: String, default: Boolean = false)(using session: PromptSession): Option[Boolean] =
     single(session, ConfirmStep(label, default))
 
-  /** One of `options`: Up/Down (or `k`/`j`) move, Enter answers. `render` is how an option is shown and matched. */
+  /** One of `options`: Up/Down (or `k`/`j`) move, Enter answers. `render` is how an option is shown and matched. An
+    * empty `options` could never be answered, so it is a programmer error and throws `IllegalArgumentException` at the
+    * call rather than hanging the prompt.
+    */
   def select[A](label: String, options: Seq[A], render: A => String = (option: A) => option.toString)(using
       session: PromptSession
   ): Option[A] =
+    require(options.nonEmpty, s"select '$label' has no options: ${Messages.active.promptNothingToChoose}")
     single(
       session,
       ChoiceStep[A, A](
@@ -168,7 +172,8 @@ object Prompt:
     formOf(deriveForm[A](using summonInline[Mirror.ProductOf[A]]))(using session)
 
   /** [[form]] over an explicit spec, with the spec's typed `validators` checked once every field is answered — a
-    * failing one sends the user back to its field.
+    * failing one sends the user back to its field. A select field with no options could never be answered, so it throws
+    * `IllegalArgumentException` at the call, as [[select]] does.
     */
   def formOf[A](spec: FormSpec[A], validators: FieldValidation[A]*)(using session: PromptSession): Option[A] =
     spec.checkValidators(validators)
@@ -177,6 +182,10 @@ object Prompt:
       field.spec.input match
         case FieldInput.BoolField                                                 => ConfirmStep(name, default = false)
         case FieldInput.SelectField(options)                                      =>
+          require(
+            options.nonEmpty,
+            s"form field '$name' is a select with no options: ${Messages.active.promptNothingToChoose}",
+          )
           ChoiceStep[String, String](
             name,
             options,

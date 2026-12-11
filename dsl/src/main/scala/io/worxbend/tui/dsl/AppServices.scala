@@ -104,8 +104,8 @@ trait AppServices extends Notifications:
 
   /** Opens the user's editor (`VISUAL`, then `EDITOR`, then `vi`) on a temporary file holding `initial`, with the
     * terminal handed back for the duration, and answers the file's new content — `None` when the editor left it
-    * unchanged or could not be started. `suffix` is the file's extension, which is what tells the editor which syntax
-    * to highlight. Call from an event handler, like `suspend`.
+    * unchanged, exited non-zero (vim's `:cq`, the usual way to abort), or could not be started. `suffix` is the file's
+    * extension, which is what tells the editor which syntax to highlight. Call from an event handler, like `suspend`.
     */
   def editExternally(initial: String, suffix: String = ".md"): Option[String]
 

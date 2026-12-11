@@ -76,3 +76,13 @@ final class PictureEncodingsSpec extends AnyFunSuite with PilotFixture:
       assert(pilot.readOnRenderThread(encodings.payloadFor(first)).map(_.data).contains("ITerm2"))
       quitApp(pilot)
     }
+
+  test("failed encodes are remembered for the Kept most recent pictures only, so the oldest retries"):
+    withEncoder((_, _) => throw IllegalStateException("encoder broken")) {
+      val encodings = PictureEncodings(() => ())
+      encodings.protocol = Some(ImageProtocol.Kitty)
+      val pictures  = (0 to PictureEncodings.Kept).map(index => RgbaImage.tabulate(1, 1)((_, _) => 0xff000000 | index))
+      pictures.foreach(picture => assert(encodings.payloadFor(picture).isEmpty))
+      assert(encodings.hasFailed(pictures.last))
+      assert(!encodings.hasFailed(pictures.head), "the oldest failure was evicted and is retried")
+    }

@@ -295,7 +295,8 @@ final case class TableElement(
 ) extends FlexContainer:
   type Self = TableElement
   override def debugName: String = "table"
-  def widget: Widget             =
+  // Layout and painting share this immutable description, so the rows are converted once per node, as far as drawn.
+  lazy val widget: Widget        =
     // every argument by name, so that a new `ofStrings` parameter cannot slide into the wrong slot; the header takes the
     // theme's `"table.header"` component when it has one, and the widget's own bold otherwise
     w.Table.ofStrings(
@@ -558,16 +559,21 @@ final case class LogConsoleElement(
     (area, buffer) =>
       val rows = ring.snapshot.filter(matches)
       if !area.isEmpty && rows.nonEmpty then
-        val shown = scroll.fold(rows)(state => rows.slice(state.windowTop(rows.size, area.height), rows.size))
+        // one record is one row and `Log` follows the tail of what it holds, so only the rows that fit are formatted:
+        // the tail when following, and no more than fits below a detached window's top
+        val shown = scroll.fold(rows.takeRight(area.height)) { state =>
+          val top = state.windowTop(rows.size, area.height)
+          rows.slice(top, top + area.height)
+        }
         val state = w.LogState(math.max(1, shown.size))
-        // a detached window draws from its top row down; `Log` follows the tail of what it holds, so hand it no more
-        // than fits below that top
-        shown.take(if scroll.isDefined then area.height else shown.size).foreach(record => state.append(row(record)))
+        shown.foreach(record => state.append(row(record)))
         w.Log(props.style).render(area, buffer, state)
+
+  private val childPrefix: String = prefix + "."
 
   private def matches(record: LogRecord): Boolean =
     record.level.atLeast(minimumLevel) &&
-      (prefix.isEmpty || record.logger == prefix || record.logger.startsWith(prefix + "."))
+      (prefix.isEmpty || record.logger == prefix || record.logger.startsWith(childPrefix))
 
   private def row(record: LogRecord): Line =
     val level    = record.level match

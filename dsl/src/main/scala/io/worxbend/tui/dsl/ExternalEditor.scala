@@ -66,15 +66,21 @@ private[dsl] object ExternalEditor:
     if quote.isDefined then Seq(command) else words.toSeq
 
   /** Writes `initial` to a temporary file with `suffix`, runs the editor on it, reads it back and deletes it. `Some` of
-    * the new content when the editor changed it, `None` when it did not or could not run.
+    * the new content when the editor changed it, `None` when it did not, could not run, or exited non-zero — the way
+    * vim's `:cq` and git's commit editor say "abort", so a non-zero exit discards whatever the file holds.
     */
   def edit(command: Seq[String], initial: String, suffix: String, suspend: (=> Unit) => Unit): Option[String] =
     val file = Files.createTempFile("glyphora-edit-", suffix)
     try
       Files.writeString(file, initial)
-      launch(command :+ file.toString, suspend)
-      val edited = Files.readString(file)
-      Option.when(edited != initial)(edited)
+      launch(command :+ file.toString, suspend).flatMap {
+        case 0    =>
+          val edited = Files.readString(file)
+          Option.when(edited != initial)(edited)
+        case code =>
+          log.log(Level.INFO, s"editor exited with $code; edit discarded")
+          None
+      }
     catch
       case NonFatal(error) =>
         log.log(Level.WARNING, s"could not edit externally with ${command.mkString(" ")}", error)
@@ -84,15 +90,21 @@ private[dsl] object ExternalEditor:
 
   /** Opens `path` in the editor, at `line` when given (`+N`, which vi, vim, nano and emacs all accept). */
   def open(command: Seq[String], path: Path, line: Option[Int], suspend: (=> Unit) => Unit): Unit =
-    try launch(command ++ line.map(n => s"+$n") :+ path.toString, suspend)
+    try
+      launch(command ++ line.map(n => s"+$n") :+ path.toString, suspend)
+        .filter(_ != 0)
+        .foreach(code => log.log(Level.INFO, s"editor exited with $code on $path"))
     catch case NonFatal(error) => log.log(Level.WARNING, s"could not open $path with ${command.mkString(" ")}", error)
 
-  private def launch(argv: Seq[String], suspend: (=> Unit) => Unit): Unit =
+  /** Runs the editor with the terminal handed back: its exit code, or `None` when it could not be started. */
+  private def launch(argv: Seq[String], suspend: (=> Unit) => Unit): Option[Int] =
+    var exitCode: Option[Int] = None
     suspend {
       // A backend may translate escaping body exceptions into fatal terminal I/O failures. Isolate the editor here,
       // while allowing actual release/reacquisition failures from `suspend` to retain their backend semantics.
       try
         val process = new ProcessBuilder(argv*).inheritIO().start()
-        val _       = process.waitFor()
+        exitCode = Some(process.waitFor())
       catch case NonFatal(error) => log.log(Level.WARNING, "could not launch external editor", error)
     }
+    exitCode

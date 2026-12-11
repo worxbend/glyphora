@@ -1,7 +1,7 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.Size
-import io.worxbend.tui.macros.deriveForm
+import io.worxbend.tui.macros.{FormFieldType, deriveForm}
 import io.worxbend.tui.terminal.HeadlessBackend
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -127,6 +127,13 @@ final class PromptFormSpec extends AnyFunSuite with PilotFixture:
     assert(Prompt.formOf(spec, check) == Some(Config("api", 443, tls = true)))
     val failing         = Prompt.answers(Seq("api", "70000", "no"), _ => ())
     assert(intercept[IllegalArgumentException](Prompt.formOf(spec, check)(using failing)).getMessage.contains("port"))
+
+  test("a form whose select field has no options throws at the call"):
+    final case class EmptyChoice(choice: String)
+    given FormFieldType[String] = FormFieldType.ofLabels[String](Seq.empty)
+    given PromptSession         = Prompt.answers(Seq(""), _ => ())
+    val error                   = intercept[IllegalArgumentException](Prompt.formOf(deriveForm[EmptyChoice]))
+    assert(error.getMessage.contains("form field 'choice' is a select with no options"), error.getMessage)
 
   test("path completes against the directory with Tab"):
     val base    = Files.createTempDirectory("prompt-path")

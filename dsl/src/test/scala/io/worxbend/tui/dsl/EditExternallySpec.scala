@@ -59,6 +59,12 @@ final class EditExternallySpec extends AnyFunSuite with PilotFixture:
     drive(app, "e")
     assert(app.edited.contains(None))
 
+  test("editExternally discards the content when the editor exits non-zero, the way :cq aborts"):
+    val directory = Files.createTempDirectory("glyphora-edit")
+    val app       = EditorApp(script(directory, "printf 'partial\\n' >> \"$1\"\nexit 1"))
+    drive(app, "e")
+    assert(app.edited.contains(None))
+
   test("openInEditor hands the editor the path and a +line argument"):
     val directory = Files.createTempDirectory("glyphora-edit")
     val recorded  = directory.resolve("args.txt")

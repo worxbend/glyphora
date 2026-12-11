@@ -1,6 +1,7 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{KeyCode, Size}
+import io.worxbend.tui.runtime.Async
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.ManualClock
 
@@ -96,6 +97,28 @@ final class SplashAndEffectsSpec extends AnyFunSuite with PilotFixture:
     pilot.advanceClock(clock, 75.millis)
     pilot.waitUntil("the effect to visibly alter the frame")(!pilot.screenText.contains("solid content here"))
     pilot.advanceClock(clock, 100.millis)
+    pilot.waitUntil("the content to be fully restored")(pilot.screenText.contains("solid content here"))
+    pilot.pressKey(KeyCode.Char('q'))
+    assert(pilot.awaitTermination())
+
+  test("runEffect from an Async continuation paints with no key pressed and no tickRate configured"):
+    val backend      = HeadlessBackend(Size(20, 3))
+    val clock        = ManualClock()
+    val drawsAtStart = new java.util.concurrent.atomic.AtomicLong(-1L)
+    val app          = new TuiApp:
+      override def onStart(): Unit                  =
+        val _ = Async.after(10.millis) {
+          drawsAtStart.set(backend.drawCount)
+          runEffect(Effect.dissolve(150.millis))
+        }
+      override def bindings: KeyBindings            = KeyBindings(binding("q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element = text("solid content here")
+    val pilot        = startPilot(backend) { app.runWith(backend, clock.reading) }
+    pilot.waitUntil("the effect to be started")(drawsAtStart.get() >= 0)
+    pilot.waitUntil("starting the effect to owe a frame")(backend.drawCount > drawsAtStart.get())
+    pilot.advanceClock(clock, 75.millis, draws = 0)
+    pilot.waitUntil("the effect to visibly alter the frame")(!pilot.screenText.contains("solid content here"))
+    pilot.advanceClock(clock, 100.millis, draws = 0)
     pilot.waitUntil("the content to be fully restored")(pilot.screenText.contains("solid content here"))
     pilot.pressKey(KeyCode.Char('q'))
     assert(pilot.awaitTermination())

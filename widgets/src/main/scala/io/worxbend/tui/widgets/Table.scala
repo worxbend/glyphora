@@ -135,7 +135,8 @@ object Table:
       footerStyle: Style = Style.Default.bold,
   ): Table =
     Table(
-      rows = rows.map(_.map(Line.raw)),
+      // lazy so `render`, which pulls only the rows that fit, converts only those
+      rows = LazyList.from(rows).map(_.map(Line.raw)),
       widths = widths,
       header = header.map(_.map(Line.raw)),
       footer = footer.map(_.map(Line.raw)),

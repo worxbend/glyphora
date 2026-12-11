@@ -6,6 +6,7 @@ import io.worxbend.tui.terminal.{ITerm2Images, ImageProtocol, KittyGraphics}
 import io.worxbend.tui.widgets.PixelImage
 
 import java.util.concurrent.RejectedExecutionException
+import java.util.logging.{Level, Logger}
 
 import scala.collection.mutable
 
@@ -30,7 +31,9 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
   private var current: Option[ImageProtocol] = None
   private val ready                          = mutable.LinkedHashMap.empty[RgbaImage, GraphicPayload]
   private val pending                        = mutable.HashSet.empty[RgbaImage]
-  private val failed                         = mutable.HashSet.empty[RgbaImage]
+  // insertion-ordered and capped at Kept, like `ready`: each entry holds a whole picture, so an unbounded set of
+  // failures would keep every frame a broken encoder ever saw
+  private val failed                         = mutable.LinkedHashSet.empty[RgbaImage]
   private var scope: Option[TaskScope]       = None
   // bumped by every protocol change, so an encode started under an earlier protocol leaves the newer pending alone
   private var generation: Long               = 0L
@@ -86,7 +89,10 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
       case Right(payload) =>
         ready.update(image, payload)
         if ready.size > PictureEncodings.Kept then ready.remove(ready.head._1)
-      case Left(_)        => failed += image
+      case Left(error)    =>
+        PictureEncodings.log.log(Level.WARNING, "picture encode failed; drawing the fallback", error)
+        failed += image
+        if failed.size > PictureEncodings.Kept then failed -= failed.head
 
   private def encodeNow(kind: ImageProtocol, image: RgbaImage): Either[Throwable, GraphicPayload] =
     try Right(GraphicPayload(kind.tag, PictureEncodings.encode(kind, image)))
@@ -98,8 +104,10 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
 
 private[dsl] object PictureEncodings:
 
-  /** How many encoded pictures a host keeps. */
+  /** How many encoded pictures a host keeps, and how many failed ones it remembers not to retry. */
   val Kept: Int = 16
+
+  private val log: Logger = Logger.getLogger("io.worxbend.tui.dsl")
 
   /** The encoder: the protocol's own payload for an image. A seam for tests, which swap in a slow or gated one to watch
     * the fallback frame; one JVM per test class keeps a swap from leaking.

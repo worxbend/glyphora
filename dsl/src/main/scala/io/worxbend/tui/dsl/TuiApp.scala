@@ -319,13 +319,17 @@ trait TuiApp:
     * ticker retargets to whatever the composed frame needs, so no `config.tickRate` is required; the effect is dropped
     * once done.
     */
-  protected final def runEffect(effect: Effect): Unit = effects.start(effect)
+  protected final def runEffect(effect: Effect): Unit =
+    effects.start(effect)
+    owePlaybackFrame()
 
   /** Starts a post-render [[Effect]] over the whole frame under `key`, replacing the effect already running under that
     * key — pressing a flash binding twenty times plays one flash, timed from the last press, rather than twenty
     * stacked. Unkeyed effects and effects under other keys are left running.
     */
-  protected final def runEffect(key: String, effect: Effect): Unit = effects.start(key, effect)
+  protected final def runEffect(key: String, effect: Effect): Unit =
+    effects.start(key, effect)
+    owePlaybackFrame()
 
   /** Starts a post-render [[Effect]] under `key` confined to the element declared with `.key(scope)` — flash this
     * panel, dissolve this toast. The effect covers only the rect that node was painted into, looked up on every frame,
@@ -333,7 +337,13 @@ trait TuiApp:
     * turns the host's bounds recording on. `runEffect("flash", fx, scope = "flash")` keys and scopes it by the same
     * name.
     */
-  protected final def runEffect(key: String, effect: Effect, scope: String): Unit = effects.start(key, effect, scope)
+  protected final def runEffect(key: String, effect: Effect, scope: String): Unit =
+    effects.start(key, effect, scope)
+    owePlaybackFrame()
+
+  // the ambient ticker is retargeted after a frame, so an effect started from a timer or an `Async` continuation — where
+  // no consumed key paints one — owes one frame before it ticks
+  private def owePlaybackFrame(): Unit = requestRedraw()
 
   /** Pushes a screen; modal screens layer over the current view, full screens replace it.
     *
