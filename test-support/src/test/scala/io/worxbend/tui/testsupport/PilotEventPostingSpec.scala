@@ -1,6 +1,18 @@
 package io.worxbend.tui.testsupport
 
-import io.worxbend.tui.core.{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, Position, Rect, Size, Style}
+import io.worxbend.tui.core.{
+  Event,
+  KeyCode,
+  KeyEvent,
+  KeyModifiers,
+  MouseButton,
+  MouseEvent,
+  MouseEventKind,
+  Position,
+  Rect,
+  Size,
+  Style,
+}
 import io.worxbend.tui.runtime.{EventOutcome, Frame, TerminalRunner}
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -28,6 +40,7 @@ final class PilotEventPostingSpec extends AnyFunSuite:
     val pastes: AtomicReference[Seq[String]]   = AtomicReference(Seq.empty)
     val focus: AtomicReference[Seq[Boolean]]   = AtomicReference(Seq.empty)
     val mice: AtomicReference[Seq[MouseEvent]] = AtomicReference(Seq.empty)
+    val keys: AtomicReference[Seq[Event]]      = AtomicReference(Seq.empty)
 
     def record[A](holder: AtomicReference[Seq[A]], value: A): Unit =
       val _ = holder.updateAndGet(_ :+ value)
@@ -47,25 +60,28 @@ final class PilotEventPostingSpec extends AnyFunSuite:
 
   private def handle(observed: Observed, consumeInterrupt: Boolean, event: Event): EventOutcome =
     event match
-      case Event.Tick         =>
+      case Event.Tick                          =>
         val _ = observed.ticks.incrementAndGet()
         EventOutcome.Redraw
-      case Event.Paste(text)  =>
+      case Event.Paste(text)                   =>
         observed.record(observed.pastes, text)
         EventOutcome.Redraw
-      case Event.FocusGained  =>
+      case Event.FocusGained                   =>
         observed.record(observed.focus, true)
         EventOutcome.Redraw
-      case Event.FocusLost    =>
+      case Event.FocusLost                     =>
         observed.record(observed.focus, false)
         EventOutcome.Redraw
-      case Event.Interrupt    =>
+      case Event.Interrupt                     =>
         val _ = observed.interrupts.incrementAndGet()
         if consumeInterrupt then EventOutcome.Redraw else EventOutcome.Ignored
-      case Event.Mouse(mouse) =>
+      case Event.Mouse(mouse)                  =>
         observed.record(observed.mice, mouse)
         EventOutcome.Redraw
-      case _                  => EventOutcome.Ignored
+      case key: (Event.Key | Event.KeyRelease) =>
+        observed.record(observed.keys, key)
+        EventOutcome.Redraw
+      case _                                   => EventOutcome.Ignored
 
   private def render(observed: Observed, frame: Frame): Unit =
     frame.renderWidget(
@@ -223,4 +239,78 @@ final class PilotEventPostingSpec extends AnyFunSuite:
       )
       val failure = intercept[AssertionError](pilot.click(Rect(3, 1, 0, 1)))
       assert(failure.getMessage.contains("empty rect"))
+    finally pilot.close()
+
+  // ------------------------------------------------------------------ wheel, button and key-release verbs
+
+  test("each scroll verb posts its own wheel kind with no button, the given modifiers, once per notch"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      pilot
+        .scrollUp(1, 1)
+        .scrollDown(Position(2, 2), 2, KeyModifiers.Ctrl)
+        .scrollLeft(3, 3)
+        .scrollRight(4, 4)
+        .waitForIdle()
+      assert(
+        observed.mice.get() == Seq(
+          MouseEvent(Position(1, 1), MouseEventKind.ScrollUp, KeyModifiers.None, MouseButton.Unknown),
+          MouseEvent(Position(2, 2), MouseEventKind.ScrollDown, KeyModifiers.Ctrl, MouseButton.Unknown),
+          MouseEvent(Position(2, 2), MouseEventKind.ScrollDown, KeyModifiers.Ctrl, MouseButton.Unknown),
+          MouseEvent(Position(3, 3), MouseEventKind.ScrollLeft, KeyModifiers.None, MouseButton.Unknown),
+          MouseEvent(Position(4, 4), MouseEventKind.ScrollRight, KeyModifiers.None, MouseButton.Unknown),
+        )
+      )
+    finally pilot.close()
+
+  test("clickWith posts Down then Up with the button it is given"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      pilot.clickWith(5, 6, MouseButton.Right).waitForIdle()
+      assert(
+        observed.mice.get() == Seq(
+          MouseEvent(Position(5, 6), MouseEventKind.Down, KeyModifiers.None, MouseButton.Right),
+          MouseEvent(Position(5, 6), MouseEventKind.Up, KeyModifiers.None, MouseButton.Right),
+        )
+      )
+    finally pilot.close()
+
+  test("mouseDown alone posts exactly one Down with the given modifiers and button"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      pilot.mouseDown(Position(1, 1), KeyModifiers.Shift, MouseButton.Middle).waitForIdle()
+      assert(
+        observed.mice.get() ==
+          Seq(MouseEvent(Position(1, 1), MouseEventKind.Down, KeyModifiers.Shift, MouseButton.Middle))
+      )
+    finally pilot.close()
+
+  test("mouseUp alone posts exactly one Up with the given modifiers and button"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      pilot.mouseUp(Position(2, 1), KeyModifiers.Alt, MouseButton.Right).waitForIdle()
+      assert(
+        observed.mice.get() ==
+          Seq(MouseEvent(Position(2, 1), MouseEventKind.Up, KeyModifiers.Alt, MouseButton.Right))
+      )
+    finally pilot.close()
+
+  test("release posts a KeyRelease, not a Key"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      pilot.release("a").waitForIdle()
+      assert(observed.keys.get() == Seq(Event.KeyRelease(KeyEvent(KeyCode.Char('a'.toInt), KeyModifiers.None))))
+    finally pilot.close()
+
+  test("a malformed key spec fails with the spec in the message"):
+    val observed = Observed()
+    val pilot    = start(observed, consumeInterrupt = false)
+    try
+      val failure = intercept[IllegalArgumentException](pilot.press("ctrl+"))
+      assert(failure.getMessage.startsWith("bad key spec 'ctrl+'"))
     finally pilot.close()

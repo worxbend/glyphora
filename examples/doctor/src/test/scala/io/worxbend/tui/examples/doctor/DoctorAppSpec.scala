@@ -15,16 +15,18 @@ final class DoctorAppSpec extends AnyFunSuite:
     "COLORTERM"    -> "truecolor",
   )
 
-  private def withDoctor[A](body: (DoctorApp, Pilot) => A): A =
+  private val kittyCapabilities = TerminalCapabilities(
+    kittyKeyboard = Support.Yes,
+    bracketedPaste = Support.Yes,
+    backgroundColor = Some(Color.Rgb(0x1e, 0x1e, 0x2e)),
+    terminalVersion = Some("kitty(0.35.2)"),
+  )
+
+  private def withDoctor[A](body: (DoctorApp, Pilot) => A): A = withDoctorOn(kittyCapabilities)(body)
+
+  private def withDoctorOn[A](capabilities: TerminalCapabilities)(body: (DoctorApp, Pilot) => A): A =
     val backend = HeadlessBackend(Size(90, 40))
-    backend.capabilitiesTo(
-      TerminalCapabilities(
-        kittyKeyboard = Support.Yes,
-        bracketedPaste = Support.Yes,
-        backgroundColor = Some(Color.Rgb(0x1e, 0x1e, 0x2e)),
-        terminalVersion = Some("kitty(0.35.2)"),
-      )
-    )
+    backend.capabilitiesTo(capabilities)
     val app     = DoctorApp(env)
     app.attach(backend)
     Pilot.using(backend)(app.runWith(backend)) { pilot =>
@@ -40,9 +42,24 @@ final class DoctorAppSpec extends AnyFunSuite:
       assert(screen.contains("Full"), screen)
       assert(screen.contains("#1e1e2e"), screen)
       assert(screen.contains("Dark"), screen)
-      assert(screen.contains("kitty keyboard") && screen.contains("Yes"), screen)
+      val kitty  = rowOf(pilot, "kitty keyboard")
+      assert(kitty.contains("Yes"), kitty)
+      val paste  = rowOf(pilot, "bracketed paste")
+      assert(paste.contains("Yes"), paste)
       assert(screen.contains("GLYPHORA_DEBUG_LAYOUT"), screen)
       assert(pilot.a11yReport(app).isEmpty, pilot.a11yReport(app))
+      pilot.press("q")
+      assert(pilot.awaitTermination())
+    }
+
+  /** The one screen line that names `label`; fails with the whole screen when no line does. */
+  private def rowOf(pilot: Pilot, label: String): String =
+    pilot.screenLines.find(_.contains(label)).getOrElse(fail(s"no '$label' row:\n${pilot.screenText}"))
+
+  test("a capability the terminal lacks is reported as No on its own row"):
+    withDoctorOn(kittyCapabilities.copy(kittyKeyboard = Support.No)) { (_, pilot) =>
+      val kitty = rowOf(pilot, "kitty keyboard")
+      assert(kitty.contains("No") && !kitty.contains("Yes"), kitty)
       pilot.press("q")
       assert(pilot.awaitTermination())
     }

@@ -1,6 +1,6 @@
 package io.worxbend.tui.testsupport
 
-import io.worxbend.tui.core.{Buffer, BufferExport, Color, Rect, Style}
+import io.worxbend.tui.core.{Buffer, BufferExport, Color, Modifiers, Rect, Style, UnderlineStyle}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -22,6 +22,81 @@ final class StyledGoldensSpec extends AnyFunSuite:
   test("the ANSI export parses back into an equal buffer, wide glyphs and all"):
     val source = styledFrame("ab")
     assert(StyledGoldens.parseAnsi(BufferExport.ansi(source)) == source)
+
+  test("a Reset-coloured frame against a fixture with no colour outlines every differing cell"):
+    val recorded = Buffer(Rect(0, 0, 2, 1))
+    recorded.setString(0, 0, "ab", Style.Default)
+    val actual   = Buffer(Rect(0, 0, 2, 1))
+    actual.setString(0, 0, "ab", Style.fg(Color.Reset))
+    TempWorkspace.withWorkspace("glyphora-styled") { directory =>
+      val _ = intercept[AssertionError] {
+        GoldenFrames.assertMatchesStyledText("reset-loss", actual, BufferExport.ansi(recorded), directory)
+      }
+      assert(Files.readString(directory.resolve("reset-loss.diff.html")).contains("2 of 2 cells differ"))
+    }
+
+  /** One cell per value: every colour as fg (row 0) and bg (row 1), every modifier (row 2), every underline style the
+    * exporter has a selector for plus an indexed underline colour (row 3). `UnderlineStyle.Straight` is left out: the
+    * exporter defers it to the plain `4` of `Modifiers.Underline`, so on its own it writes nothing to read back.
+    */
+  private def grammarFrame: Buffer =
+    val colors     = Seq(
+      Color.Reset,
+      Color.Black,
+      Color.Red,
+      Color.Green,
+      Color.Yellow,
+      Color.Blue,
+      Color.Magenta,
+      Color.Cyan,
+      Color.White,
+      Color.BrightBlack,
+      Color.BrightRed,
+      Color.BrightGreen,
+      Color.BrightYellow,
+      Color.BrightBlue,
+      Color.BrightMagenta,
+      Color.BrightCyan,
+      Color.BrightWhite,
+      Color.Indexed(200),
+      Color.Rgb(1, 2, 3),
+    )
+    val modifiers  = Seq(
+      Modifiers.Bold,
+      Modifiers.Dim,
+      Modifiers.Italic,
+      Modifiers.Underline,
+      Modifiers.Blink,
+      Modifiers.RapidBlink,
+      Modifiers.Reverse,
+      Modifiers.Hidden,
+      Modifiers.CrossedOut,
+    )
+    val underlines = Seq(UnderlineStyle.Double, UnderlineStyle.Curly, UnderlineStyle.Dotted, UnderlineStyle.Dashed)
+    val buffer     = Buffer(Rect(0, 0, colors.length, 4))
+    colors.zipWithIndex.foreach { (color, x) =>
+      buffer.setString(x, 0, "f", Style.fg(color))
+      buffer.setString(x, 1, "b", Style.Default.withBg(color))
+    }
+    modifiers.zipWithIndex.foreach((flag, x) => buffer.setString(x, 2, "m", Style.Default.withModifiers(flag)))
+    underlines.zipWithIndex.foreach((underline, x) =>
+      buffer.setString(x, 3, "u", Style.Default.withUnderlineStyle(underline))
+    )
+    buffer.setString(underlines.length, 3, "c", Style.Default.withUnderlineColor(Color.Indexed(200)))
+    buffer
+
+  test("every colour, modifier and underline selector the exporter writes parses back to the same cell"):
+    val source  = grammarFrame
+    val differs = BufferAssertions.cellDifferences(StyledGoldens.parseAnsi(BufferExport.ansi(source)), source)
+    assert(differs.isEmpty, differs.mkString("\n"))
+
+  test("a link that closes mid-row, an unlinked run and a second link keep their boundaries"):
+    val source  = Buffer(Rect(0, 0, 6, 1))
+    source.setString(0, 0, "ab", Style.Default.withLink("https://a.example"))
+    source.setString(2, 0, "cd", Style.Default)
+    source.setString(4, 0, "ef", Style.Default.withLink("https://b.example"))
+    val differs = BufferAssertions.cellDifferences(StyledGoldens.parseAnsi(BufferExport.ansi(source)), source)
+    assert(differs.isEmpty, differs.mkString("\n"))
 
   test("a colour selector with a non-numeric index is skipped whole, leaving the default style"):
     val expected = Buffer(Rect(0, 0, 2, 1))
