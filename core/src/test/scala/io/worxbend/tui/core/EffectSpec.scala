@@ -189,3 +189,42 @@ final class EffectSpec extends AnyFunSuite:
     val buffer = filledBuffer()
     effect.process(1.second, buffer, buffer.area)
     assert(buffer.get(0, 0).style.fg.contains(Color.White)) // zero repetitions render nothing
+
+  test("evolve under an easing that dips below zero shows the first symbol instead of indexing before it"):
+    val buffer = Buffer(Rect(0, 0, 1, 1))
+    buffer.setString(0, 0, "a", Style.Default)
+    Effect.evolve(Effect.ShadeSymbols, 1.second, Easing.BackIn).process(100.millis, buffer, buffer.area)
+    assert(buffer.get(0, 0).symbol == "░")
+
+  test("no easing makes evolve index outside its symbols"):
+    val elapsedSamples = (0 to 20).map(i => (i * 50).millis)
+    Easing.values.foreach { easing =>
+      elapsedSamples.foreach { elapsed =>
+        val buffer = filledBuffer()
+        Effect.evolve(Effect.ShadeSymbols, 1.second, easing).process(elapsed, buffer, buffer.area)
+        assert((Effect.ShadeSymbols :+ "x").contains(buffer.get(0, 0).symbol), s"$easing at $elapsed")
+      }
+    }
+
+  test("repeating an effect practically forever saturates its duration instead of throwing"):
+    val effect = Effect.repeat(Effect.fadeIn(10.seconds), Int.MaxValue)
+    assert(effect.duration == Duration.Inf)
+    assert(!effect.isDone(1.hour))
+
+  test("a sequence longer than a FiniteDuration can hold saturates its duration instead of throwing"):
+    val huge   = Effect.fadeIn(Duration.fromNanos(Long.MaxValue / 2 + 1))
+    val effect = Effect.sequence(huge, huge)
+    assert(effect.duration == Duration.Inf)
+    assert(!effect.isDone(1.hour))
+
+  test("a ping-pong of an effect too long to double saturates its duration instead of throwing"):
+    val effect = Effect.pingPong(Effect.fadeIn(Duration.fromNanos(Long.MaxValue / 2 + 1)))
+    assert(effect.duration == Duration.Inf)
+    assert(!effect.isDone(1.hour))
+
+  test("a ping-pong of an effect too long to double still plays its way back"):
+    val span   = Duration.fromNanos(Long.MaxValue / 2 + 1)
+    val effect = Effect.pingPong(Effect.fadeIn(span, Easing.Linear))
+    val buffer = filledBuffer()
+    effect.process(span + 1.nano, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.White))

@@ -143,14 +143,20 @@ object KeyEvent:
           }
         case _                       => None
 
+  /** `digits` spells 1..[[MaxFunctionKey]] in plain ASCII. `toIntOption` alone would also take a sign, leading zeros
+    * and other scripts' decimal digits, so a typo in a config file ("f+5", "f05") would bind F5 instead of failing.
+    */
+  private def isFunctionKeyNumber(digits: String): Boolean =
+    digits.nonEmpty && digits.length <= 2 && digits.head != '0' && digits.forall(c => c >= '0' && c <= '9') &&
+      digits.toInt <= MaxFunctionKey
+
   private def keyCodeFor(name: String): Either[String, KeyCode] =
     // ROOT, not the default locale: in a Turkish locale `"Insert".toLowerCase` is `"ınsert"`, which matches nothing.
     val lowered = name.toLowerCase(Locale.ROOT)
     NamedKeys.get(lowered) match
       case Some(code) => Right(code)
       case None       =>
-        if lowered.startsWith("f") && lowered.drop(1).toIntOption.exists(n => n >= 1 && n <= MaxFunctionKey) then
-          Right(KeyCode.F(lowered.drop(1).toInt))
+        if lowered.startsWith("f") && isFunctionKeyNumber(lowered.drop(1)) then Right(KeyCode.F(lowered.drop(1).toInt))
         // There is deliberately no spelling for a bare modifier key here — no "shift", no "leftctrl" — even though
         // `KeyCode.Modifier` exists and the decoder can produce it. A binding on a bare modifier would fire while the
         // user was part-way through typing every chord that starts with it, which is never what the author meant. An

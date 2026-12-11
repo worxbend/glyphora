@@ -229,7 +229,8 @@ object Effect:
     val steps = symbols.toIndexedSeq
     new TimedEffect(duration, easing):
       def transform(progress: Double, buffer: Buffer, area: Rect): Unit =
-        val step = math.min(steps.length, math.floor(progress * (steps.length + 1)).toInt)
+        // Back/Elastic easings dip below zero mid-flight; that shows the first symbol, the same as progress zero
+        val step = math.max(0, math.min(steps.length, math.floor(progress * (steps.length + 1)).toInt))
         if step < steps.length then
           val symbol = steps(step)
           area.foreachPosition: (x, y) =>
@@ -259,18 +260,21 @@ object Effect:
     effect.duration match
       case total: FiniteDuration =>
         new Effect:
-          def duration: Duration                                                 = total * 2
+          def duration: Duration                                                 = saturatingTimes(total, 2)
           def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
-            val back = total * 2 - elapsed
-            val at   =
-              if elapsed <= total then elapsed else if back > Duration.Zero then back else Duration.Zero
+            // `total - (elapsed - total)` rather than `total * 2 - elapsed`: doubling a long span overflows
+            val at =
+              if elapsed <= total then elapsed
+              else
+                val back = total - (elapsed - total)
+                if back > Duration.Zero then back else Duration.Zero
             effect.process(at, buffer, area)
       case _                     => effect
 
   /** Runs `effects` one after another. */
   def sequence(effects: Effect*): Effect =
     new Effect:
-      def duration: Duration = effects.foldLeft(Duration.Zero: Duration)((acc, e) => acc + e.duration)
+      def duration: Duration = effects.foldLeft(Duration.Zero: Duration)((acc, e) => saturatingPlus(acc, e.duration))
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         var remaining = elapsed
         var index     = 0
@@ -307,7 +311,7 @@ object Effect:
       // "not at all" is a zero-length effect, not an undefined one: `Duration.Inf * 0` is `Duration.Undefined`, which
       // `isDone` can never satisfy, so the runtime would keep the effect (and its per-tick redraws) alive forever
       def duration: Duration                                                 =
-        if times <= 0 then Duration.Zero else effect.duration * times.toDouble
+        if times <= 0 then Duration.Zero else saturatingTimes(effect.duration, times)
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         if times > 0 then
           effect.duration match
@@ -328,6 +332,24 @@ object Effect:
   // consumes rather than as a min/max pair, so the numbers the curve uses are the numbers written here.
   private val PulseMidBrightness   = 0.55
   private val PulseBrightnessSwing = 0.45
+
+  /** `span * times` for `times > 0`, saturating to [[Duration.Inf]] past what a `FiniteDuration` can hold rather than
+    * throwing: `isDone` reads `duration` on every tick, so a throw there would end the render loop, not construction.
+    */
+  private def saturatingTimes(span: Duration, times: Int): Duration =
+    span match
+      case finite: FiniteDuration if finite.toNanos > Long.MaxValue / times => Duration.Inf
+      case finite: FiniteDuration                                           => finite * times.toLong
+      case endless                                                          => endless * times.toDouble
+
+  /** `left + right`, saturating to [[Duration.Inf]] past what a `FiniteDuration` can hold, for the same reason as
+    * [[saturatingTimes]].
+    */
+  private def saturatingPlus(left: Duration, right: Duration): Duration =
+    (left, right) match
+      case (l: FiniteDuration, r: FiniteDuration) if r.toNanos > 0 && l.toNanos > Long.MaxValue - r.toNanos =>
+        Duration.Inf
+      case _ => left + right
 
   private abstract class TimedEffect(val totalDuration: FiniteDuration, easing: Easing = Easing.Linear) extends Effect:
     def duration: Duration                                                       = totalDuration

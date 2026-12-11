@@ -64,6 +64,17 @@ final class KeyEventParseSpec extends AnyFunSuite:
     assert(KeyEvent.parse("f0").isLeft)
     assert(KeyEvent.parse("f36").isLeft)
 
+  test("parse rejects a function-key number written with a sign"):
+    assert(KeyEvent.parse("f+5").isLeft)
+    assert(KeyEvent.parse("f-1").isLeft)
+
+  test("parse rejects a function-key number written with leading zeros"):
+    assert(KeyEvent.parse("f05").isLeft)
+    assert(KeyEvent.parse("F005").isLeft)
+
+  test("parse rejects a function-key number written in non-ASCII digits"):
+    assert(KeyEvent.parse("f\u0665").isLeft)
+
   /** `KeyCode.Char` holds a code point and the decoder recombines surrogate pairs into one, so a spec written as an
     * astral character must parse as that one code point rather than as two stray UTF-16 units.
     */

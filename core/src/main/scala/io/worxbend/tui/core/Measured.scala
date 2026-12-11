@@ -19,9 +19,10 @@ package io.worxbend.tui.core
   * `heightAt(width)`, and a rotated or column-flowing widget would be `widthAt(height)`. A widget that does not care
   * about the axis it is handed ignores the argument.
   *
-  * '''Ownership.''' Implementations answer from their own immutable fields — the same fields `render` draws from — so
-  * measurement and rendering cannot drift apart. Nothing here touches a buffer or a terminal, so unlike
-  * [[Widget.render]] these methods are safe to call from any thread.
+  * '''Ownership.''' Implementations answer from the same data `render` draws from, so measurement and rendering cannot
+  * drift apart. Measure on the thread that would render: a widget whose fields are immutable values may be measured
+  * anywhere, but one that closes over caller-owned mutable state (a `*State`, see [[Versioned]]) inherits that state's
+  * render-thread-only rule.
   */
 trait Measured:
 
