@@ -59,6 +59,15 @@ trait Codec[A]:
     val _ = in
     Left(s"the text is version $older and this codec reads version $version")
 
+  /** Whether a [[versioned]] layer declared that this codec reads text written at `written`: its `current` version or
+    * one its migrations cover. A plain codec declares nothing — its implicit version 1 is not a promise about older
+    * text — so this is `false`. A stacked [[versioned]] asks it to hand a version to the layer that owns it, keeping
+    * that layer's own decode error instead of rewording every failure as an unknown version.
+    */
+  private[macros] def declaresVersion(written: Int): Boolean =
+    val _ = written
+    false
+
   /** This codec at `current`, reading the older versions `migrate` covers: each case maps an older version to how its
     * text is read into an `A`, usually [[Codec.readAs]] over the codec of the type as it was then. Writes stay this
     * codec's. A version neither `current` nor in `migrate` is read by the wrapped codec when that codec can, so a
@@ -70,10 +79,16 @@ trait Codec[A]:
       override def version: Int                                                 = current
       def write(value: A, out: StringBuilder): Unit                             = underlying.write(value, out)
       def read(in: Codec.Reader): Either[String, A]                             = underlying.read(in)
+      override private[macros] def declaresVersion(written: Int): Boolean       =
+        written == current || migrate.isDefinedAt(written) || underlying.declaresVersion(written)
       override def readVersion(older: Int, in: Codec.Reader): Either[String, A] =
         migrate.lift(older) match
-          case Some(read) => read(in)
-          case None       =>
+          case Some(read)                                => read(in)
+          case None if underlying.declaresVersion(older) =>
+            if older == underlying.version then underlying.read(in) else underlying.readVersion(older, in)
+          case None                                      =>
+            // A hand-written `readVersion` override declares nothing, so it still gets its chance; only a miss there
+            // is reported as this codec's version.
             underlying.readVersion(older, in) match
               case hit @ Right(_) => hit
               case Left(_)        => super.readVersion(older, in)

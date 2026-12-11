@@ -18,6 +18,11 @@ private final case class Parcel(label: String, route: java.net.URI)
   */
 private final case class Coordinate(lat: Double, lon: Double)
 
+/** A case class whose constructor rejects a value every field parser accepts: the combined value is first checked here.
+  */
+private final case class Adult(age: Int):
+  require(age >= 0, "age must not be negative")
+
 private final case class Waypoint(name: String, at: Coordinate)
 
 /** A field whose type is a collection. No [[FieldInput]] edits a list, and a `List[String]` is not a `String` that
@@ -179,7 +184,11 @@ final class DerivationSpec extends AnyFunSuite:
 
   test("assemble rebuilds the case class from submitted values"):
     val spec = deriveForm[Signup]
-    assert(spec.assemble(Seq("ada", 36, true)) == Signup("ada", 36, true))
+    assert(spec.assemble(Seq("ada", 36, true)) == Right(Signup("ada", 36, true)))
+
+  test("assemble answers the constructor's rejection as a message instead of throwing"):
+    val spec = deriveForm[Adult]
+    assert(spec.assemble(Seq(-1)) == Left("requirement failed: age must not be negative"))
 
   test("assemble rejects the wrong number of values by naming the fields it wanted"):
     val spec    = deriveForm[Signup]
@@ -265,13 +274,13 @@ final class DerivationSpec extends AnyFunSuite:
     // exactly two fields, so this is the pin that says so.
     val spec = deriveForm[Pair]
     assert(spec.fields == Seq(FieldSpec("name", FieldInput.TextField), FieldSpec("age", FieldInput.IntField)))
-    assert(spec.assemble(Seq("ada", 36)) == Pair("ada", 36))
+    assert(spec.assemble(Seq("ada", 36)) == Right(Pair("ada", 36)))
 
   test("a wide case class derives — no inline-depth ceiling"):
     val spec = deriveForm[Wide]
     assert(spec.fields.sizeIs == 40)
     assert(spec.fields.map(_.name).head == "f1" && spec.fields.map(_.name).last == "f40")
-    assert(spec.assemble(Seq.tabulate(40)(index => s"v$index")).f40 == "v39")
+    assert(spec.assemble(Seq.tabulate(40)(index => s"v$index")).map(_.f40) == Right("v39"))
 
   test("Double fields derive as a decimal control and parse as numbers"):
     val spec = deriveForm[Measurement]
@@ -288,7 +297,7 @@ final class DerivationSpec extends AnyFunSuite:
     assert(spec.defaults(3).parse("   ") == Right(None))
     assert(spec.defaults(3).parse("7") == Right(Some(7)))
     assert(spec.defaults(3).parse("seven") == Left("'seven' is not a whole number"))
-    assert(spec.assemble(Seq("crate", 1.5, None, Some(3))) == Measurement("crate", 1.5, None, Some(3)))
+    assert(spec.assemble(Seq("crate", 1.5, None, Some(3))) == Right(Measurement("crate", 1.5, None, Some(3))))
 
   test("a type of the application's own derives through the given next to it"):
     val spec = deriveForm[Contact]
@@ -371,7 +380,9 @@ final class DerivationSpec extends AnyFunSuite:
     )
     assert(spec.defaults.head.parse("123e4567-e89b-12d3-a456-426614174000") == Right(sampleId))
     val booking = Booking(sampleId, LocalDate.of(2026, 9, 1), BigDecimal("12.50"), 3L, Some(Duration.ofMinutes(15)))
-    assert(spec.assemble(Seq(sampleId, LocalDate.of(2026, 9, 1), BigDecimal("12.50"), 3L, booking.hold)) == booking)
+    assert(
+      spec.assemble(Seq(sampleId, LocalDate.of(2026, 9, 1), BigDecimal("12.50"), 3L, booking.hold)) == Right(booking)
+    )
 
   test("an Option of a JDK value type still reads blank as None"):
     val spec = deriveForm[Booking]

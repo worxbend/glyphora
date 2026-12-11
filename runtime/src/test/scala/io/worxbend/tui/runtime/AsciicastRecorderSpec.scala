@@ -61,6 +61,24 @@ final class AsciicastRecorderSpec extends AnyFunSuite:
     assert(lines(2) == """[0.000000,"r","8x2"]""")
     assert(lines(3).contains("\\u001b[2J"), "resize precedes the full repaint")
 
+  test("an inline-viewport strip is recorded on a screen tall enough for the rows its frames address"):
+    val out      = StringWriter()
+    val recorder = AsciicastRecorder(out, () => 0L, () => 0L)
+    val strip    = Rect(0, 21, 10, 3)
+    recorder(CompletedFrame(Buffer(strip), strip, 0))
+    recorder.close()
+    assert(out.toString.startsWith("""{"version":2,"width":10,"height":24,"""))
+
+  test("a terminal-height change under an inline viewport is recorded as a resize"):
+    val out      = StringWriter()
+    val recorder = AsciicastRecorder(out, () => 0L, () => 0L)
+    val before   = Rect(0, 21, 10, 3)
+    val after    = Rect(0, 37, 10, 3)
+    recorder(CompletedFrame(Buffer(before), before, 0))
+    recorder(CompletedFrame(Buffer(after), after, 1))
+    recorder.close()
+    assert(out.toString.split("\n").toSeq.contains("""[0.000000,"r","10x40"]"""))
+
   /** A writer that records which thread wrote to it and can be made to fail. */
   private final class ThreadNoting(failing: Boolean = false) extends java.io.Writer:
     val text                                                      = StringBuilder()

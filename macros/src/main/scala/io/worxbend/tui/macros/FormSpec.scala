@@ -1,5 +1,7 @@
 package io.worxbend.tui.macros
 
+import scala.util.control.NonFatal
+
 /** What kind of input control a form field needs — chosen by the field type's [[FormFieldType]]. */
 enum FieldInput:
   case TextField
@@ -33,11 +35,13 @@ final case class FieldSpec(name: String, input: FieldInput)
   *   type nobody in this module knows about supply its own parser: there is no step that turns a `FieldInput` back into
   *   a parser, so the set of supported types never has to be closed.
   * @param assemble
-  *   builds an `A` from one value per field, subject to the contract above
+  *   builds an `A` from one value per field, subject to the contract above. A `Left` carries the message of a
+  *   case-class constructor that rejected the combined values (a `require` in its body): every field parsed, but the
+  *   whole did not, and that is a message for the person filling the form, not an exception out of the render thread.
   */
 final class FormSpec[A] private[macros] (
     private[tui] val defaults: Seq[Field[?]],
-    private[tui] val assemble: Seq[Any] => A,
+    private[tui] val assemble: Seq[Any] => Either[String, A],
 ):
 
   /** The fields to render, in the case class's declaration order. */
@@ -91,5 +95,11 @@ object FormSpec:
             s"assembling a form value needs one value per field, in order — ${fields.size} " +
               s"(${fields.map(_.spec.name).mkString(", ")}) — but got ${values.size}"
           )
-        fromProduct(Tuple.fromArray(values.toArray)),
+        constructed(fromProduct(Tuple.fromArray(values.toArray))),
     )
+
+  // The arity check above guards an internal seam and stays an exception; the constructor guards the user's own
+  // invariant, so its rejection becomes the message the form shows.
+  private def constructed[A](build: => A): Either[String, A] =
+    try Right(build)
+    catch case NonFatal(rejected) => Left(Option(rejected.getMessage).getOrElse(rejected.getClass.getName))

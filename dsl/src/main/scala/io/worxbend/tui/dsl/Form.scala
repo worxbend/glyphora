@@ -101,10 +101,14 @@ final class FormState[A] private (
       errors.set(failed)
       result.set(None)
     else
-      val candidate = spec.assemble(parsed.collect { case (_, Right(value)) => value })
-      val invalid   = spec.validate(candidate, validators)
-      errors.set(invalid)
-      result.set(Option.when(invalid.isEmpty)(candidate))
+      spec.assemble(parsed.collect { case (_, Right(value)) => value }) match
+        case Left(rejected)   =>
+          errors.set(Map(spec.fields.headOption.fold("")(_.name) -> rejected))
+          result.set(None)
+        case Right(candidate) =>
+          val invalid = spec.validate(candidate, validators)
+          errors.set(invalid)
+          result.set(Option.when(invalid.isEmpty)(candidate))
 
 object FormState:
   /** Builds state from a spec and checks made through `spec.field(_.name).validate(...)`. Standalone `Field` parsers

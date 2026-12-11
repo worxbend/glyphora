@@ -50,6 +50,16 @@ final class CodecVersionSpec extends AnyFunSuite:
     assert(stacked.decode(stacked.encode(Prefs("light", 100, sidebar = false))) == Right(Prefs("light", 100, false)))
     assert(stacked.decode("@9;4:dark2:80").left.exists(_.contains("reads version 3")))
 
+  test("a second versioned with no migrations reads the wrapped codec's own current version"):
+    val stacked = current.versioned(3)(PartialFunction.empty)
+    val prefs   = Prefs("light", 100, sidebar = false)
+    assert(stacked.decode(current.encode(prefs)) == Right(prefs))
+
+  test("a second versioned keeps the field-level error of a malformed older text"):
+    val stacked = current.versioned(3)(PartialFunction.empty)
+    assert(stacked.decode("@1;4:dark2:xx") == current.decode("@1;4:dark2:xx"))
+    assert(stacked.decode("@1;4:dark2:xx").left.exists(_.contains("xx")))
+
   test("trailing text after a migrated value is still an error"):
     assert(current.decode("@1;4:dark2:801:x").isLeft)
 

@@ -14,6 +14,8 @@ final class PromptFormSpec extends AnyFunSuite with PilotFixture:
   private final case class Config(name: String, port: Int, tls: Boolean)
   private final case class Secured(tls: Boolean, name: String)
   private final case class Empty()
+  private final case class Adult(name: String, age: Int):
+    require(age >= 0, "age must not be negative")
 
   test("Prompt.form walks a three-field case class one field per step"):
     val backend = HeadlessBackend(Size(40, 8))
@@ -103,6 +105,18 @@ final class PromptFormSpec extends AnyFunSuite with PilotFixture:
     pilot.waitForIdle().typeText("api").press("enter").waitForIdle().typeText("eighty").press("enter").waitForIdle()
     assert(pilot.screenText.contains("? port"))
     assert(!pilot.screenText.contains("? tls"))
+    pilot.interrupt()
+    assert(pilot.awaitTermination())
+
+  test("a value the case class's constructor rejects sends the form back to the first field with the message"):
+    val backend = HeadlessBackend(Size(60, 8))
+    val pilot   = startPilot(backend) {
+      val _ = Prompt.form[Adult](using PromptSession.on(backend))
+      Right(())
+    }
+    pilot.waitForIdle().typeText("ada").press("enter").waitForIdle().typeText("-1").press("enter").waitForIdle()
+    assert(pilot.screenText.contains("? name"), pilot.screenText)
+    assert(pilot.screenText.contains("age must not be negative"), pilot.screenText)
     pilot.interrupt()
     assert(pilot.awaitTermination())
 

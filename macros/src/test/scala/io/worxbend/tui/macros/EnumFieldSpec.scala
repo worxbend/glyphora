@@ -74,7 +74,7 @@ final class EnumFieldSpec extends AnyFunSuite:
     val spec   = deriveForm[Member]
     val parsed = spec.defaults.zip(Seq("Ada", "Editor", "billed")).map((field, raw) => field.parse(raw))
     assert(parsed.forall(_.isRight))
-    assert(spec.assemble(parsed.collect { case Right(value) => value }) == Member("Ada", Role.Editor, Tier.Paid))
+    assert(spec.assemble(parsed.collect { case Right(value) => value }) == Right(Member("Ada", Role.Editor, Tier.Paid)))
 
   test("Field.enumeration builds a standalone parser with the same derived options"):
     val validator = Field.enumeration[Role]("role")

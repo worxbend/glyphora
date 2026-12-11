@@ -187,17 +187,19 @@ object Prompt:
     val check: PromptRun.Check       = () =>
       val values = spec.defaults.zip(steps).map((field, step) => field.parse(rawOf(step)))
       values.zipWithIndex.collectFirst { case (Left(message), index) => (index, message) }.orElse {
-        val candidate = spec.assemble(values.collect { case Right(value) => value })
-        val invalid   = spec.validate(candidate, validators)
-        spec.fields.zipWithIndex
-          .collectFirst {
-            case (field, index) if invalid.contains(field.name) =>
-              (index, invalid(field.name))
-          }
-          .orElse {
-            built = Some(candidate)
-            None
-          }
+        spec.assemble(values.collect { case Right(value) => value }) match
+          case Left(rejected)   => Some((0, rejected))
+          case Right(candidate) =>
+            val invalid = spec.validate(candidate, validators)
+            spec.fields.zipWithIndex
+              .collectFirst {
+                case (field, index) if invalid.contains(field.name) =>
+                  (index, invalid(field.name))
+              }
+              .orElse {
+                built = Some(candidate)
+                None
+              }
       }
     if PromptRun.ask(session, steps, StepNavigation.CanStepBack, check) == PromptOutcome.Answered then built else None
 

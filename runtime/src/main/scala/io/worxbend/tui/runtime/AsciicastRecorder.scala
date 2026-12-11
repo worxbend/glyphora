@@ -136,15 +136,20 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
       catch case NonFatal(error) => failure = Some(error)
 
   private def writeFrame(frame: CompletedFrame, now: Long): Unit =
+    // The encoder addresses absolute terminal cells, so the recorded screen reaches the area's far corner: under an
+    // inline viewport the strip sits at the bottom of a taller terminal, and a header sized to the strip alone would
+    // have every row clamped onto the player's last line.
+    val width   = frame.area.right
+    val height  = frame.area.bottom
     if previous.isEmpty then
       startedAt = now
       out.write(
-        s"""{"version":2,"width":${frame.area.width},"height":${frame.area.height},"timestamp":${epochSeconds()},""" +
+        s"""{"version":2,"width":$width,"height":$height,"timestamp":${epochSeconds()},""" +
           s""""env":{"TERM":"xterm-256color","SHELL":"/bin/sh"}}\n"""
       )
     val elapsed = String.format(Locale.ROOT, "%.6f", Double.box((now - startedAt) / 1e9))
-    previous.filter(_.area.size != frame.area.size).foreach { _ =>
-      out.write(s"""[$elapsed,"r","${frame.area.width}x${frame.area.height}"]\n""")
+    previous.filter(shown => shown.area.right != width || shown.area.bottom != height).foreach { _ =>
+      out.write(s"""[$elapsed,"r","${width}x$height"]\n""")
     }
     val data    = previous match
       case Some(shown) if shown.area == frame.area => encoder.encode(shown, frame.buffer)

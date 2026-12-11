@@ -6,6 +6,9 @@ import org.scalatest.funsuite.AnyFunSuite
 
 final case class Registration(email: String, age: Int, terms: Boolean)
 
+final case class GuardedRegistration(email: String, age: Int):
+  require(age >= 0, "age must not be negative")
+
 final class FormValidatorWiringSpec extends AnyFunSuite:
   private val spec = deriveForm[Registration]
 
@@ -28,6 +31,15 @@ final class FormValidatorWiringSpec extends AnyFunSuite:
     val thrown = intercept[IllegalArgumentException]:
       FormState.of(spec, other.field(_.email).validate(_ => Left("wrong owner")))
     assert(thrown.getMessage.contains("different form spec"))
+
+  test("a value the case class's constructor rejects becomes an error on submit instead of an exception"):
+    val guarded = FormState.of(deriveForm[GuardedRegistration])
+    guarded.bindings.foreach:
+      case FieldBinding.TextLike(field, input, _) => input.insert(if field.name == "age" then "-1" else "a@b")
+      case _                                      => ()
+    guarded.submit()
+    assert(guarded.errors.peek == Map("email" -> "requirement failed: age must not be negative"))
+    assert(guarded.result.peek.isEmpty)
 
   test("a typed validator runs and does not replace the parsed value"):
     val state = FormState.of(spec, spec.field(_.email).validate(_.contains("@"), "no @"))
