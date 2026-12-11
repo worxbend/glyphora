@@ -5,7 +5,7 @@ import org.scalatest.funsuite.AnyFunSuite
 /** `Text.fromAnsi`: SGR and OSC 8 escape sequences read back into the styled [[Text]] they describe — the inverse of
   * the terminal module's encoder, so coloured subprocess output can be shown inside a widget.
   */
-final class AnsiTextSpec extends AnyFunSuite:
+final class AnsiParserSpec extends AnyFunSuite:
 
   private val Esc = "\u001b"
 
