@@ -89,10 +89,11 @@ private[widgets] object YamlLexer extends Lexer:
     * `indent` is the line's own indentation, which a block scalar opened here remembers.
     */
   private def value(line: String, start: Int, indent: Int, depth: Int, sink: SpanSink, theme: SyntaxTheme): LexState =
-    val n      = line.length
-    var i      = start
-    var nested = depth
-    var state  = Option.empty[LexState]
+    val n        = line.length
+    var i        = start
+    var nested   = depth
+    var state    = Option.empty[LexState]
+    val comments = ForwardSearch(line, " #")
     while i < n && state.isEmpty do
       val c = line.charAt(i)
       if c == ' ' then
@@ -138,7 +139,7 @@ private[widgets] object YamlLexer extends Lexer:
             sink.plainChar(':')
             i = colon + 1
           case _                         =>
-            val end    = scalarEnd(line, i, inFlow = nested > 0)
+            val end    = scalarEnd(line, i, comments, inFlow = nested > 0)
             val scalar = line.slice(i, end)
             val word   = scalar.stripTrailing
             val style  =
@@ -154,10 +155,10 @@ private[widgets] object YamlLexer extends Lexer:
     state.getOrElse(if nested > 0 then LexState(Flow, depth = nested) else LexState.Initial)
 
   /** A plain scalar runs to the end of the line or to a ` #` comment — and, inside a flow collection, to the `,`, `]`
-    * or `}` that ends it.
+    * or `}` that ends it. `comments` is shared across the line, so a long flow sequence finds its comment once.
     */
-  private def scalarEnd(line: String, start: Int, inFlow: Boolean): Int =
-    val comment = line.indexOf(" #", start)
+  private def scalarEnd(line: String, start: Int, comments: ForwardSearch, inFlow: Boolean): Int =
+    val comment = comments.from(start)
     val limit   = if comment < 0 then line.length else comment + 1
     if !inFlow then limit else math.min(limit, scanWhile(line, start, c => !isFlowPunctuation(c)))
 

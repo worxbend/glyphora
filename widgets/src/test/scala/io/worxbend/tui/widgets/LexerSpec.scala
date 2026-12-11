@@ -147,3 +147,36 @@ final class LexerSpec extends AnyFunSuite:
     assert(text.lines(1) == Lexer.Yaml.highlightLine("port: 8080", markdown.syntax))
     assert(text.lines(1).spans.exists(span => span.content == "port" && span.style == markdown.syntax.variable))
     assert(text.lines(1).spans.exists(span => span.content == "8080" && span.style == markdown.syntax.number))
+
+  test("Markdown: a link is found and every later `[` with no `](` after it stays plain"):
+    val line = Lexer.Markdown.highlightLine("[doc](u) [[1,2],[3] [x](", theme)
+    assert(
+      line.spans.map(span => (span.content, span.style)) == Seq(
+        ("[doc](u)", theme.variable),
+        (" [[1,2],[3] [x](", theme.default),
+      )
+    )
+
+  test("Markdown: a long line of unmatched `[` highlights as one plain span"):
+    val brackets = "[" * 200000
+    assert(Lexer.Markdown.highlightLine(brackets, theme).spans == Seq(Span(brackets, theme.default)))
+
+  test("YAML: a flow sequence ending in a comment splits scalars at commas and stops the last at the comment"):
+    val line = Lexer.Yaml.highlightLine("k: [1, a, 3] # c", theme)
+    assert(
+      line.spans.map(span => (span.content, span.style)) == Seq(
+        ("k", theme.variable),
+        (": [", theme.default),
+        ("1", theme.number),
+        (", a, ", theme.default),
+        ("3", theme.number),
+        ("] ", theme.default),
+        ("# c", theme.comment),
+      )
+    )
+
+  test("YAML: a long flow sequence with a trailing comment keeps every element a number"):
+    val elements = 50000
+    val line     = Lexer.Yaml.highlightLine((1 to elements).mkString("k: [", ", ", "] # end"), theme)
+    assert(line.spans.count(_.style == theme.number) == elements)
+    assert(line.spans.last == Span("# end", theme.comment))

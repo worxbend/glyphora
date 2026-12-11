@@ -62,6 +62,20 @@ private[widgets] final class SpanSink(theme: SyntaxTheme):
       spans += Span(plain.result(), theme.default)
       plain.clear()
 
+/** The first index of `needle` in `line` at or after a start that only ever moves forward, so a scan asking once per
+  * token reads each part of the line once instead of once per token. Callers must pass non-decreasing starts: a
+  * remembered match at or past the new start is then still the first one, and a remembered miss stays a miss. One
+  * instance per line scan, never shared.
+  */
+private[widgets] final class ForwardSearch(line: String, needle: String):
+  private val NotSearched = -2
+  private var found       = NotSearched
+
+  /** The first index of `needle` at or after `start`, or -1 when the rest of the line has none. */
+  def from(start: Int): Int =
+    if found == NotSearched || (found >= 0 && found < start) then found = line.indexOf(needle, start)
+    found
+
 /** What a keyword-and-literal language looks like to [[KeywordLexer]]. */
 private[widgets] final case class KeywordSpec(
     keywords: Set[String],

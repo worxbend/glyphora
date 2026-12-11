@@ -1,6 +1,7 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
+import io.worxbend.tui.core.{Cell, Rect}
+import io.worxbend.tui.testsupport.BufferAssertions.{rendered, renderedInto, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -33,3 +34,11 @@ final class BigTextSpec extends AnyFunSuite:
     assert(BigText(rocket).widthAt(1).contains(BigText.GlyphWidth))
     val buffer = rendered(BigText(rocket + "A"), 12, 5)
     assert(buffer.get(BigText.GlyphWidth + 1, 0).symbol == "█")
+
+  test("a pixel that is not one column wide falls back to the block pixel, keeping the glyph layout"):
+    assert(trimmedLines(rendered(BigText("HI", pixel = "🟦"), 8, 5)) == trimmedLines(rendered(BigText("HI"), 8, 5)))
+
+  test("a wide pixel on the last column of the area never claims the column past area.right"):
+    val buffer = renderedInto(BigText("H", pixel = "🟦"), Rect(0, 0, BigText.GlyphWidth, 5), 5, 5)
+    assert(buffer.get(BigText.GlyphWidth - 1, 0).symbol == "█")
+    assert(buffer.get(BigText.GlyphWidth, 0) == Cell.Empty)
