@@ -102,7 +102,9 @@ class ProcmonApp(val source: ProcessSource = ProcessSource.detect()) extends Tui
         sampleCount.update(_ + 1)
       // The new immutable row source automatically refreshes the table cache, even at the same row count.
       case Left(error)    =>
-        notify(s"sample failed: ${error.getMessage}", NoticeLevel.Warning)
+        // A bare `IOException()` or an NPE carries a null message; the type name is the most the toast can say.
+        val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+        notify(s"sample failed: $reason", NoticeLevel.Warning)
     }
 
   // ---- keys ----

@@ -21,7 +21,7 @@ import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.concurrent.duration.{Deadline, DurationInt, FiniteDuration}
 import scala.util.control.NonFatal
-import scala.util.{Failure, Success, Try}
+import scala.util.{Failure, Success, Try, Using}
 
 /** Drives a TUI app end-to-end without a terminal: the app runs on a background thread against a
   * [[io.worxbend.tui.terminal.HeadlessBackend HeadlessBackend]]; the test thread posts synthetic input and asserts on
@@ -737,29 +737,16 @@ object Pilot:
     Pilot(backend, thread, appFailure, runFailure, owner, ownerReady, cancellation)
 
   /** Starts a scoped Pilot and always closes it, including after a failing assertion. The body's throwable remains
-    * primary if shutdown also fails; shutdown failures are suppressed on it. Close is bounded by the default timeout.
+    * primary if shutdown also fails; shutdown failures are suppressed on it, unless the shutdown failure is fatal (a
+    * `VirtualMachineError` or `InterruptedException`), which then becomes primary with the body's suppressed on it
+    * rather than hiding behind an assertion. Close is bounded by the default timeout.
     */
   def using[A](backend: HeadlessBackend)(app: => Either[RunnerError, Unit])(body: Pilot => A): A =
-    scoped(start(backend)(app))(body)
+    Using.resource(start(backend)(app))(body)
 
   /** Backend-owning variant of [[using]], retaining the production dependency direction (no DSL dependency). */
   def using[A](size: Size)(app: HeadlessBackend => Either[RunnerError, Unit])(body: Pilot => A): A =
-    scoped(start(size)(app))(body)
-
-  private def scoped[A](pilot: Pilot)(body: Pilot => A): A =
-    var primary: Option[Throwable] = None
-    try body(pilot)
-    catch
-      case error: Throwable =>
-        primary = Some(error)
-        throw error
-    finally
-      try pilot.close()
-      catch
-        case error: Throwable =>
-          primary match
-            case Some(first) => io.worxbend.tui.runtime.Cleanup.suppress(first, error)
-            case None        => throw error
+    Using.resource(start(size)(app))(body)
 
   /** Starts an app against a backend this method owns: it builds a
     * [[io.worxbend.tui.terminal.HeadlessBackend HeadlessBackend]] of `size`, hands that backend to `app`, and leaves it

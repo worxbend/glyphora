@@ -14,6 +14,13 @@ final class PsProcessSourceSpec extends AnyFunSuite:
     assert(self.cpuPercent >= 0.0)
     assert(self.memPercent >= 0.0)
 
+  test("ps runs under the C locale, so pcpu and pmem print with a decimal point the parser accepts"):
+    assert(PsProcessSource.command.environment().get("LC_ALL") == "C")
+
+  test("a comma-decimal row, as ps prints under a de_DE locale, is rejected"):
+    val process = ProcessBuilder("sh", "-c", "printf '%s\\n' ' 1842 alice 28,4 1,9 firefox'").start()
+    assert(PsProcessSource.read(process, 2L, java.util.concurrent.TimeUnit.SECONDS).isEmpty)
+
   test("process output keeps spaced commands and rejects malformed numeric rows"):
     val process = ProcessBuilder(
       "sh",

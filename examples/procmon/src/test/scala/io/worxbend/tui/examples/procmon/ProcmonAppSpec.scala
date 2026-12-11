@@ -238,6 +238,19 @@ final class ProcmonAppSpec extends AnyFunSuite:
       assert(pilot.awaitTermination())
     }
 
+  test("a sample that throws without a message names the exception type in the toast, never null"):
+    val failing = new ProcessSource:
+      def name: String               = "failing"
+      def sample(): Seq[ProcessInfo] = throw java.io.IOException()
+    val backend = HeadlessBackend(Size(96, 24))
+    val app     = ProcmonApp(failing)
+    Pilot.using(backend) { app.runWith(backend) } { pilot =>
+      pilot.waitUntil("the failure toast to appear", 10.seconds)(pilot.screenText.contains("sample failed"))
+      assert(pilot.screenText.contains("sample failed: IOException"), pilot.screenText)
+      pilot.press("q")
+      assert(pilot.awaitTermination())
+    }
+
   /** Exercises the real detection path — on a machine with `ps` this samples live processes, and everywhere else it
     * proves the synthetic fallback takes over rather than leaving the app with an empty table.
     */

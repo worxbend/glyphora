@@ -54,14 +54,20 @@ final class PsProcessSource extends ProcessSource:
   def name: String = "ps"
 
   def sample(): Seq[ProcessInfo] =
-    // The trailing `=` on each field suppresses its header, so every line of output is a row. stderr goes to the
-    // bin: nothing here would read it, and an undrained pipe is a place a sample can hang for ever.
-    val process = ProcessBuilder("ps", "-eo", "pid=,user=,pcpu=,pmem=,comm=")
-      .redirectError(ProcessBuilder.Redirect.DISCARD)
-      .start()
-    PsProcessSource.read(process, 2L, TimeUnit.SECONDS)
+    PsProcessSource.read(PsProcessSource.command.start(), 2L, TimeUnit.SECONDS)
 
 object PsProcessSource:
+
+  /** The trailing `=` on each field suppresses its header, so every line of output is a row. stderr goes to the bin:
+    * nothing here would read it, and an undrained pipe is a place a sample can hang for ever. `LC_ALL=C` because `ps`
+    * prints `%cpu`/`%mem` in the user's numeric locale — `28,4` under de_DE — which `parse` rejects, and a sample with
+    * no rows makes [[ProcessSource.detect]] fall back to synthetic data with no word of why.
+    */
+  private[procmon] def command: ProcessBuilder =
+    val builder =
+      ProcessBuilder("ps", "-eo", "pid=,user=,pcpu=,pmem=,comm=").redirectError(ProcessBuilder.Redirect.DISCARD)
+    val _       = builder.environment().put("LC_ALL", "C")
+    builder
 
   private[procmon] def read(process: Process, timeout: Long, unit: TimeUnit): Seq[ProcessInfo] =
     // Armed before the read: a `ps` that stalls with stdout open would otherwise block the read for ever and the
