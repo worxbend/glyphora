@@ -36,15 +36,15 @@ private[runtime] final class StdioCapture(outSink: String => Unit, errSink: Stri
   val outStream: PrintStream = PrintStream(out, true, UTF_8)
   val errStream: PrintStream = PrintStream(err, true, UTF_8)
 
-  // Guarded by the process-global JUL ownership monitor, not by a particular render thread.
+  // Guarded by the process-global stream and JUL lock, not by a particular render thread.
   private var installed = false
 
-  def install(): Unit = StdioCapture.julOwnership.synchronized {
+  def install(): Unit = StdioCapture.processStreamsLock.synchronized {
     if !installed then
       // Force lazy root-handler initialization before swapping stderr.
       val root     = Logger.getLogger("")
       val handlers = root.getHandlers.collect { case handler: ConsoleHandler => handler }.toVector
-      StdioCapture.acquireJul(this, root, handlers)
+      StdioCapture.acquireProcessStreams(this, root, handlers)
       System.setOut(outStream)
       System.setErr(errStream)
       installed = true
@@ -64,9 +64,9 @@ private[runtime] final class StdioCapture(outSink: String => Unit, errSink: Stri
   /** Returns installed streams to the newest live capture or their original owner, flushes partial lines to this
     * capture's predecessors and leaves ours passing through for good, so stale references still reach the terminal.
     */
-  def restore(): Unit = StdioCapture.julOwnership.synchronized {
+  def restore(): Unit = StdioCapture.processStreamsLock.synchronized {
     if installed then
-      StdioCapture.releaseJul(this)
+      StdioCapture.releaseProcessStreams(this)
       installed = false
     out.release()
     err.release()
@@ -80,15 +80,16 @@ private[runtime] object StdioCapture:
     */
   val MaxLineBytes: Int = 64 * 1024
 
-  // Only the first capture replaces root handlers; only the last restores them. Per-run snapshots would reinstall
-  // raw or already-retired handlers when concurrent runners finish out of order.
-  private val julOwnership = Object()
-  private var julOwners    = Vector.empty[StdioCapture]
-  private var priorStreams = Option.empty[(PrintStream, PrintStream)]
-  private var julHandlers  = Vector.empty[(ConsoleHandler, StreamHandler)]
+  // Guards System.out/err and the root ConsoleHandler swap; only the first capture replaces them, only the last
+  // restores them. Per-run snapshots would reinstall raw or already-retired handlers when concurrent runners finish
+  // out of order.
+  private val processStreamsLock = Object()
+  private var liveCaptures       = Vector.empty[StdioCapture]
+  private var priorStreams       = Option.empty[(PrintStream, PrintStream)]
+  private var julHandlers        = Vector.empty[(ConsoleHandler, StreamHandler)]
 
-  private def acquireJul(capture: StdioCapture, root: Logger, handlers: Vector[ConsoleHandler]): Unit =
-    if julOwners.isEmpty then
+  private def acquireProcessStreams(capture: StdioCapture, root: Logger, handlers: Vector[ConsoleHandler]): Unit =
+    if liveCaptures.isEmpty then
       priorStreams = Some((System.out, System.err))
       julHandlers = handlers.map { original =>
         // ConsoleHandler pins stderr at construction. Route each write instead so the surviving capture receives
@@ -106,17 +107,17 @@ private[runtime] object StdioCapture:
         root.addHandler(replacement)
         (original, replacement)
       }
-    julOwners :+= capture
+    liveCaptures :+= capture
 
-  private def releaseJul(capture: StdioCapture): Unit =
-    julOwners = julOwners.filterNot(_ eq capture)
+  private def releaseProcessStreams(capture: StdioCapture): Unit =
+    liveCaptures = liveCaptures.filterNot(_ eq capture)
     // Restore the newest *live* capture, not this run's construction-time snapshot (which may be raw or retired).
     // Leave caller-installed streams alone, just as the individual capture did before coordination.
     priorStreams.foreach { (out, err) =>
-      if System.out eq capture.outStream then System.setOut(julOwners.lastOption.fold(out)(_.outStream))
-      if System.err eq capture.errStream then System.setErr(julOwners.lastOption.fold(err)(_.errStream))
+      if System.out eq capture.outStream then System.setOut(liveCaptures.lastOption.fold(out)(_.outStream))
+      if System.err eq capture.errStream then System.setErr(liveCaptures.lastOption.fold(err)(_.errStream))
     }
-    if julOwners.isEmpty then
+    if liveCaptures.isEmpty then
       val root = Logger.getLogger("")
       julHandlers.foreach { (original, replacement) =>
         root.removeHandler(replacement)
