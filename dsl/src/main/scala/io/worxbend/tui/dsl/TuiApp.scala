@@ -442,6 +442,8 @@ trait TuiApp:
     def pushScreen(screen: Screen): Unit                                            = TuiApp.this.pushScreen(screen)
     def popScreen(): Unit                                                           = TuiApp.this.popScreen()
     override def screenLabels(using scope: ReactiveScope): Seq[String]              = screenStack.labels
+    override def replaceScreen(screen: Screen): Unit                                = TuiApp.this.replaceScreen(screen)
+    override def screenDepthNow: Int                                                = screenStack.depthNow
     def openPalette(): Unit                                                         = TuiApp.this.openPalette()
     def closePalette(): Unit                                                        = TuiApp.this.closePalette()
     def runEffect(effect: Effect): Unit                                             = TuiApp.this.runEffect(effect)

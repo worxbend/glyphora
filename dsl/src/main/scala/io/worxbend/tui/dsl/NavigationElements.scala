@@ -103,6 +103,12 @@ object ResponsiveElement:
       probe: Int = -1,
   ): ResponsiveElement = new ResponsiveElement(ViewState.deferred(build), resolved, props, local, probe)
 
+/** The column a [[ScrollViewElement]] keeps for its scrollbar, which the content is measured without. */
+private val ScrollbarCols = 1
+
+/** An offset past any content's end: the scroll widget's paint clamps it to the content's bottom row. */
+private val PastTheEnd = Int.MaxValue / 2
+
 /** A scrollable viewport over taller-than-the-screen content. Up/Down/PageUp/PageDown scroll while focused.
   *
   * `contentHeight` is the caller's own measurement; `None` means "measure the content each frame", which is what the
@@ -136,42 +142,58 @@ final case class ScrollViewElement(
   override def children: Seq[Element]                     = Seq(content)
   def widget: Widget                                      =
     (area, buffer) =>
-      // `area.height` is the last resort, and it is a lie the caller cannot see: content that reports no height
-      // measures as exactly one viewport tall, the offset clamps to zero, and everything below the fold becomes
-      // unreachable rather than merely mis-scrolled. There is no better answer at render time — the content has
-      // already been asked — so the fix belongs upstream: give the content a `.length(n)`, pass `contentHeight`, or
-      // make its widget answer `Measured.heightAt`.
-      val rows      =
-        contentHeight
-          .filter(_ > 0)
-          .getOrElse(content.intrinsicHeight(math.max(1, area.width - 1)).getOrElse(area.height))
-      // the content renders into an offscreen buffer, so it cannot see where this scroll view sits on screen; the
-      // focus pass's viewport wrapper needs that to translate the areas recorded underneath it
-      content match
-        case viewport: ScrollViewportElement => viewport.publishScreenArea(area)
-        case _                               => ()
-      val found     = SearchStyles.of(props.focusState.theme)
-      val view      = searched(
-        w.ScrollView(
-          content.widget,
-          rows,
-          contentIdentity = searchIdentity,
-          matchStyle = found.matched,
-          currentMatchStyle = found.current,
-        )
-      )
+      val rows      = contentRows(area)
+      publishScreenArea(area)
+      val view      = searchedView(rows)
       // the container-query pre-pass paints an undecorated tree, which asks for nothing: that is not a request going
       // away, so the pre-pass leaves the bookkeeping of the frames that do ask alone
       val measuring = LocalProbe.measuring
       val atEnd     = state.isAtEnd
       val revealed  = if measuring then None else revealBeforePaint()
-      // a view that was following a tail and is still at its end goes to the new end before it paints, so a row that
-      // arrived since the last frame shows on this one; the paint clamps the offset to the content's new bottom
-      if !measuring && atEnd && state.revealedRequest.exists(_.startsWith(RevealProbe.TailPrefix)) then
-        state.offset = Int.MaxValue / 2
+      if !measuring then followTail(atEnd)
       val requests  = RevealRequests(followsFocus, area, state, atEnd)
       RevealProbe.collecting(requests)(view.render(area, buffer, state))
       if !measuring then settleAfterPaint(requests, revealed)
+
+  /** How many rows the content is, measured at the width left beside the scrollbar column.
+    *
+    * `area.height` is the last resort, and it is a lie the caller cannot see: content that reports no height measures
+    * as exactly one viewport tall, the offset clamps to zero, and everything below the fold becomes unreachable rather
+    * than merely mis-scrolled. There is no better answer at render time — the content has already been asked — so the
+    * fix belongs upstream: give the content a `.length(n)`, pass `contentHeight`, or make its widget answer
+    * `Measured.heightAt`.
+    */
+  private def contentRows(area: Rect): Int =
+    contentHeight
+      .filter(_ > 0)
+      .getOrElse(content.intrinsicHeight(math.max(1, area.width - ScrollbarCols)).getOrElse(area.height))
+
+  /** The content renders into an offscreen buffer, so it cannot see where this scroll view sits on screen; the focus
+    * pass's viewport wrapper needs that to translate the areas recorded underneath it.
+    */
+  private def publishScreenArea(area: Rect): Unit =
+    content match
+      case viewport: ScrollViewportElement => viewport.publishScreenArea(area)
+      case _                               => ()
+
+  /** The scroll widget over the content, `rows` tall, painting matches in the theme's search styles. */
+  private def searchedView(rows: Int): StatefulWidget[w.ScrollViewState] =
+    val found = SearchStyles.of(props.focusState.theme)
+    searched(
+      w.ScrollView(
+        content.widget,
+        rows,
+        contentIdentity = searchIdentity,
+        matchStyle = found.matched,
+        currentMatchStyle = found.current,
+      )
+    )
+
+  /** A view that was following a tail and is still at its end goes to the new end before it paints, so a row that
+    * arrived since the last frame shows on this one.
+    */
+  private def followTail(atEnd: Boolean): Unit =
+    if atEnd && state.revealedRequest.exists(_.startsWith(RevealProbe.TailPrefix)) then state.offset = PastTheEnd
 
   /** Scrolls to the request the focus pass found for this frame, when it is new and the last paint recorded where its
     * target lands — the common case: focus moved onto a child that was already there. Answers the request acted on.

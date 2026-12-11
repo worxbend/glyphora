@@ -423,10 +423,7 @@ final case class MenuBarElement(
       case KeyEvent(KeyCode.Up, _)                                   => state.menu.selectPrevious(items); true
       case KeyEvent(KeyCode.Down, _)                                 => state.menu.selectNext(items); true
       case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)            =>
-        state.menu.selected
-          .orElse(Some(items.indexWhere(_.selectable)).filter(_ >= 0))
-          .filter(i => items.lift(i).exists(_.selectable))
-          .fold(state.close())(item => run(index, item))
+        activatableItem(state.menu.selected, items).fold(state.close())(item => run(index, item))
         true
       case KeyEvent(KeyCode.Escape, _)                               => state.close(); true
       case KeyEvent(KeyCode.Tab, _)                                  => state.close(); false
@@ -522,10 +519,7 @@ final case class ContextMenuElement(
       case KeyEvent(KeyCode.Up, _)                              => state.menu.selectPrevious(items); true
       case KeyEvent(KeyCode.Down, _)                            => state.menu.selectNext(items); true
       case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)       =>
-        state.menu.selected
-          .orElse(Some(items.indexWhere(_.selectable)).filter(_ >= 0))
-          .filter(i => items.lift(i).exists(_.selectable))
-          .fold(state.close())(choose)
+        activatableItem(state.menu.selected, items).fold(state.close())(choose)
         true
       case KeyEvent(KeyCode.Escape, _)                          => state.close(); true
       case KeyEvent(KeyCode.Tab, _)                             => state.close(); false

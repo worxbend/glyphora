@@ -273,6 +273,15 @@ private def cursorKeys(state: w.TextInputState): BuiltinKeyHandler =
 private def isPlainTyping(event: KeyEvent): Boolean =
   event.modifiers.isEmpty || event.modifiers == KeyModifiers.Shift
 
+/** The item `Enter` activates in an open drop-down or context menu: the highlighted one, or the first selectable item
+  * when nothing is highlighted yet — `None` when that index is not a selectable item, which the menus read as "close
+  * without choosing". Shared by `menuBar` and `contextMenu`, so the two can never disagree about what `Enter` picks.
+  */
+private def activatableItem(selected: Option[Int], items: Seq[w.MenuEntry]): Option[Int] =
+  selected
+    .orElse(Some(items.indexWhere(_.selectable)).filter(_ >= 0))
+    .filter(i => items.lift(i).exists(_.selectable))
+
 /** Left/Right step from `index` through `size` positions, wrapping at both ends, reporting each move to `moveTo`.
   * `size` is by-name because it is derived from the element's current contents, and nothing is consumed when there is
   * nothing to step through — an empty option list or a tab bar with no pages leaves the arrows free to bubble.

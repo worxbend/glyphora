@@ -671,10 +671,11 @@ final case class PromptComposerElement(
   type Self = PromptComposerElement
 
   /** The caller-owned state this node paints, watched for writes made between frames. */
-  override private[dsl] def watchedStates: Seq[Versioned] = Seq(state)
-  override def debugName: String                          = "promptComposer"
-  private[dsl] override def editsText: Boolean            = true
-  override def pointerShape: Option[PointerShape]         = textPointer(props)
+  override private[dsl] def watchedStates: Seq[Versioned]        = Seq(state)
+  override def debugName: String                                 = "promptComposer"
+  private[dsl] override def editsText: Boolean                   = true
+  override def pointerShape: Option[PointerShape]                = textPointer(props)
+  private[dsl] override def componentRole: Option[ComponentRole] = Some(InputRole)
 
   /** Prefixes the draft with `glyph` — `promptComposer(state)(send).prompt("❯ ")` — drawn on the first row in the
     * composer's style; the text, and every row it wraps onto, starts after it.
@@ -683,7 +684,7 @@ final case class PromptComposerElement(
 
   private def composer: w.PromptComposer = w.PromptComposer(
     showCursor = props.focused && props.caretStyle.paints,
-    style = props.style,
+    style = componentStyled(props),
     promptGlyph = promptGlyph,
     reverseLabel = Messages.active.composerReverseSearch,
   )

@@ -463,6 +463,18 @@ def trail(using ReactiveScope, Theme, AppServices): Element =
 
 `AppServices.NoOp`, outside a run, reports no screens.
 
+The services also carry `replaceScreen` and `screenDepthNow`, so a helper in another file
+can swap a screen in one frame and write the "back or quit" `Esc` itself:
+
+```scala
+def back(using services: AppServices): Unit =
+  if services.screenDepthNow > 0 then services.popScreen() else services.quit()
+```
+
+Both are concrete on the trait, so an `AppServices` written by hand keeps compiling: its
+`replaceScreen` falls back to `popScreen()` then `pushScreen(…)`, and its `screenDepthNow`
+answers `0`. A running app's services swap in one write and report the real depth.
+
 `screenLabels` lists the stacked screens outermost first, which is the order a breadcrumb
 reads in, and skips any screen that has no label — a dialog that never wanted a name adds
 a level of depth without opening a blank step in the trail. The app's own `view` is not in

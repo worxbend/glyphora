@@ -128,10 +128,7 @@ private[dsl] object A11yLint:
           )
       }
 
-  private def isTextInput(node: Element): Boolean =
-    node match
-      case _: PromptComposerElement => true
-      case other                    => other.componentRole.contains(InputRole)
+  private def isTextInput(node: Element): Boolean = node.componentRole.contains(InputRole)
 
   private def modal(app: TuiApp, host: ElementHost): Vector[A11yFinding] =
     app.topScreenNow.filter(_.presentation == Presentation.Modal).toVector.flatMap { screen =>

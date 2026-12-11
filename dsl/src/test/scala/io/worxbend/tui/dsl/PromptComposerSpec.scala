@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Color, Size, Style}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.GoldenFrames
 
@@ -186,5 +186,22 @@ final class PromptComposerSpec extends AnyFunSuite with PilotFixture:
     pilot.typeText(" eeee").waitForIdle()
     assert(pilot.screenLines(2).stripTrailing == "below")
     assert(pilot.screenLines(1).stripTrailing == "  eeee")
+    pilot.pressKey(KeyCode.Char('q'), Ctrl)
+    assert(pilot.awaitTermination())
+
+  test("a theme's input component style paints the composer's draft, as it does every other text field"):
+    val red     = Style.Default.withFg(Color.Red)
+    val state   = PromptComposerState()
+    val backend = HeadlessBackend(Size(20, 3))
+    val app     = new TuiApp:
+      override def theme: Theme                     = Theme.Dark.withComponent(InputRole, StateStyles(base = red))
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element =
+        column(promptComposer(state)(_ => ()).autofocus, text("below"))
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.typeText("hi").waitForIdle()
+    val cell    = pilot.cellAt(1, 0)
+    assert(cell.symbol == "i", cell.toString)
+    assert(cell.style.fg.contains(Color.Red), cell.toString)
     pilot.pressKey(KeyCode.Char('q'), Ctrl)
     assert(pilot.awaitTermination())

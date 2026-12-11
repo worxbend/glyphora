@@ -48,6 +48,20 @@ trait AppServices extends Notifications:
   /** Pops the topmost screen, if there is one. */
   def popScreen(): Unit
 
+  /** Swaps the screen on top for `screen`; on an empty stack, pushes it. Concrete, as a [[popScreen]] then a
+    * [[pushScreen]] — two writes, so a frame drawn in between can show the layer underneath — so an implementation
+    * written before it keeps compiling; a running `TuiApp`'s services swap in a single write, which is one frame.
+    */
+  def replaceScreen(screen: Screen): Unit =
+    popScreen()
+    pushScreen(screen)
+
+  /** How many screens are stacked over the app's own view, read without subscribing — the spelling for an event
+    * handler: `if services.screenDepthNow > 0 then services.popScreen() else services.quit()`. Concrete, answering `0`,
+    * so an implementation written before it keeps compiling; a running `TuiApp`'s services answer its stack.
+    */
+  def screenDepthNow: Int = 0
+
   /** Opens the fuzzy command palette over the app's declared bindings. */
   def openPalette(): Unit
 
