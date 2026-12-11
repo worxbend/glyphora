@@ -39,26 +39,17 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
 
   private var offsetValue: Int    = 0
   val expanded: mutable.Set[Path] = new TreeExpansion(() => { cached = None; touch() })
-  private val listings            = mutable.Map.empty[Path, DirectoryListing]
-  private val requests            = mutable.Map.empty[Path, DirectoryLoadRequest]
-  private val failures            = mutable.Map.empty[Path, Throwable]
+  private val listings            = DirectoryListings()
 
   /** Pure lookup; an unloaded, loading or failed branch has no children. */
-  def childrenOf(directory: Path): Vector[Path] =
-    listings.get(directory).fold(Vector.empty[Path])(_.entries.map(_.path))
+  def childrenOf(directory: Path): Vector[Path] = listings.childrenOf(directory)
 
-  def loadState(directory: Path): DirectoryLoadState =
-    if requests.contains(directory) then DirectoryLoadState.Loading
-    else
-      failures.get(directory) match
-        case Some(error) => DirectoryLoadState.Failed(error)
-        case None => if listings.contains(directory) then DirectoryLoadState.Loaded else DirectoryLoadState.Unloaded
+  def loadState(directory: Path): DirectoryLoadState = listings.loadState(directory)
 
   /** Starts or supersedes a generation; call on the owning render thread, not the worker. */
   def beginLoad(directory: Path): DirectoryLoadRequest =
     invalidate(Some(directory))
-    val request = new DirectoryLoadRequest(directory)
-    requests(directory) = request
+    val request = listings.begin(directory)
     touch()
     request
 
@@ -66,29 +57,16 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
     * completion is single-use. Errors remain observable through [[loadState]] and render as an empty branch.
     */
   def install(request: DirectoryLoadRequest, result: Either[Throwable, DirectoryListing]): Boolean =
-    val matchesDirectory = result.forall(_.directory == request.directory)
-    if !requests.get(request.directory).contains(request) || !matchesDirectory then false
-    else
+    val installed = listings.install(request, result)
+    if installed then
       cached = None
-      requests.remove(request.directory)
-      result match
-        case Right(listing) => listings(request.directory) = listing
-        case Left(error)    => failures(request.directory) = error
       touch()
-      true
+    installed
 
   /** Drops snapshots and retires in-flight generations. Loading resumes only on an explicit request. */
   def invalidate(directory: Option[Path] = None): Unit =
     cached = None
-    directory match
-      case Some(path) =>
-        listings.remove(path)
-        requests.remove(path)
-        failures.remove(path)
-      case None       =>
-        listings.clear()
-        requests.clear()
-        failures.clear()
+    listings.invalidate(directory)
     touch()
 
   /** Visible unloaded directories, with cycles suppressed using acquired identities. Does not start work. */
@@ -114,9 +92,7 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
   def toggle(): Unit =
     val _ = view
     selected
-      .filter(path =>
-        path == root || listings.valuesIterator.exists(_.entries.exists(e => e.path == path && e.isDirectory))
-      )
+      .filter(path => path == root || listings.isKnownDirectory(path))
       .foreach { path =>
         if expanded.contains(path) then expanded -= path else expanded += path
       }
