@@ -159,9 +159,9 @@ object BufferExport:
         out += '\n'
         y = run.y
       out ++= SgrCodec.absolute(run.style, options.ansiColors)
-      run.style.link.foreach(url => out ++= linkOpen(url))
+      run.style.link.foreach(url => out ++= TerminalText.linkOpen(url))
       out ++= padded(run)
-      if run.style.link.isDefined then out ++= LinkClose
+      if run.style.link.isDefined then out ++= TerminalText.LinkClose
     }
     out ++= AnsiReset
     out.result()
@@ -206,7 +206,7 @@ object BufferExport:
               styled = true
             currentStyle = cell.style
           currentLink = carryLink(body, currentLink, cell.style.link)
-          body ++= printable(cell.symbol)
+          body ++= TerminalText.guardedSymbol(cell.symbol)
         x += 1
       carryLink(body, currentLink, None)
       if styled then body ++= AnsiReset
@@ -232,34 +232,11 @@ object BufferExport:
   /** Emits the OSC-8 transitions that carry the hyperlink state from `open` to `next`, and answers `next`. */
   private def carryLink(body: StringBuilder, open: Option[String], next: Option[String]): Option[String] =
     if next != open then
-      if open.nonEmpty then body ++= LinkClose
-      next.foreach(url => body ++= linkOpen(url))
+      if open.nonEmpty then body ++= TerminalText.LinkClose
+      next.foreach(url => body ++= TerminalText.linkOpen(url))
     next
 
-  /** `symbol`, or a single blank if it is empty or carries a C0/C1 control code: a control byte written verbatim would
-    * reach the terminal as if the application had emitted it.
-    */
-  private def printable(symbol: String): String =
-    if symbol.isEmpty then " "
-    else if CharWidth.isPrintableAscii(symbol) then symbol
-    else if symbol.exists(isControl) then " "
-    else symbol
-
-  private def isControl(c: Char): Boolean = c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f)
-
-  /** C0, DEL and C1 removed, tab kept — the rule `terminal.AnsiSequences.linkOpen` applies to a printed link. */
-  private def stripLinkControls(url: String): String = url.filter(c => c == '\t' || !isControl(c))
-
-  private val Esc       = "\u001b"
-  private val AnsiReset = s"$Esc[0m"
-
-  /** The OSC 8 open for `url`. An OSC string ends at BEL or ST, so a control character inside a URL would end the link
-    * early and print the rest of it as text; [[stripLinkControls]] drops them.
-    */
-  private def linkOpen(url: String): String = s"$Esc]8;;${stripLinkControls(url)}$Esc\\"
-
-  /** The OSC 8 close: an open with an empty URL. */
-  private val LinkClose = s"$Esc]8;;$Esc\\"
+  private val AnsiReset = "\u001b[0m"
 
   /** One maximal horizontal run of cells sharing a [[Style]], with the continuation column of a wide grapheme folded
     * into the run's `columns` and a wide grapheme always in a run of its own. `text` has trailing blanks stripped;
@@ -282,12 +259,12 @@ object BufferExport:
           val isWide = buffer.isContinuation(x + 1, y)
           if x == start then
             // a wide grapheme is a run of its own: its one <text> spans both columns and nothing joins it
-            text ++= printable(cell.symbol)
+            text ++= TerminalText.guardedSymbol(cell.symbol)
             x += (if isWide then 2 else 1)
             open = !isWide
           else if cell.style != style || isWide then open = false
           else
-            text ++= printable(cell.symbol)
+            text ++= TerminalText.guardedSymbol(cell.symbol)
             x += 1
         runs += Segment(start, y, x - start, trimTrailingBlanks(text.result()), style)
       y += 1

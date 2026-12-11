@@ -1,6 +1,6 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Size, TerminalText}
 
 /** ANSI escape sequences the backend emits. Pure string construction, no I/O — separately testable. */
 private[terminal] object AnsiSequences:
@@ -140,7 +140,7 @@ private[terminal] object AnsiSequences:
   val PushKittyKeyboardEvents: String = pushKittyKeyboard(KittyDisambiguate | KittyReportEventTypes)
 
   val PopKittyKeyboard: String = s"$Esc[<u"
-  val LinkClose: String        = s"$Esc]8;;$Esc\\"
+  val LinkClose: String        = TerminalText.LinkClose
 
   /** DECSC (`ESC 7`), "save cursor": stores the cursor position, and the terminal's own graphic-rendition and
     * character-set state, in a one-slot register.
@@ -200,25 +200,10 @@ private[terminal] object AnsiSequences:
     * responses), which makes this a security boundary, not a cosmetic one. RFC 3986 §2 forbids these bytes in a URI, so
     * nothing legitimate is lost.
     */
-  def linkOpen(url: String): String = s"$Esc]8;;${stripControls(url)}$Esc\\"
+  def linkOpen(url: String): String = TerminalText.linkOpen(url)
 
   /** Removes C0 controls, DEL and C1 controls from `text`, keeping tab. */
-  def stripControls(text: String): String =
-    if text.forall(isSafeText) then text else text.filter(isSafeText)
-
-  /** Whether `c` can safely travel inside a control-sequence-delimited string: tab, or a printable character outside
-    * the C1 range.
-    */
-  private def isSafeText(c: Char): Boolean =
-    c == '\t' || !isControl(c)
-
-  /** Whether `c` is a control code a terminal would act on rather than draw: a C0 code, DEL, or a C1 code.
-    *
-    * One owner for the character class, because [[FrameEncoder]] guards every cell symbol with the same question and
-    * the two must never disagree about what is a control.
-    */
-  private[terminal] def isControl(c: Char): Boolean =
-    c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f)
+  def stripControls(text: String): String = TerminalText.stripControls(text)
 
   /** OSC 52 clipboard write: sets the system clipboard (`c`) to `text`, base64-encoded per the protocol. Terminals that
     * don't support OSC 52 ignore it.

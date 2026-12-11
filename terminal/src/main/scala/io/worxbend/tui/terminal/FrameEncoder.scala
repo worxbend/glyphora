@@ -1,6 +1,6 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, BufferExport, Cell, CharWidth, Style}
+import io.worxbend.tui.core.{Buffer, BufferExport, Cell, CharWidth, Style, TerminalText}
 
 /** Turns the difference between two frames into the ANSI text that moves the terminal from one to the other.
   *
@@ -279,23 +279,4 @@ object FrameEncoder:
     * a control cluster reached honestly: the column is claimed and nothing recognizable is drawn in it, rather than
     * smuggled control bytes reaching a real terminal.
     */
-  private[terminal] def guarded(symbol: String): String =
-    if symbol.isEmpty then " "
-    else if CharWidth.isPrintableAscii(symbol) then symbol
-    else if containsControl(symbol) then " "
-    else symbol
-
-  /** Whether `symbol` carries a C0 or C1 control code (`ESC` included) — [[AnsiSequences.isControl]], walked character
-    * by character.
-    *
-    * The walk is a plain `charAt` loop rather than `codePoints().anyMatch(Character.isISOControl)`: this runs for every
-    * non-ASCII cell of every frame, and the `IntStream` the code-point view allocates per call is a real cost on the
-    * render hot path for what is, in the end, a `< 0x20 || == 0x7f || C1` test per char.
-    */
-  private def containsControl(symbol: String): Boolean =
-    var index = 0
-    var found = false
-    while !found && index < symbol.length do
-      if AnsiSequences.isControl(symbol.charAt(index)) then found = true
-      index += 1
-    found
+  private[terminal] def guarded(symbol: String): String = TerminalText.guardedSymbol(symbol)
