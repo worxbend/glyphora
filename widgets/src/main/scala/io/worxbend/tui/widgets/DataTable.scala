@@ -480,9 +480,11 @@ final case class DataTable[K](
         // walk the records from the top of the window, each as many rows tall as it is
         var record = state.offset
         var top    = 0
-        while record < view.size && top + heightOf(view(record)) <= bodyRow do
-          top += heightOf(view(record))
+        var height = if record < view.size then heightOf(view(record)) else 0
+        while record < view.size && top + height <= bodyRow do
+          top += height
           record += 1
+          height = if record < view.size then heightOf(view(record)) else 0
         record
     Option
       .when(!area.isEmpty && bodyRow >= 0 && y < area.bottom - footerRows)(index)
@@ -551,36 +553,62 @@ final case class DataTable[K](
       symbolWidth: Int,
       bodyHeight: Int,
   ): Unit =
-    val selected = state.selected
-    val padding  = " ".repeat(symbolWidth)
-    val cursor   = state.selectedColumn
-    if !multiLine then
-      view.slice(state.offset, state.offset + bodyHeight).zipWithIndex.foreach { (keyed, row) =>
-        val cells      = keyed.cells
-        val index      = state.offset + row
-        val isSelected = selected.contains(index)
-        val rowStyle   = if isSelected then style.patch(highlightStyle) else style
-        val y          = area.y + 1 + row
-        renderGutter(buffer, area.x, y, symbolWidth, padding, isSelected, rowStyle)
-        renderRow(buffer, segments, cells, y, cursorStyle(rowStyle, isSelected, cursor, _), Some(cells))
+    val padding = " ".repeat(symbolWidth)
+    if multiLine then renderMultiLineBody(area, buffer, state, view, segments, symbolWidth, padding, bodyHeight)
+    else renderSingleLineBody(area, buffer, state, view, segments, symbolWidth, padding, bodyHeight)
+
+  /** One screen row per record: the window is a plain slice of `view`. */
+  private def renderSingleLineBody(
+      area: Rect,
+      buffer: Buffer,
+      state: DataTableState[K],
+      view: Seq[KeyedRow[K]],
+      segments: Seq[Rect],
+      symbolWidth: Int,
+      padding: String,
+      bodyHeight: Int,
+  ): Unit =
+    val cursor = state.selectedColumn
+    view.slice(state.offset, state.offset + bodyHeight).zipWithIndex.foreach { (keyed, row) =>
+      val cells      = keyed.cells
+      val isSelected = state.selected.contains(state.offset + row)
+      val rowStyle   = rowStyleFor(isSelected)
+      val y          = area.y + 1 + row
+      renderGutter(buffer, area.x, y, symbolWidth, padding, isSelected, rowStyle)
+      renderRow(buffer, segments, cells, y, cursorStyle(rowStyle, isSelected, cursor, _), Some(cells))
+    }
+
+  /** Each record takes as many rows as its tallest cell, the last one on screen clipped at the body's bottom. */
+  private def renderMultiLineBody(
+      area: Rect,
+      buffer: Buffer,
+      state: DataTableState[K],
+      view: Seq[KeyedRow[K]],
+      segments: Seq[Rect],
+      symbolWidth: Int,
+      padding: String,
+      bodyHeight: Int,
+  ): Unit =
+    val cursor = state.selectedColumn
+    val bottom = area.y + 1 + bodyHeight
+    var index  = state.offset
+    var y      = area.y + 1
+    while index < view.size && y < bottom do
+      val cells      = view(index).cells
+      val lines      = cells.map(_.split('\n'))
+      val height     = heightOf(view(index))
+      val isSelected = state.selected.contains(index)
+      val rowStyle   = rowStyleFor(isSelected)
+      (0 until height).takeWhile(line => y + line < bottom).foreach { line =>
+        renderGutter(buffer, area.x, y + line, symbolWidth, padding, isSelected && line == 0, rowStyle)
+        val shown = lines.map(_.lift(line).getOrElse(""))
+        renderRow(buffer, segments, shown, y + line, cursorStyle(rowStyle, isSelected, cursor, _), Some(cells))
       }
-    else
-      // each record takes as many rows as its tallest cell, the last one on screen clipped at the body's bottom
-      val bottom = area.y + 1 + bodyHeight
-      var index  = state.offset
-      var y      = area.y + 1
-      while index < view.size && y < bottom do
-        val cells      = view(index).cells
-        val lines      = cells.map(_.split('\n'))
-        val isSelected = selected.contains(index)
-        val rowStyle   = if isSelected then style.patch(highlightStyle) else style
-        (0 until heightOf(view(index))).takeWhile(line => y + line < bottom).foreach { line =>
-          renderGutter(buffer, area.x, y + line, symbolWidth, padding, isSelected && line == 0, rowStyle)
-          val shown = lines.map(_.lift(line).getOrElse(""))
-          renderRow(buffer, segments, shown, y + line, cursorStyle(rowStyle, isSelected, cursor, _), Some(cells))
-        }
-        y += heightOf(view(index))
-        index += 1
+      y += height
+      index += 1
+
+  /** The base style of a body row: `style`, with `highlightStyle` over it on the selected row. */
+  private def rowStyleFor(isSelected: Boolean): Style = if isSelected then style.patch(highlightStyle) else style
 
   /** Paints the reserved gutter in the row style only; continuation lines pass `showSymbol = false`. */
   private def renderGutter(

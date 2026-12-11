@@ -100,7 +100,8 @@ final case class Calendar(
       val first   = clampedMonth.atDay(1)
       val slot    = row * DaysPerWeek + column / SlotStride
       val inMonth = slot >= columnOf(first) && slot < columnOf(first) + clampedMonth.lengthOfMonth
-      if inMonth || (showSurroundingDays && slot < filledSlots(first)) then dateAt(first, slot - columnOf(first))
+      if inMonth || (showSurroundingDays && slot < filledSlots(columnOf(first), clampedMonth.lengthOfMonth)) then
+        dateAt(first, slot - columnOf(first))
       else None
 
   /** The month named by `year` and `month`, clamped into what `YearMonth` accepts. */
@@ -108,8 +109,8 @@ final case class Calendar(
     YearMonth.of(math.max(Year.MIN_VALUE, math.min(Year.MAX_VALUE, year)), math.max(1, math.min(12, month)))
 
   /** Slots the grid fills when surrounding days are shown: every slot of every week row the month touches. */
-  private def filledSlots(first: LocalDate): Int =
-    math.ceil((columnOf(first) + clampedMonth.lengthOfMonth) / DaysPerWeek.toDouble).toInt * DaysPerWeek
+  private def filledSlots(firstColumn: Int, length: Int): Int =
+    (firstColumn + length + DaysPerWeek - 1) / DaysPerWeek * DaysPerWeek
 
   private def drawTitle(area: Rect, buffer: Buffer, yearMonth: YearMonth): Unit =
     val title  = s"${yearMonth.getMonth.getDisplayName(JTextStyle.FULL, locale)} ${yearMonth.getYear}"
@@ -146,8 +147,7 @@ final case class Calendar(
     val monthSlots  = firstColumn + yearMonth.lengthOfMonth
     // with surrounding days the grid is filled out to the end of the last week the month touches, so no week row is
     // left half-drawn; without them it stops at the last day of the month, as it always has
-    val slots       =
-      if showSurroundingDays then math.ceil(monthSlots / DaysPerWeek.toDouble).toInt * DaysPerWeek else monthSlots
+    val slots       = if showSurroundingDays then filledSlots(firstColumn, yearMonth.lengthOfMonth) else monthSlots
     (0 until slots).foreach { slot =>
       val inMonth = slot >= firstColumn && slot < monthSlots
       if inMonth || showSurroundingDays then
@@ -155,7 +155,7 @@ final case class Calendar(
           val x = area.x + (slot % DaysPerWeek) * SlotStride
           val y = gridTop(area) + slot / DaysPerWeek
           // a grid cell is two columns wide: drop the ones the area cannot hold rather than write past its edges
-          if x + 2 <= area.right && y < area.bottom then
+          if x + DayColumnWidth <= area.right && y < area.bottom then
             // `String.format`, not the `f` interpolator: `f"%2d"` formats through the default FORMAT locale (its
             // digits and padding, not just its number grouping), which is exactly what this widget's own `locale`
             // parameter exists to avoid — see the class Scaladoc.

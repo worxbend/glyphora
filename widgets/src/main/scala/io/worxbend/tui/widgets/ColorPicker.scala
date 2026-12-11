@@ -97,13 +97,17 @@ final class ColorPickerState(initial: Int = 0) extends VersionedState:
     * nothing recorded, while any field is empty or past `255`.
     */
   def chooseRgb(): Option[Color] =
-    val rgb = for
+    val color = rgb
+    color.foreach(c => chosen = Some(c))
+    color
+
+  /** The colour the three RGB fields spell, or `None` while any field is empty or past `255`. */
+  private[widgets] def rgb: Option[Color.Rgb] =
+    for
       r <- channelValue(ColorChannel.Red)
       g <- channelValue(ColorChannel.Green)
       b <- channelValue(ColorChannel.Blue)
     yield Color.Rgb(r, g, b)
-    rgb.foreach(color => chosen = Some(color))
-    rgb
 
   private def focusedChannel: Option[ColorChannel] = field match
     case ColorPickerField.Channel(channel) => Some(channel)
@@ -211,7 +215,7 @@ final case class ColorPicker(
 ) extends StatefulWidget[ColorPickerState]
     with Measured:
 
-  override def widthAt(height: Int): Option[Int] = Some(gridWidth + (mode match
+  override def widthAt(height: Int): Option[Int] = Some(ColorPicker.GridWidth + (mode match
     case ColorPickerMode.Palette => 0
     case ColorPickerMode.Rgb     => ColorPicker.FieldGap + ColorPicker.FieldWidth))
   override def heightAt(width: Int): Option[Int] = Some(ColorPicker.Grid.size + (if showCaption then 1 else 0))
@@ -234,7 +238,7 @@ final case class ColorPicker(
       if showCaption && captionY < area.bottom then
         val (r, g, b) = Color.approximateRgb(Color.Indexed(state.index))
         val caption   = String.format(Locale.ROOT, "%d  #%02x%02x%02x", state.index, r, g, b)
-        buffer.setString(area.x, captionY, caption, style, math.min(area.width, gridWidth))
+        buffer.setString(area.x, captionY, caption, style, math.min(area.width, ColorPicker.GridWidth))
       if mode == ColorPickerMode.Rgb then renderFields(area, buffer, state)
 
   /** The RGB field drawn at `x`, `y` when the picker is rendered into `area` — `None` in [[ColorPickerMode.Palette]],
@@ -242,15 +246,13 @@ final case class ColorPicker(
     * through this.
     */
   def channelAt(area: Rect, x: Int, y: Int): Option[ColorChannel] =
-    val fieldX = area.x + gridWidth + ColorPicker.FieldGap
+    val fieldX = area.x + ColorPicker.GridWidth + ColorPicker.FieldGap
     val inside = mode == ColorPickerMode.Rgb && x >= fieldX && x < math.min(area.right, fieldX + ColorPicker.FieldWidth)
     ColorChannel.values.lift(y - area.y).filter(_ => inside && y >= area.y && y < area.bottom)
 
-  private def gridWidth: Int = ColorPicker.Grid.map(_.size).max * ColorPicker.SwatchWidth
-
   /** The R/G/B column and the preview swatch under it, clipped to `area`. */
   private def renderFields(area: Rect, buffer: Buffer, state: ColorPickerState): Unit =
-    val x     = area.x + gridWidth + ColorPicker.FieldGap
+    val x     = area.x + ColorPicker.GridWidth + ColorPicker.FieldGap
     val width = area.right - x
     if width > 0 then
       ColorChannel.values.zipWithIndex.foreach { (channel, row) =>
@@ -268,11 +270,7 @@ final case class ColorPicker(
       }
       val previewY = area.y + ColorChannel.values.length + 1
       if previewY < area.bottom then
-        val preview = for
-          r <- state.channelValue(ColorChannel.Red)
-          g <- state.channelValue(ColorChannel.Green)
-          b <- state.channelValue(ColorChannel.Blue)
-        yield Style.Default.withBg(Color.Rgb(r, g, b))
+        val preview = state.rgb.map(color => Style.Default.withBg(color))
         preview.foreach(swatch => buffer.setString(x, previewY, " " * ColorPicker.FieldWidth, swatch, width))
 
 object ColorPicker:
@@ -300,6 +298,9 @@ object ColorPicker:
     }
     val greys  = Vector((232 to 243).toVector, (244 to 255).toVector)
     system ++ cube ++ greys
+
+  /** Columns the grid spans: its longest row of swatches. */
+  private[widgets] val GridWidth: Int = Grid.map(_.size).max * SwatchWidth
 
   /** Black over a light swatch and white over a dark one, by the swatch's approximate relative luminance. */
   private def contrast(entry: Int): Color =
