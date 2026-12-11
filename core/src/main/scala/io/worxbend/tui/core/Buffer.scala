@@ -414,14 +414,16 @@ final class Buffer(val area: Rect):
       val originY      = destination.y
       var dy           = 0
       while dy < clipped.height do
-        val y  = clipped.y + dy
-        var dx = 0
+        // `clipped` lies inside `source.area` and lands inside `area`, so both planes are read and written by index
+        val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
+        var dx        = 0
         while dx < clipped.width do
-          if !ownedByPreviousColumn(source, clipped, dx, y) then
-            set(originX + dx, originY + dy, cellToCopy(source, clipped, dx, y))
+          val sourceIndex = sourceRow + dx
+          if !ownedByPreviousColumn(source, dx, sourceIndex) then
+            copyCell(originX + dx, originY + dy, source, clipped, dx, sourceIndex)
           // the directive travels with the cell: a sub-buffer that reserved columns for an image protocol must keep
           // that reservation once it is composited into the frame, or the frame flushes over the picture
-          copyDirective(originX + dx, originY + dy, source, clipped.x + dx, y)
+          directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
           dx += 1
         dy += 1
       blitPlacements(source, clipped, originX - clipped.x, originY - clipped.y)
@@ -447,43 +449,44 @@ final class Buffer(val area: Rect):
     * of [[blit]] already copied — writing it reserved the destination column in the same breath. Such a column needs no
     * write of its own: writing the source's blank over the reservation would instead read as content landing on a
     * reserved column and blank the grapheme just copied. `dx == 0` is not such a column — the grapheme that owned it is
-    * outside the region being copied, so the half is blanked by [[cellToCopy]] rather than skipped.
+    * outside the region being copied, so the half is blanked by [[copyCell]] rather than skipped.
     */
-  private def ownedByPreviousColumn(source: Buffer, clipped: Rect, dx: Int, y: Int): Boolean =
-    dx > 0 && source.isContinuation(clipped.x + dx, y)
+  private def ownedByPreviousColumn(source: Buffer, dx: Int, sourceIndex: Int): Boolean =
+    dx > 0 && source.continuations(sourceIndex)
 
-  /** The cell [[blit]] writes for one source position, with the two window-edge cases blanked in the glyph's style.
+  /** Writes the cell [[blit]] copies from `sourceIndex` to `(x, y)`, with the two window-edge cases blanked in the
+    * glyph's style.
     *
     * A wide grapheme cut in half by the *window* edge would render torn — the half is blanked instead. This is a
     * different edge from the destination's own: [[set]] blanks a wide cell that does not fit the destination row, but a
     * window narrower than the destination would otherwise let the glyph spill one column past the region the caller
     * asked to copy. The blank keeps the owner's style, exactly as [[set]]'s and [[fill]]'s edge blanks do. For a cut at
     * the window's start the owner is the left half, one column left of the window by construction.
+    *
+    * The width comes from the source's [[continuations]] plane rather than from measuring the symbol again: a stored
+    * cell is two columns wide exactly when the column to its right is flagged as its continuation.
     */
-  private def cellToCopy(source: Buffer, clipped: Rect, dx: Int, y: Int): Cell =
-    val cell = source.get(clipped.x + dx, y)
-    if cutByWindowStart(source, clipped, dx, y) then Cell(" ", source.get(clipped.x - 1, y).style)
-    else if cutByWindowEnd(clipped, dx, cell) then Cell(" ", cell.style)
-    else cell
+  private def copyCell(x: Int, y: Int, source: Buffer, clipped: Rect, dx: Int, sourceIndex: Int): Unit =
+    if cutByWindowStart(source, dx, sourceIndex) then
+      setMeasured(x, y, Cell(" ", source.cells(sourceIndex - 1).style), 1)
+    else
+      val cell   = source.cells(sourceIndex)
+      val isWide = source.isWideAt(clipped.x + dx, sourceIndex)
+      // the window's last column holds a wide grapheme whose second half the window cuts off
+      if isWide && dx == clipped.width - 1 then setMeasured(x, y, Cell(" ", cell.style), 1)
+      else setMeasured(x, y, cell, if isWide then 2 else 1)
 
   /** Whether the window's first column lands on the second half of a wide grapheme whose left half lies outside the
     * region being copied.
     */
-  private def cutByWindowStart(source: Buffer, clipped: Rect, dx: Int, y: Int): Boolean =
-    dx == 0 && source.isContinuation(clipped.x, y)
+  private def cutByWindowStart(source: Buffer, dx: Int, sourceIndex: Int): Boolean =
+    dx == 0 && source.continuations(sourceIndex)
 
-  /** Whether the window's last column holds a wide grapheme whose second half the window cuts off. */
-  private def cutByWindowEnd(clipped: Rect, dx: Int, cell: Cell): Boolean =
-    dx == clipped.width - 1 && CharWidth.ofCluster(cell.symbol) == 2
-
-  /** Carries one position's [[DiffDirective]] from `source` to this buffer, allocating nothing.
-    *
-    * [[blit]]'s per-cell helper. Going through [[setDiffDirective]] would build a one-cell `Rect` for every column of
-    * every composited fragment, which is the hottest loop the composition path has.
+  /** Whether the cell at column `x`, array index `index`, is a two-column grapheme, read from the recorded
+    * [[continuations]] plane rather than measured.
     */
-  private def copyDirective(x: Int, y: Int, source: Buffer, sourceX: Int, sourceY: Int): Unit =
-    if area.contains(x, y) && source.area.contains(sourceX, sourceY) then
-      directives(indexOf(x, y)) = source.directives(source.indexOf(sourceX, sourceY))
+  private def isWideAt(x: Int, index: Int): Boolean =
+    x + 1 < area.right && continuations(index + 1)
 
   /** Copies all of `source` into this buffer at `at`. */
   def blit(source: Buffer, at: Position): Unit =

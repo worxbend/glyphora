@@ -376,12 +376,14 @@ object Effect:
     else
       val foreground = MemoizedStyleTransform(fg)
       val background = MemoizedStyleTransform(bg)
-      buffer.foreachIndex(area): (x, y, index) =>
-        // set on a continuation blanks the wide grapheme that owns the column
+      buffer.foreachIndex(area): (_, _, index) =>
+        // a continuation holds Cell.Empty and takes its colour from its owner; only the style changes, so the symbol's
+        // width and the continuation layout stay as they are and the cell is written in place
         if !buffer.continuations(index) then
-          val cell  = buffer.cells(index)
-          val style = if target.foreground && !cell.isBlank then foreground(cell.style) else cell.style
-          buffer.set(x, y, cell.copy(style = background(style)))
+          val cell   = buffer.cells(index)
+          val style  = if target.foreground && !cell.isBlank then foreground(cell.style) else cell.style
+          val styled = background(style)
+          if styled != cell.style then buffer.cells(index) = cell.copy(style = styled)
 
   /** Replaces every non-blank cell's style in `area` with `transform` of it.
     *
@@ -391,9 +393,13 @@ object Effect:
     */
   private def mapCells(buffer: Buffer, area: Rect)(transform: Style => Style): Unit =
     val memoized = MemoizedStyleTransform(transform)
-    area.foreachPosition: (x, y) =>
-      val cell = buffer.get(x, y)
-      if !cell.isBlank then buffer.set(x, y, cell.copy(style = memoized(cell.style)))
+    // written in place, as Buffer.mapStyle does: only the style changes, so the symbol's width and the continuation
+    // layout stay valid, and a continuation is the blank Cell.Empty this pass already skips
+    buffer.foreachIndex(area): (_, _, index) =>
+      val cell = buffer.cells(index)
+      if !cell.isBlank then
+        val styled = memoized(cell.style)
+        if styled != cell.style then buffer.cells(index) = cell.copy(style = styled)
 
   /** Scales a style's foreground by `level`.
     *
