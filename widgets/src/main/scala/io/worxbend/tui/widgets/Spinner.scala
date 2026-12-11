@@ -36,3 +36,8 @@ final case class Spinner(
   override def widthAt(height: Int): Option[Int] =
     val _ = height
     Some(preset.width + (if label.isEmpty then 0 else 1 + CharWidth.of(label)))
+
+  /** A spinner is always one row, whatever `width` it is given. */
+  override def heightAt(width: Int): Option[Int] =
+    val _ = width
+    Some(1)

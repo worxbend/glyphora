@@ -89,3 +89,22 @@ final class LogSpec extends AnyFunSuite:
     val buffer = Buffer(Rect(0, 0, 10, 2))
     Log().render(buffer.area, buffer, state)
     assert(trimmedLines(buffer) == Seq("alpha", "beta"))
+
+  test("scrollToTop detaches follow and draws the oldest line in the first row"):
+    val state  = filled(5)
+    Log().render(Rect(0, 0, 10, 3), Buffer(Rect(0, 0, 10, 3)), state)
+    state.scrollToTop()
+    val buffer = Buffer(Rect(0, 0, 10, 3))
+    Log().render(buffer.area, buffer, state)
+    assert(!state.follow)
+    assert(trimmedLines(buffer) == Seq("line 1", "line 2", "line 3"))
+
+  test("followTail after a scrollUp pins the window to the newest lines"):
+    val state  = filled(5)
+    Log().render(Rect(0, 0, 10, 3), Buffer(Rect(0, 0, 10, 3)), state)
+    state.scrollUp(2)
+    state.followTail()
+    val buffer = Buffer(Rect(0, 0, 10, 3))
+    Log().render(buffer.area, buffer, state)
+    assert(state.follow)
+    assert(trimmedLines(buffer) == Seq("line 3", "line 4", "line 5"))

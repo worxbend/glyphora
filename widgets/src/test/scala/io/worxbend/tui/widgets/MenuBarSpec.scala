@@ -66,3 +66,8 @@ final class MenuBarSpec extends AnyFunSuite:
     assert(state.at.contains(Position(3, 4)) && state.isOpen)
     state.close()
     assert(state.at.isEmpty)
+
+  test("move wraps by the true remainder even when current + delta overflows Int"):
+    val state = MenuBarState(Some(1))
+    state.move(Int.MaxValue, 3)
+    assert(state.open == Some(2))

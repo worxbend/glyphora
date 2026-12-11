@@ -61,3 +61,6 @@ final class TabsSpec extends AnyFunSuite:
   test("an index past the last tab highlights nothing either"):
     val buffer = rendered(tabs.copy(selected = 99), 20, 1)
     assert((0 until 17).forall(x => !buffer.get(x, 0).style.modifiers.hasAny(Modifiers.Reverse)))
+
+  test("a tab bar measures one row tall at any width"):
+    assert(Seq(0, 1, 80).map(tabs.heightAt) == Seq(Some(1), Some(1), Some(1)))

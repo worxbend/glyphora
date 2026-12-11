@@ -114,3 +114,6 @@ final class SpinnerPresetSpec extends AnyFunSuite:
     assert(trimmedLines(rendered(Spinner(0.millis, "loading"), 12, 1)) == Seq("⠋ loading"))
     assert(trimmedLines(rendered(Spinner(90.millis, "loading"), 12, 1)) == Seq("⠙ loading"))
     assert(trimmedLines(rendered(Spinner(800.millis, "loading"), 12, 1)) == Seq("⠋ loading")) // wraps
+
+  test("a spinner measures one row tall at any width"):
+    assert(Seq(0, 1, 80).map(Spinner(0.millis, "loading").heightAt) == Seq(Some(1), Some(1), Some(1)))

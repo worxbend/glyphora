@@ -57,6 +57,24 @@ final class TreeState[K] private (keyOf: (Seq[TreeNode], Seq[Int]) => K) extends
   def selectPrevious(nodes: Seq[TreeNode]): Unit =
     moveSelection(nodes, -1)
 
+  /** Selects the first visible row — the Home key's move. A no-op on an empty tree. */
+  def selectFirst(nodes: Seq[TreeNode]): Unit =
+    val visible = view(nodes)
+    if visible.rows.nonEmpty then selected = Selection.first(visible.rows.size).map(visible.rows(_).key)
+
+  /** Selects the last visible row — the End key's move. A no-op on an empty tree. Like [[ListState.selectLast]] it
+    * leaves `offset` alone: the next render scrolls the selection into view.
+    */
+  def selectLast(nodes: Seq[TreeNode]): Unit =
+    val visible = view(nodes)
+    if visible.rows.nonEmpty then selected = Selection.last(visible.rows.size).map(visible.rows(_).key)
+
+  /** Moves the selection `delta` visible rows, clamped at both ends — the screenful jump PageUp and PageDown make. A
+    * negative `delta` moves toward the first row. A no-op on an empty tree.
+    */
+  def selectBy(nodes: Seq[TreeNode], delta: Int): Unit =
+    moveSelection(nodes, delta)
+
   /** Expands a collapsed selected branch, collapses an expanded one; leaves are untouched, and so is a selection that
     * names no visible row.
     */

@@ -82,6 +82,14 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
     offset = math.max(0L, math.min(maxOffset.toLong, offset.toLong + count)).toInt
     if offset >= maxOffset then follow = true
 
+  /** Jumps to the oldest line, detaching follow — the Home key's move. Mirrors `LogConsoleState.scrollToTop`. */
+  def scrollToTop(): Unit =
+    follow = false
+    offset = 0
+
+  /** Pins the window to the newest lines again — the End key's move. Mirrors `LogConsoleState.followTail`. */
+  def followTail(): Unit = follow = true
+
   /** Scrolls as little as possible to show line `row`, detaching follow when that moves the window off the tail — how a
     * search brings its current match on screen. Uses the viewport of the last render, like [[scrollDown]].
     */

@@ -54,6 +54,11 @@ final case class Tabs(
     val dividers = math.max(0, titles.size - 1) * CharWidth.of(divider)
     Some(titles.map(title => title.width + padding).sum + dividers)
 
+  /** A tab bar is always one row, whatever `width` it is given. */
+  override def heightAt(width: Int): Option[Int] =
+    val _ = width
+    Some(1)
+
 object Tabs:
 
   /** The `selected` value that highlights no tab.

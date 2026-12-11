@@ -39,9 +39,13 @@ final class MenuBarState private (initialOpen: Option[Int]) extends Versioned:
     openValue = None
     mutations += 1
 
-  /** Opens the menu `delta` titles over from the open one, wrapping among `count`; a no-op while closed. */
+  /** Opens the menu `delta` titles over from the open one, wrapping among `count`; a no-op while closed. The sum is
+    * taken in `Long` so a huge `delta` wraps by its true remainder rather than by an overflowed `Int`.
+    */
   def move(delta: Int, count: Int): Unit =
-    openValue.filter(_ => count > 0).foreach(current => openMenu(Math.floorMod(current + delta, count)))
+    openValue
+      .filter(_ => count > 0)
+      .foreach(current => openMenu(Math.floorMod(current.toLong + delta, count.toLong).toInt))
 
 object MenuBarState:
 

@@ -504,7 +504,9 @@ column(
 - `markdownStream(stream)` renders a `MarkdownStream` that is still arriving, such as an LLM's
   reply token by token; `markdownStream(stream, scroll)` is its own scroll view, pinned to
   the newest row. See [Markdown that is still arriving](#markdown-that-is-still-arriving).
-- `log(LogState)` supports append-heavy output and follow-tail behavior.
+- `log(LogState)` supports append-heavy output and follow-tail behavior. `LogState`'s
+  `scrollToTop()` jumps to the oldest line and detaches follow; `followTail()` pins the window
+  to the newest lines again.
 - `logConsole(ring)` shows the tail of a `LogRing` — captured `println`s, `java.util.logging`
   records, the app's own — filtered by level and logger; see below.
 - `errorBoundary(fallback)(subtree)` confines a subtree that throws to its own area; see below.
@@ -1049,6 +1051,10 @@ def chatPane(using ReactiveScope, Theme): Element =
 
 Use `tree(nodes, TreeState)` for in-memory hierarchy and
 `directoryTree(state)` for filesystem snapshots.
+
+`TreeState` moves its selection over the visible rows with `selectNext(nodes)` and
+`selectPrevious(nodes)`, and jumps with `selectFirst(nodes)`, `selectLast(nodes)` and
+`selectBy(nodes, delta)` — the Home, End and PageUp/PageDown moves, clamped at both ends.
 
 `TreeState()` is *positional*: it names a node by its path, the child index at each
 level, so `state.expanded += Seq(0)` expands the first root. That is right for a tree

@@ -62,3 +62,36 @@ final class TreeSpec extends AnyFunSuite:
     state.selected = Some(Seq(1)) // last visible path
     val buffer = rendered(tree, state, 20, 2)
     assert(trimmedLines(buffer) == Seq("      io.scala", "  README.md"))
+
+  test("selectFirst and selectLast are no-ops on an empty tree"):
+    val state = TreeState()
+    state.selectFirst(Seq.empty)
+    state.selectLast(Seq.empty)
+    assert(state.selected.isEmpty)
+
+  test("selectFirst selects the first visible row"):
+    val state = TreeState()
+    state.expanded += Seq(0)
+    state.selectLast(nodes)
+    state.selectFirst(nodes)
+    assert(state.selected == Some(Seq(0)))
+
+  test("selectLast selects the last visible row of an expanded tree"):
+    val state = TreeState()
+    state.expanded += Seq(0)
+    state.selectLast(nodes)
+    assert(state.selected == Some(Seq(1)))
+
+  test("selectBy past the end clamps to the last visible row"):
+    val state = TreeState()
+    state.expanded += Seq(0)
+    state.selectFirst(nodes)
+    state.selectBy(nodes, 100)
+    assert(state.selected == Some(Seq(1)))
+
+  test("selectBy with a negative delta clamps to the first visible row"):
+    val state = TreeState()
+    state.expanded += Seq(0)
+    state.selectLast(nodes)
+    state.selectBy(nodes, -100)
+    assert(state.selected == Some(Seq(0)))
