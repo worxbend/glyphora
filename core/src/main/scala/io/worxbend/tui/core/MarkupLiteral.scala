@@ -332,12 +332,18 @@ object MarkupLiteral:
           }
       '{ Line(${ Expr.ofSeq(spans) }) }
     }
-    '{ MarkupLiteral.splitInterpolatedRows(Text(${ Expr.ofSeq(encodedLines) })) }
+    val text         = '{ Text(${ Expr.ofSeq(encodedLines) }) }
+    // literal newlines were split at compile time, so only a hole's value can still hold one
+    if holes.isEmpty then text else '{ MarkupLiteral.splitInterpolatedRows($text) }
 
   /** Runtime implementation detail of expanded markup: split interpolated newlines without interpreting tags. Pure,
-    * with no shared state; public because expansions can live in any caller package.
+    * with no shared state; public because expansions can live in any caller package. Answers `text` itself when no span
+    * holds a newline, so a frame that re-evaluates the literal allocates nothing here.
     */
   def splitInterpolatedRows(text: Text): Text =
+    if text.lines.exists(_.spans.exists(_.content.indexOf('\n') >= 0)) then splitRows(text) else text
+
+  private def splitRows(text: Text): Text =
     Text(text.lines.flatMap { line =>
       val rows = ArrayBuffer(ArrayBuffer.empty[Span])
       line.spans.foreach { span =>

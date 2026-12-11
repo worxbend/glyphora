@@ -31,8 +31,10 @@ object Pattern:
     */
   def radial(center: Position, softness: Double = DefaultSoftness): Pattern =
     (progress, x, y, area) =>
-      val farthest = farthestCorner(center, area)
-      val delay    = if farthest <= 0.0 then 0.0 else distance(center, x, y) / farthest
+      // squared distances keep this to one sqrt per cell: the deltas are small integers, so the sums are exact
+      val farthestSquared = farthestCornerSquared(center, area)
+      val delay           =
+        if farthestSquared <= 0.0 then 0.0 else math.sqrt(distanceSquared(center, x, y) / farthestSquared)
       Progress.staggered(progress, delay, softness)
 
   /** Wipes from the top-left corner to the bottom-right one. */
@@ -79,14 +81,16 @@ object Pattern:
   private def fraction(offset: Int, length: Int): Double =
     if length <= 1 then 0.0 else offset.toDouble / (length - 1)
 
-  /** How far `center` is from the farthest corner of `area` — the distance every other cell's is a fraction of. */
-  private def farthestCorner(center: Position, area: Rect): Double =
+  /** The squared distance from `center` to the farthest corner of `area` — every other cell's is a fraction of it. */
+  private def farthestCornerSquared(center: Position, area: Rect): Double =
     val right  = math.max(area.x, area.right - 1)
     val bottom = math.max(area.y, area.bottom - 1)
     math.max(
-      math.max(distance(center, area.x, area.y), distance(center, right, area.y)),
-      math.max(distance(center, area.x, bottom), distance(center, right, bottom)),
+      math.max(distanceSquared(center, area.x, area.y), distanceSquared(center, right, area.y)),
+      math.max(distanceSquared(center, area.x, bottom), distanceSquared(center, right, bottom)),
     )
 
-  private def distance(center: Position, x: Int, y: Int): Double =
-    math.hypot((x - center.x).toDouble, (y - center.y) * CellAspect)
+  private def distanceSquared(center: Position, x: Int, y: Int): Double =
+    val dx = (x - center.x).toDouble
+    val dy = (y - center.y) * CellAspect
+    dx * dx + dy * dy

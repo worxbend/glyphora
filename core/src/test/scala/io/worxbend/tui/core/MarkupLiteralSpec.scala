@@ -17,6 +17,15 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     assert(text.lines(1).spans.head.style == Style.Default.bold)
     assert(text.lines(2).spans.last.style == Style.Default)
 
+  test("a hole value with no newline leaves the rows as built, and the split answers the same Text"):
+    val value = "mid"
+    val text  = markup"a[bold]$value[/]b"
+    assert(text == Text(Seq(Line(Seq(Span.raw("a"), Span("mid", Style.Default.bold), Span.raw("b"))))))
+    assert(MarkupLiteral.splitInterpolatedRows(text) eq text)
+
+  test("a hole-free literal with a newline builds the same rows as Text.raw"):
+    assert(markup"one\ntwo" == Text.raw("one\ntwo"))
+
   test("a tag styles the run it encloses and [/] returns to the style outside it"):
     val text = markup"[bold red]error[/] in plain"
     assert(text == Text(Seq(Line(Seq(Span("error", Style.fg(Color.Red).bold), Span.raw(" in plain"))))))
