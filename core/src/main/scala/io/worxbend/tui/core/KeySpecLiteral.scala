@@ -54,21 +54,30 @@ object KeySpecLiteral:
 
   /** Rebuilds an already-parsed event as code, so the compiled program constructs it rather than parsing a string. */
   private def encode(event: KeyEvent)(using Quotes): Expr[KeyEvent] =
-    val code          = encodeCode(event.code)
-    // `KeyModifiers` is an opaque type over an `Int`, so its value cannot be lifted into code directly. The held
-    // modifiers are ORed back together out of the public constants instead, which needs no access to the bitset.
-    val modifiers     = KeyModifiers.Shift :: KeyModifiers.Ctrl :: KeyModifiers.Alt :: Nil
-    val held          = modifiers.filter(event.modifiers.hasAny)
-    val modifiersExpr = held.foldLeft('{ KeyModifiers.None }) { (accumulated, modifier) =>
-      val one = encodeModifier(modifier)
-      '{ $accumulated | $one }
-    }
-    '{ KeyEvent($code, $modifiersExpr) }
+    val code      = encodeCode(event.code)
+    val modifiers = encodeModifiers(event.modifiers)
+    '{ KeyEvent($code, $modifiers) }
 
-  private def encodeModifier(modifier: KeyModifiers)(using Quotes): Expr[KeyModifiers] =
-    if modifier == KeyModifiers.Shift then '{ KeyModifiers.Shift }
-    else if modifier == KeyModifiers.Ctrl then '{ KeyModifiers.Ctrl }
-    else '{ KeyModifiers.Alt }
+  /** `held` ORed back together out of the public constants in [[modifierExprs]].
+    *
+    * `KeyModifiers` is an opaque type over an `Int`, so its value cannot be lifted into code directly; rebuilding it
+    * from the named constants needs no access to the bitset. A flag the table does not list aborts the compilation
+    * rather than vanishing from the generated event.
+    */
+  private def encodeModifiers(held: KeyModifiers)(using q: Quotes): Expr[KeyModifiers] =
+    val table     = modifierExprs
+    val unencoded = table.foldLeft(held) { case (remaining, (flag, _)) => remaining.without(flag) }
+    if !unencoded.isEmpty then q.reflect.report.errorAndAbort(s"key spec modifier ${held.show} has no encoding")
+    table
+      .collect { case (flag, expr) if held.hasAny(flag) => expr }
+      .foldLeft('{ KeyModifiers.None }) { (accumulated, one) => '{ $accumulated | $one } }
+
+  /** Each modifier flag paired with the code that names it. */
+  private def modifierExprs(using Quotes): Seq[(KeyModifiers, Expr[KeyModifiers])] = Seq(
+    KeyModifiers.Shift -> '{ KeyModifiers.Shift },
+    KeyModifiers.Ctrl  -> '{ KeyModifiers.Ctrl },
+    KeyModifiers.Alt   -> '{ KeyModifiers.Alt },
+  )
 
   /** One arm per [[KeyCode]] case, written as an exhaustive match so that a key code added later fails this file at
     * compile time rather than falling through to a wrong answer.

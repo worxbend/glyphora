@@ -206,49 +206,67 @@ final class AnsiParser:
       while index < params.length do
         val sub  = params(index)
         val code = sub.head.toIntOption.getOrElse(if sub.head.isEmpty then 0 else -1)
-        code match
-          case 0                               => resetAttributes()
-          case 1                               => set(Modifiers.Bold)
-          case 2                               => set(Modifiers.Dim)
-          case 3                               => set(Modifiers.Italic)
-          case 4                               => underline(sub)
-          case 5                               => set(Modifiers.Blink)
-          case 6                               => set(Modifiers.RapidBlink)
-          case 7                               => set(Modifiers.Reverse)
-          case 8                               => set(Modifiers.Hidden)
-          case 9                               => set(Modifiers.CrossedOut)
-          case 21                              => underlineStyle = UnderlineStyle.Double
-          case 22                              => clear(Modifiers.Bold | Modifiers.Dim)
-          case 23                              => clear(Modifiers.Italic)
-          case 24                              =>
-            clear(Modifiers.Underline)
-            underlineStyle = UnderlineStyle.None
-          case 25                              => clear(Modifiers.Blink | Modifiers.RapidBlink)
-          case 27                              => clear(Modifiers.Reverse)
-          case 28                              => clear(Modifiers.Hidden)
-          case 29                              => clear(Modifiers.CrossedOut)
-          case _ if code >= 30 && code <= 37   => fg = Some(Named(code - 30))
-          case 38                              =>
-            val (color, consumed) = extendedColor(sub, params, index)
-            color.foreach(c => fg = Some(c))
-            index += consumed
-          case 39                              => fg = None
-          case _ if code >= 40 && code <= 47   => bg = Some(Named(code - 40))
-          case 48                              =>
-            val (color, consumed) = extendedColor(sub, params, index)
-            color.foreach(c => bg = Some(c))
-            index += consumed
-          case 49                              => bg = None
-          case 58                              =>
-            val (color, consumed) = extendedColor(sub, params, index)
-            color.foreach(c => underlineColor = Some(c))
-            index += consumed
-          case 59                              => underlineColor = None
-          case _ if code >= 90 && code <= 97   => fg = Some(Named(code - 90 + 8))
-          case _ if code >= 100 && code <= 107 => bg = Some(Named(code - 100 + 8))
-          case _                               => () // unknown or unsupported: dropped
-        index += 1
+        index += 1 + applySgrCode(code, sub, params, index)
       restyle()
+
+  /** Applies one SGR `code` and answers how many *further* parameters it consumed (only the extended colours `38`, `48`
+    * and `58` in their `;`-separated form consume any).
+    */
+  private def applySgrCode(code: Int, sub: Array[String], params: Array[Array[String]], index: Int): Int =
+    code match
+      case 38 => extended(sub, params, index)(c => fg = Some(c))
+      case 48 => extended(sub, params, index)(c => bg = Some(c))
+      case 58 => extended(sub, params, index)(c => underlineColor = Some(c))
+      case _  =>
+        applyAttribute(code, sub)
+        0
+
+  /** Runs [[extendedColor]] for the parameter at `index`, hands any colour it decoded to `assign`, and answers how many
+    * further parameters it consumed.
+    */
+  private def extended(sub: Array[String], params: Array[Array[String]], index: Int)(assign: Color => Unit): Int =
+    val (color, consumed) = extendedColor(sub, params, index)
+    color.foreach(assign)
+    consumed
+
+  /** The modifier SGR codes: the full reset and the modifier set/clear pairs; anything else is a plain colour or
+    * dropped.
+    */
+  private def applyAttribute(code: Int, sub: Array[String]): Unit =
+    code match
+      case 0  => resetAttributes()
+      case 1  => set(Modifiers.Bold)
+      case 2  => set(Modifiers.Dim)
+      case 3  => set(Modifiers.Italic)
+      case 4  => underline(sub)
+      case 5  => set(Modifiers.Blink)
+      case 6  => set(Modifiers.RapidBlink)
+      case 7  => set(Modifiers.Reverse)
+      case 8  => set(Modifiers.Hidden)
+      case 9  => set(Modifiers.CrossedOut)
+      case 21 => underlineStyle = UnderlineStyle.Double
+      case 22 => clear(Modifiers.Bold | Modifiers.Dim)
+      case 23 => clear(Modifiers.Italic)
+      case 24 =>
+        clear(Modifiers.Underline)
+        underlineStyle = UnderlineStyle.None
+      case 25 => clear(Modifiers.Blink | Modifiers.RapidBlink)
+      case 27 => clear(Modifiers.Reverse)
+      case 28 => clear(Modifiers.Hidden)
+      case 29 => clear(Modifiers.CrossedOut)
+      case _  => applyPlainColor(code)
+
+  /** The single-parameter colour codes: the 16 named foregrounds and backgrounds and the three "default" resets. */
+  private def applyPlainColor(code: Int): Unit =
+    code match
+      case _ if code >= 30 && code <= 37   => fg = Some(Named(code - 30))
+      case 39                              => fg = None
+      case _ if code >= 40 && code <= 47   => bg = Some(Named(code - 40))
+      case 49                              => bg = None
+      case 59                              => underlineColor = None
+      case _ if code >= 90 && code <= 97   => fg = Some(Named(code - 90 + 8))
+      case _ if code >= 100 && code <= 107 => bg = Some(Named(code - 100 + 8))
+      case _                               => () // unknown or unsupported: dropped
 
   /** The `4` family: `4` and `4:1` are the plain underline, `4:0` turns every underline off, `4:2`–`4:5` pick a styled
     * line, which draws on its own and leaves the plain flag alone — the reading the encoder's `withUnderlineStyle`

@@ -142,10 +142,12 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     if isEmpty then Iterator.empty
     else Iterator.range(x, right).map(colX => Rect(colX, y, 1, height))
 
-  /** A `w`×`h` rectangle centered inside this one, clamped so it never exceeds these bounds. */
+  /** A `w`×`h` rectangle centered inside this one, clamped so it never exceeds these bounds. A negative request, or a
+    * receiver with a negative extent, yields a zero extent on that axis rather than a negative one.
+    */
   def centered(w: Int, h: Int): Rect =
-    val cw = math.min(w, width)
-    val ch = math.min(h, height)
+    val cw = math.max(0, math.min(w, width))
+    val ch = math.max(0, math.min(h, height))
     Rect(x + (width - cw) / 2, y + (height - ch) / 2, cw, ch)
 
   /** This rectangle shrunk to at most `container`'s extent and then *moved* so that it lies fully inside it.

@@ -79,6 +79,22 @@ final class MotionSpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](Spring(deltaTime = -1.0 / 60))
     assertThrows[IllegalArgumentException](Spring().copy(deltaTime = 0.0))
 
+  test("a spring cannot be built with a zero frequency, which never moves toward its target"):
+    assertThrows[IllegalArgumentException](Spring(frequency = 0.0))
+
+  test("a spring cannot be built with a negative or non-finite frequency"):
+    assertThrows[IllegalArgumentException](Spring(frequency = -1.0))
+    assertThrows[IllegalArgumentException](Spring(frequency = Double.NaN))
+    assertThrows[IllegalArgumentException](Spring(frequency = Double.PositiveInfinity))
+
+  test("a spring cannot be built with zero damping, which oscillates forever"):
+    assertThrows[IllegalArgumentException](Spring(damping = 0.0))
+
+  test("a spring cannot be built with negative or non-finite damping"):
+    assertThrows[IllegalArgumentException](Spring(damping = -1.0))
+    assertThrows[IllegalArgumentException](Spring(damping = Double.NaN))
+    assertThrows[IllegalArgumentException](Spring(damping = Double.PositiveInfinity))
+
   test("an underdamped spring overshoots its target at least once"):
     val spring = Spring(frequency = 12.0, damping = 0.2)
     var state  = Spring.State(0.0, 0.0)

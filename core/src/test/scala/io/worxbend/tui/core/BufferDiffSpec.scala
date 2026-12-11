@@ -168,11 +168,12 @@ final class BufferDiffSpec extends AnyFunSuite:
     assert(collected(previous, next).map(_._1.x) == Seq(0, 1))
 
   test("an underlined, crossed-out or blinking wide glyph repaints its vacated column too"):
-    Seq(Style.Default.underline, Style.Default.crossedOut, Style.Default.blink).foreach { style =>
-      val previous = Buffer(Rect(0, 0, 4, 1))
-      previous.setString(0, 0, "漢", style)
-      val next     = Buffer(Rect(0, 0, 4, 1))
-      assert(collected(previous, next).map(_._1.x) == Seq(0, 1), s"style $style")
+    Seq(Style.Default.underline, Style.Default.crossedOut, Style.Default.blink, Style.Default.rapidBlink).foreach {
+      style =>
+        val previous = Buffer(Rect(0, 0, 4, 1))
+        previous.setString(0, 0, "漢", style)
+        val next     = Buffer(Rect(0, 0, 4, 1))
+        assert(collected(previous, next).map(_._1.x) == Seq(0, 1), s"style $style")
     }
 
   test("a double, curly, dotted or dashed underline repaints the column a wide glyph vacates"):

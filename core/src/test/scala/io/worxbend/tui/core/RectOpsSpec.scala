@@ -27,6 +27,12 @@ final class RectOpsSpec extends AnyFunSuite:
   test("centered clamps to the outer bounds"):
     assert(Rect(0, 0, 4, 4).centered(10, 10) == Rect(0, 0, 4, 4))
 
+  test("centered floors a negative request at an empty rect inside the bounds"):
+    assert(Rect(0, 0, 10, 6).centered(-4, 2) == Rect(5, 2, 0, 2))
+
+  test("centered inside a rect with a negative extent is empty, never negative"):
+    assert(Rect(0, 0, -2, 3).centered(4, 1).width == 0)
+
   test("intersects is true only when the rects share a cell"):
     assert(Rect(0, 0, 4, 4).intersects(Rect(2, 2, 4, 4)))
     assert(!Rect(0, 0, 4, 4).intersects(Rect(4, 0, 4, 4)))

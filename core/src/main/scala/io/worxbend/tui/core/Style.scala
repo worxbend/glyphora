@@ -179,15 +179,17 @@ final class Style private (
   /** Whether this style still paints its column when the glyph in it is a blank space.
     *
     * A background colour is drawn across the whole cell rather than behind the glyph's ink, and so are reverse video,
-    * underline, blink and crossed-out (all four draw something — a filled block, a rule, a strike — that a space does
-    * not hide). `Double`, `Curly`, `Dotted` and `Dashed` draw that rule on their own (SGR `4:n`); `Straight` emits
-    * nothing unless [[Modifiers.Underline]] is set. A foreground colour or bold, by contrast, is invisible on a space.
-    * This is the test for "the terminal would still be showing something here", which is what makes a vacated
-    * continuation column worth repainting — the frame-diff engine ([[FrameDiff]]) is its one caller.
+    * underline, blink (either rate) and crossed-out (all four draw something — a filled block, a rule, a strike — that
+    * a space does not hide). `Double`, `Curly`, `Dotted` and `Dashed` draw that rule on their own (SGR `4:n`);
+    * `Straight` emits nothing unless [[Modifiers.Underline]] is set. A foreground colour or bold, by contrast, is
+    * invisible on a space. This is the test for "the terminal would still be showing something here", which is what
+    * makes a vacated continuation column worth repainting — the frame-diff engine ([[FrameDiff]]) is its one caller.
     */
   private[core] def visibleOnBlank: Boolean =
     bg.exists(_ != Color.Reset) ||
-      modifiers.hasAny(Modifiers.Reverse | Modifiers.Underline | Modifiers.Blink | Modifiers.CrossedOut) ||
+      modifiers.hasAny(
+        Modifiers.Reverse | Modifiers.Underline | Modifiers.Blink | Modifiers.RapidBlink | Modifiers.CrossedOut
+      ) ||
       underlineDrawsOnBlank
 
   private def underlineDrawsOnBlank: Boolean =

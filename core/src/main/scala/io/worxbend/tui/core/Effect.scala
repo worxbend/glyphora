@@ -369,12 +369,6 @@ object Effect:
     area.foreachPosition: (x, y) =>
       if hide(x, y) then buffer.set(x, y, Cell.Empty)
 
-  /** Replaces every non-blank cell's style in `area` with `transform` of it.
-    *
-    * `transform` must be a pure function of the style: the walk runs through a [[MemoizedStyleTransform]], which
-    * re-derives the result only when the style actually changes. Without that, a whole-frame fade built a fresh `Color`
-    * and `Style` for each of a frame's ten thousand cells to arrive at the same answer.
-    */
   /** [[mapCells]] for the colour layers `target` names: `fg` on text cells, `bg` on every cell, each memoized. */
   private def mapLayers(buffer: Buffer, area: Rect, target: ColorTarget)(fg: Style => Style, bg: Style => Style): Unit =
     if target == ColorTarget.Foreground then mapCells(buffer, area)(fg)
@@ -388,6 +382,12 @@ object Effect:
           val style = if target.foreground && !cell.isBlank then foreground(cell.style) else cell.style
           buffer.set(x, y, cell.copy(style = background(style)))
 
+  /** Replaces every non-blank cell's style in `area` with `transform` of it.
+    *
+    * `transform` must be a pure function of the style: the walk runs through a [[MemoizedStyleTransform]], which
+    * re-derives the result only when the style actually changes. Without that, a whole-frame fade built a fresh `Color`
+    * and `Style` for each of a frame's ten thousand cells to arrive at the same answer.
+    */
   private def mapCells(buffer: Buffer, area: Rect)(transform: Style => Style): Unit =
     val memoized = MemoizedStyleTransform(transform)
     area.foreachPosition: (x, y) =>

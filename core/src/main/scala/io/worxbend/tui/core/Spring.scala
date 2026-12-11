@@ -11,12 +11,16 @@ import Spring.State
   * for the usual TUI tick rates.
   *
   * `deltaTime` must be positive: a spring with a non-positive step can never advance, so the documented
-  * `while !settled(state, target) do state = step(state, target)` loop would hang. A defect in the caller, hence a
-  * construction-time throw.
+  * `while !settled(state, target) do state = step(state, target)` loop would hang. `frequency` and `damping` must be
+  * positive and finite for the same reason: a zero frequency never pulls toward `target`, zero damping oscillates
+  * forever, and a negative or non-finite value diverges, so none of them ever settles. A defect in the caller, hence a
+  * construction-time throw. (`> 0` also rejects `NaN`.)
   */
 final case class Spring(frequency: Double = 6.0, damping: Double = 0.7, deltaTime: Double = 1.0 / 60):
 
   require(deltaTime > 0, s"a spring needs a positive time step, got $deltaTime")
+  require(frequency > 0 && !frequency.isInfinite, s"a spring needs a positive finite frequency, got $frequency")
+  require(damping > 0 && !damping.isInfinite, s"a spring needs positive finite damping, got $damping")
 
   /** The next [[io.worxbend.tui.core.Spring.State State]] as the value eases one `deltaTime` step toward `target` — the
     * integration loop is `while !settled(state, target) do state = step(state, target)`, with the position and velocity
