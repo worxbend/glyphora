@@ -109,8 +109,9 @@ object Console:
 
   // ---------------------------------------------------------------- what the environment says
 
-  /** How wide to print: the terminal's own width when standard output is one, else a positive `COLUMNS`, else
-    * [[FallbackWidth]]. Both inputs are parameters so a test can inject them; the defaults read the process.
+  /** How wide to print: the terminal's own width when standard output is one, else a positive `COLUMNS` of at most
+    * `MaxDetectedDimension` (10 000) cells, else [[FallbackWidth]]. Both inputs are parameters so a test can inject
+    * them; the defaults read the process.
     */
   def detectedWidth(env: Map[String, String] = sys.env, terminalWidth: => Option[Int] = StandardOutput.width): Int =
     terminalWidth.orElse(positive(env, "COLUMNS")).getOrElse(FallbackWidth)
@@ -151,8 +152,14 @@ object Console:
     descriptorOut.flush()
   }
 
+  /** The largest `COLUMNS`/`LINES` believed. The environment is untrusted, and a frame is allocated from these: an
+    * out-of-range value falls back the way a non-numeric one does, instead of failing `Buffer`'s cell bound or
+    * exhausting the heap.
+    */
+  private val MaxDetectedDimension = 10_000
+
   private def positive(env: Map[String, String], name: String): Option[Int] =
-    env.get(name).flatMap(_.trim.toIntOption).filter(_ > 0)
+    env.get(name).flatMap(_.trim.toIntOption).filter(n => n > 0 && n <= MaxDetectedDimension)
 
 /** Where a `TuiApp` run that has no terminal prints, and at what size and colour depth — what `TuiApp.printTarget`
   * answers when the process is non-interactive, and what a test overrides it with to capture the output.

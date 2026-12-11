@@ -187,6 +187,15 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     assert(error.getMessage == "no")
     assert(summon[PromptSession].transcript == Seq("✗ Boom no"))
 
+  test("task: a fatal error out of the work ends the run on its own and is rethrown, not read as a cancel"):
+    val backend         = HeadlessBackend(Size(40, 8))
+    val (pilot, result) = asking(backend) {
+      try Right(Prompt.task("Boom")(_ => throw StackOverflowError("deep")))
+      catch case fatal: StackOverflowError => Left(fatal.getMessage)
+    }
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(Left("deep")))
+
   test("task: Ctrl-C interrupts the work and waits for it to wind down before answering None"):
     val backend         = HeadlessBackend(Size(40, 8))
     val started         = java.util.concurrent.CountDownLatch(1)

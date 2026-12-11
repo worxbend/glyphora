@@ -64,6 +64,21 @@ final class KeymapSpec extends AnyFunSuite with PilotFixture:
     val help     = BufferAssertions.text(BufferAssertions.rendered(helpOverlay(rebound).widget, 40, 8))
     assert(help.contains("ctrl+s"))
 
+  test("a symbol-only description gets a code-point id rather than the empty id"):
+    assert(binding("ctrl+=", "+")(()).id == BindingId("u002b"))
+
+  test("two symbol-only descriptions get distinct ids"):
+    assert(binding("ctrl+-", "-")(()).id == BindingId("u002d"))
+
+  test("a blank description gets the id unnamed"):
+    assert(binding("x", "  ")(()).id == BindingId("unnamed"))
+
+  test("a keymap rebinds a binding by its code-point id"):
+    var zooms   = 0
+    val rebound = KeyBindings(binding("ctrl+=", "+")(zooms += 1)).rebind(Keymap.parse("u002b = ctrl+k\n").toOption.get)
+    assert(rebound.handle(KeyEvent(KeyCode.Char('k'), KeyModifiers.Ctrl)))
+    assert(zooms == 1)
+
   test("a rebind that creates a prefix collision is rejected"):
     assertThrows[IllegalArgumentException](declared(()).rebind(Map(BindingId("save") -> keyseq"g")))
 

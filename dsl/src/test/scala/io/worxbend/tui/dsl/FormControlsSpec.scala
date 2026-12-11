@@ -52,6 +52,33 @@ final class FormControlsSpec extends AnyFunSuite with PilotFixture:
     assert(node.builtinMouseHandler.exists(handle => !handle(down(3, MouseButton.Left), area)))
     assert(selected.peek == 0)
 
+  test("radioGroup steps Up from a stale index past the end as if it were the last option"):
+    val selected = Signal(9)
+    val node     = RadioGroupElement(Seq("small", "medium", "large"), 9, selected.set)
+    assert(node.builtinKeyHandler.exists(handle => handle(KeyEvent.of(KeyCode.Up))))
+    assert(selected.peek == 1)
+
+  test("radioGroup steps Down from a stale negative index as if it were the first option"):
+    val selected = Signal(-5)
+    val node     = RadioGroupElement(Seq("small", "medium", "large"), -5, selected.set)
+    assert(node.builtinKeyHandler.exists(handle => handle(KeyEvent.of(KeyCode.Down))))
+    assert(selected.peek == 1)
+
+  test("a click on select advances from a stale negative index to an option in range"):
+    val selected = Signal(-5)
+    val node     = SelectElement(Seq("a", "b", "c"), -5, selected.set)
+    val area     = io.worxbend.tui.core.Rect(0, 0, 10, 1)
+    val click    =
+      MouseEvent(io.worxbend.tui.core.Position(1, 0), MouseEventKind.Down, KeyModifiers.None, MouseButton.Left)
+    assert(node.builtinMouseHandler.exists(handle => handle(click, area)))
+    assert(selected.peek == 1)
+
+  test("select steps Right from a stale negative index to an option in range"):
+    val selected = Signal(-5)
+    val node     = SelectElement(Seq("a", "b", "c"), -5, selected.set)
+    assert(node.builtinKeyHandler.exists(handle => handle(KeyEvent.of(KeyCode.Right))))
+    assert(selected.peek == 1)
+
   test("slider adjusts by step and clamps at the bounds"):
     val value = Signal(50)
     val pilot = startApp(slider(value, SliderRange.of(0, 100, step = 10)))

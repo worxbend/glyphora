@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Rect, Size, Style}
+import io.worxbend.tui.core.{Buffer, Measured, Rect, Size, Style}
 import io.worxbend.tui.runtime.{JulBridge, LogLevel, LogRing}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.BufferAssertions
@@ -100,6 +100,31 @@ final class ErrorBoundarySpec extends AnyFunSuite with PilotFixture:
     assert(BufferAssertions.text(BufferAssertions.rendered(tree.widget, 10, 1)).trim == "fine")
     assert(tree.intrinsicHeight(2) == inner.intrinsicHeight(2))
     assert(tree.children == Seq(inner))
+
+  private def unmeasurable: Element =
+    widget(new Widget with Measured:
+      def render(area: Rect, buffer: Buffer): Unit   = buffer.setString(area.x, area.y, "drawn", Style.Default)
+      override def heightAt(width: Int): Option[Int] = throw IllegalStateException(s"cannot measure at $width")
+      override def widthAt(height: Int): Option[Int] = throw IllegalStateException(s"cannot measure at $height"))
+
+  test("a subtree whose height measurement throws measures as the fallback instead of failing"):
+    val tree = errorBoundary(_ => text("fallback"), LogRing(10))(unmeasurable)
+    assert(tree.intrinsicHeight(20) == text("fallback").intrinsicHeight(20))
+
+  test("a subtree whose width measurement throws measures as the fallback instead of failing"):
+    val tree = errorBoundary(_ => text("fallback"), LogRing(10))(unmeasurable)
+    assert(tree.intrinsicWidth(1) == text("fallback").intrinsicWidth(1))
+
+  test("a measurement failure is recorded in the ring at Error"):
+    val ring = LogRing(10)
+    val _    = errorBoundary(_ => text("fallback"), ring)(unmeasurable).intrinsicHeight(20)
+    assert(ring.snapshot.map(_.level) == Seq(LogLevel.Error))
+    assert(ring.snapshot.head.throwable.exists(_.getMessage == "cannot measure at 20"))
+
+  test("a column laying out a subtree whose measurement throws still draws the frame"):
+    val tree  = column(text("above"), errorBoundary(_ => text("fallback"), LogRing(10))(unmeasurable), text("below"))
+    val frame = BufferAssertions.rendered(tree.widget, 10, 3)
+    assert(BufferAssertions.text(frame).linesIterator.map(_.trim).toSeq == Seq("above", "drawn", "below"))
 
   test("the same failure, rebuilt frame after frame, is logged at SEVERE once and then only at FINE"):
     val ring   = LogRing(10)

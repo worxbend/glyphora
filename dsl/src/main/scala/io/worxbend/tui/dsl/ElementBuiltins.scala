@@ -282,20 +282,28 @@ private def activatableItem(selected: Option[Int], items: Seq[w.MenuEntry]): Opt
     .orElse(Some(items.indexWhere(_.selectable)).filter(_ >= 0))
     .filter(i => items.lift(i).exists(_.selectable))
 
-/** Left/Right step from `index` through `size` positions, wrapping at both ends, reporting each move to `moveTo`.
-  * `size` is by-name because it is derived from the element's current contents, and nothing is consumed when there is
-  * nothing to step through — an empty option list or a tab bar with no pages leaves the arrows free to bubble.
+/** `index` clamped into `0 until count` (`count` positive). A selection held in a caller's signal can outlive the
+  * option list it indexed — the list shrinks, or the caller writes a negative — and stepping from the stale value would
+  * spend key presses on positions nothing draws, or write a negative index back.
+  */
+private def inRange(index: Int, count: Int): Int = math.max(0, math.min(index, count - 1))
+
+/** Left/Right step from `index` (clamped into range first) through `size` positions, wrapping at both ends, reporting
+  * each move to `moveTo`. `size` is by-name because it is derived from the element's current contents, and nothing is
+  * consumed when there is nothing to step through — an empty option list or a tab bar with no pages leaves the arrows
+  * free to bubble.
   */
 private def stepsWrapping(size: => Int, index: Int, moveTo: Int => Unit): BuiltinKeyHandler =
   unmodified: event =>
     val count = size
     if count == 0 then false
     else
+      val from = inRange(index, count)
       event.code match
         case KeyCode.Left  =>
-          moveTo((index - 1 + count) % count)
+          moveTo((from - 1 + count) % count)
           true
         case KeyCode.Right =>
-          moveTo((index + 1) % count)
+          moveTo((from + 1) % count)
           true
         case _             => false

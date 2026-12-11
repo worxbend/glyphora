@@ -60,6 +60,12 @@ final class ConsoleSpec extends AnyFunSuite:
     assert(Console.detectedHeight(Map("LINES" -> "0")) == 24)
     assert(Console.detectedHeight(Map.empty) == 24)
 
+  test("a COLUMNS past the detection bound falls back to 80 rather than sizing a frame from it"):
+    assert(Console.detectedWidth(Map("COLUMNS" -> "100000000"), terminalWidth = None) == 80)
+
+  test("a LINES past the detection bound falls back to 24 rather than sizing a frame from it"):
+    assert(Console.detectedHeight(Map("LINES" -> "100000000")) == 24)
+
   test("a run is non-interactive without a terminal or under CI"):
     assert(Console.isNonInteractive(Map.empty, terminal = false))
     assert(Console.isNonInteractive(Map("CI" -> "true"), terminal = true))

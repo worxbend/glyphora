@@ -38,6 +38,36 @@ final class PromptComposerSpec extends AnyFunSuite with PilotFixture:
       harness.pilot.waitUntil("completion arrived")(harness.pilot.screenLines.exists(_.contains("alice")))
       harness.finish()
 
+  test("a completion the overloaded owner refuses to schedule leaves the popup empty and the app running"):
+    val state   = PromptComposerState(completions = (_, _) => Seq("alice"), debounce = 0.millis)
+    val filler  = new java.util.concurrent.atomic.AtomicReference(Option.empty[io.worxbend.tui.runtime.TaskScope])
+    val backend = HeadlessBackend(Size(40, 8))
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(
+        binding("ctrl+f", "fill")(fillOwnerCapacity(filler)),
+        binding("ctrl+q", "quit")(quit()),
+      )
+      def view(using ReactiveScope, Theme): Element = column(promptComposer(state)(_ => ()))
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.pressKey(KeyCode.Char('f'), Ctrl).waitForIdle()
+    pilot.typeText("@a").waitForIdle()
+    assert(state.value == "@a")
+    assert(!pilot.screenLines.exists(_.contains("alice")))
+    filler.get.foreach(_.close())
+    pilot.pressKey(KeyCode.Char('q'), Ctrl)
+    assert(pilot.awaitTermination())
+
+  /** Holds every callback slot the render owner admits with timers that never fire during the test. */
+  private def fillOwnerCapacity(
+      filler: java.util.concurrent.atomic.AtomicReference[Option[io.worxbend.tui.runtime.TaskScope]]
+  ): Unit =
+    val scope     = io.worxbend.tui.runtime.Async.scope()
+    filler.set(Some(scope))
+    var admitting = true
+    while admitting do
+      try scope.after(1.hour)(())
+      catch case _: java.util.concurrent.RejectedExecutionException => admitting = false
+
   test("reverse-search paste edits the query and a terminating app key still bubbles"):
     val state   = PromptComposerState(initialHistory = Seq("deploy prod"))
     val harness = Harness(state)

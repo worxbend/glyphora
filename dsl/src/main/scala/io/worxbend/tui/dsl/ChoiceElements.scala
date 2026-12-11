@@ -70,7 +70,7 @@ final case class SelectElement(
   type Self = SelectElement
   override def debugName: String                                             = "select"
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
-    Some(clickActivates(() => if options.nonEmpty then onSelect((selected + 1) % options.size)))
+    Some(clickActivates(() => if options.nonEmpty then onSelect((inRange(selected, options.size) + 1) % options.size)))
   def widget: Widget = w.Select(options, selected, focusStyled(props))
   private[dsl] def withProps(props: ElementProps): SelectElement             = copy(props = props)
   private[dsl] override def claim: SizeClaim                                 = SizeClaim.OneRow
@@ -319,8 +319,8 @@ final case class RadioGroupElement(
     else
       Some(
         unmodified(keys {
-          case KeyEvent(KeyCode.Down, _) => onSelect(math.min(selected + 1, options.size - 1))
-          case KeyEvent(KeyCode.Up, _)   => onSelect(math.max(selected - 1, 0))
+          case KeyEvent(KeyCode.Down, _) => onSelect(math.min(inRange(selected, options.size) + 1, options.size - 1))
+          case KeyEvent(KeyCode.Up, _)   => onSelect(math.max(inRange(selected, options.size) - 1, 0))
         })
       )
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =

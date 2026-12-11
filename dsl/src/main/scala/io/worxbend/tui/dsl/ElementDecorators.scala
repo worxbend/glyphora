@@ -200,11 +200,13 @@ private[dsl] final case class PointerElement(inner: Element, pointerId: Int, tra
   *
   * The view is the app's own code, and a throwable out of it ends the run as `RunnerError.Handler` — correctly, since
   * an app that cannot draw a frame has no defined next frame. But one widget fed a bad value should not take the whole
-  * screen down with it. This node catches a non-fatal throwable at either moment the subtree can fail: while it is
-  * *built* (`subtree` is by-name and evaluated here, once per element) and while it is *painted* (the inner widget's
-  * `render`). Either way `fallback(error)` is painted in the area the subtree was given — on top of a cleared area, so
-  * a half-drawn widget leaves no debris — and the failure is logged at `SEVERE` on the `io.worxbend.tui.dsl` logger,
-  * where a `JulBridge` ring and a `logConsole` can show it; built with a `ring` (`errorBoundary(fallback, ring)`) it is
+  * screen down with it. This node catches a non-fatal throwable at each moment the subtree can fail: while it is
+  * *built* (`subtree` is by-name and evaluated here, once per element), while it is *measured* (`intrinsicHeight` /
+  * `intrinsicWidth`, which layout asks before painting) and while it is *painted* (the inner widget's `render`). A
+  * measurement failure answers with the fallback's measurement; painting still tries the subtree. A build or paint
+  * failure has `fallback(error)` painted in the area the subtree was given — on top of a cleared area, so a half-drawn
+  * widget leaves no debris — and the failure is logged at `SEVERE` on the `io.worxbend.tui.dsl` logger, where a
+  * `JulBridge` ring and a `logConsole` can show it; built with a `ring` (`errorBoundary(fallback, ring)`) it is
   * appended to that [[LogRing]] at `Error` under the same logger name instead, with no bridge needed. Logged, the same
   * failure again (same type, message and throw site) in the same sink — the same ring, or the same app's log — as a
   * subtree that stays broken produces on every frame, goes out at `FINE`. Nothing is remembered between frames: the
@@ -228,6 +230,22 @@ final case class ErrorBoundaryElement(
       case NonFatal(error) =>
         ErrorBoundaryElement.report("building", error, ring)
         fallback(error)
+
+  /** The subtree's height, or the fallback's when measuring the subtree threw. */
+  private[dsl] override def intrinsicHeight(width: Int): Option[Int] =
+    try super.intrinsicHeight(width)
+    catch
+      case NonFatal(error) =>
+        ErrorBoundaryElement.report("measuring", error, ring)
+        fallback(error).intrinsicHeight(width)
+
+  /** The subtree's width, or the fallback's when measuring the subtree threw. */
+  private[dsl] override def intrinsicWidth(height: Int): Option[Int] =
+    try super.intrinsicWidth(height)
+    catch
+      case NonFatal(error) =>
+        ErrorBoundaryElement.report("measuring", error, ring)
+        fallback(error).intrinsicWidth(height)
 
   def widget: Widget =
     (area, buffer) =>
