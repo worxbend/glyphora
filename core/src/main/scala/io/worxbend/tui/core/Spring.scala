@@ -7,20 +7,32 @@ import Spring.State
   *
   * Unlike an [[Easing]], a spring has no fixed duration: call [[step]] each tick with the current
   * [[io.worxbend.tui.core.Spring.State State]] and it eases toward `target`, overshooting or settling per `frequency`
-  * (stiffness) and `damping` (`< 1` bouncy, `1` critically damped, `> 1` sluggish). Integrated semi-implicitly, stable
-  * for the usual TUI tick rates.
+  * (stiffness) and `damping` (`< 1` bouncy, `1` critically damped, `> 1` sluggish). Integrated semi-implicitly.
   *
   * `deltaTime` must be positive: a spring with a non-positive step can never advance, so the documented
   * `while !settled(state, target) do state = step(state, target)` loop would hang. `frequency` and `damping` must be
   * positive and finite for the same reason: a zero frequency never pulls toward `target`, zero damping oscillates
   * forever, and a negative or non-finite value diverges, so none of them ever settles. A defect in the caller, hence a
   * construction-time throw. (`> 0` also rejects `NaN`.)
+  *
+  * The semi-implicit Euler step is itself only stable while `h * (h + 4 * damping) < 4`, where `h = frequency *
+  * deltaTime`; past that each step overshoots further than the last and the loop never ends. A tick too long for the
+  * stiffness (`Spring(deltaTime = 0.25)`), a very stiff spring (`frequency = 200` at 60 Hz) and a heavily overdamped
+  * one (`damping = 50` at 60 Hz) all cross it, so it is checked at construction too: shorten `deltaTime` to fix it.
   */
 final case class Spring(frequency: Double = 6.0, damping: Double = 0.7, deltaTime: Double = 1.0 / 60):
 
   require(deltaTime > 0, s"a spring needs a positive time step, got $deltaTime")
   require(frequency > 0 && !frequency.isInfinite, s"a spring needs a positive finite frequency, got $frequency")
   require(damping > 0 && !damping.isInfinite, s"a spring needs positive finite damping, got $damping")
+
+  // `frequency * deltaTime`, the dimensionless step the integrator's stability depends on; an infinite one fails `< 4`
+  private val stepSize: Double = frequency * deltaTime
+  require(
+    stepSize * (stepSize + 4 * damping) < 4,
+    s"a spring with frequency $frequency, damping $damping and deltaTime $deltaTime is numerically unstable and " +
+      "never settles; shorten deltaTime",
+  )
 
   /** The next [[io.worxbend.tui.core.Spring.State State]] as the value eases one `deltaTime` step toward `target` — the
     * integration loop is `while !settled(state, target) do state = step(state, target)`, with the position and velocity

@@ -51,3 +51,12 @@ final class MaskedSpec extends AnyFunSuite:
       val masked = Masked("secret", mask)
       assert(masked.value == Masked.DefaultMaskChar * 6, s"mask U+${mask.codePointAt(0).toHexString}")
       assert(masked.width == 6)
+
+  test("the positional product view a derived printer walks shows the mask, not the secret"):
+    val fields = Masked("hunter2", "*").productIterator.toList
+    assert(!fields.contains("hunter2"))
+    assert(fields == List("*******", "*"))
+
+  test("masking the product view keeps equality on the secret"):
+    assert(Masked("a", "*") == Masked("a", "*"))
+    assert(Masked("a", "*") != Masked("b", "*"))

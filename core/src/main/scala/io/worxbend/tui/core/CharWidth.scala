@@ -203,7 +203,42 @@ object CharWidth:
     * between threads; two threads pulling from the same instance interleave their cursor updates and each receives a
     * mixture of the other's clusters, with no error to say so. Unlike this iterator, the object around it is pure.
     */
-  def graphemeClusters(text: String): Iterator[String] = graphemeClusters(Iterator.single(text))
+  def graphemeClusters(text: String): Iterator[String] = StringClusters(text)
+
+  /** [[graphemeClusters]] over one string, walked by index: the same decisions as the fragment overload, but peeking
+    * with `codePointAt` and cutting each cluster out with `substring`, so no char or code point is boxed and no builder
+    * is allocated per cluster. `Buffer.writeString` runs this for every non-ASCII string on every frame.
+    */
+  private final class StringClusters(text: String) extends Iterator[String]:
+    private var index: Int = 0
+
+    def hasNext: Boolean = index < text.length
+
+    def next(): String =
+      if !hasNext then throw java.util.NoSuchElementException("no grapheme cluster left")
+      val start = index
+      val first = take()
+      if isRegionalIndicator(first) && hasNext && isRegionalIndicator(peek) then take(): Unit
+      else takeContinuations(start, first)
+      text.substring(start, index)
+
+    private def peek: Int = text.codePointAt(index)
+
+    private def take(): Int =
+      val cp = peek
+      index += Character.charCount(cp)
+      cp
+
+    // the continuation rules of the fragment overload's `next`, with the cluster so far being `text(start until index)`
+    private def takeContinuations(start: Int, first: Int): Unit =
+      var done = false
+      while !done && hasNext do
+        val cp = peek
+        if cp == ZeroWidthJoiner then
+          take(): Unit
+          if hasNext && zwjJoins(first, text, start, index, peek) then take(): Unit
+        else if isClusterContinuation(cp) then take(): Unit
+        else done = true
 
   /** The same segmentation over fragments, with bounded lookahead across even split UTF-16 pairs. A viewport need not
     * concatenate or visit an invisible tail just to finish the cluster at a span boundary.
@@ -237,7 +272,8 @@ object CharWidth:
             // box-drawing character, an arrow, or a bare digit would swallow the following emoji and drop its columns.
             if cp == ZeroWidthJoiner then
               cluster.appendCodePoint(pending.next())
-              if pending.hasNext && zwjJoins(first, cluster, pending.head) then cluster.appendCodePoint(pending.next())
+              if pending.hasNext && zwjJoins(first, cluster, 0, cluster.length, pending.head) then
+                cluster.appendCodePoint(pending.next())
             else if isClusterContinuation(cp) then cluster.appendCodePoint(pending.next())
             else done = true
         cluster.toString
@@ -333,14 +369,15 @@ object CharWidth:
     *
     * The base has to be a real emoji: the emoji planes, an extended pictograph (the legacy dingbats and symbols, so
     * heart-on-fire stays one cluster), or a keycap that has already taken VS16. A box, an arrow, or a bare digit is not
-    * one of those, and the emoji after the joiner keeps the columns it actually occupies.
+    * one of those, and the emoji after the joiner keeps the columns it actually occupies. The cluster so far is
+    * `text(from until until)`, a span rather than a copy so the single-string walk needs no builder.
     */
-  private def zwjJoins(base: Int, cluster: java.lang.StringBuilder, next: Int): Boolean =
-    isZwjBase(base, cluster) && isEmojiCapable(next)
+  private def zwjJoins(base: Int, text: CharSequence, from: Int, until: Int, next: Int): Boolean =
+    isZwjBase(base, text, from, until) && isEmojiCapable(next)
 
-  private def isZwjBase(base: Int, cluster: java.lang.StringBuilder): Boolean =
+  private def isZwjBase(base: Int, text: CharSequence, from: Int, until: Int): Boolean =
     (base >= 0x1f000 && base <= 0x1faff) || Character.isExtendedPictographic(base) ||
-      (isKeycapBase(base) && containsCodePoint(cluster, EmojiPresentationSelector))
+      (isKeycapBase(base) && containsCodePoint(text, from, until, EmojiPresentationSelector))
 
   private def secondCodePointIsRegionalIndicator(cluster: String, base: Int): Boolean =
     val next = Character.charCount(base)
@@ -369,9 +406,13 @@ object CharWidth:
     cp >= 0x1f1e6 && cp <= 0x1f1ff
 
   private def containsCodePoint(text: CharSequence, target: Int): Boolean =
-    var index = 0
+    containsCodePoint(text, 0, text.length, target)
+
+  /** Whether `target` occurs among the code points of `text(from until until)`. */
+  private def containsCodePoint(text: CharSequence, from: Int, until: Int, target: Int): Boolean =
+    var index = from
     var found = false
-    while !found && index < text.length do
+    while !found && index < until do
       val cp = Character.codePointAt(text, index)
       found = cp == target
       index += Character.charCount(cp)

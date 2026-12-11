@@ -233,6 +233,8 @@ final class Buffer(val area: Rect):
     */
   def setLine(x: Int, y: Int, line: Line, maxWidth: Int, baseStyle: Style = Style.Default): Int =
     if line.spans.lengthIs == 1 then setSpan(x, y, line.spans.head, maxWidth, baseStyle.patch(line.style))
+    else if line.spans.forall(span => CharWidth.isPrintableAscii(span.content)) then
+      setAsciiLine(x, y, line, maxWidth, baseStyle.patch(line.style))
     else
       val limit     = math.min(area.right.toLong, x.toLong + math.max(0, maxWidth)).toInt
       var column    = x
@@ -247,6 +249,25 @@ final class Buffer(val area: Rect):
             column += width
           else truncated = true
       column - x
+
+  /** [[setLine]] for a line whose spans are all printable ASCII: span by span through the single-string fast path.
+    *
+    * Exact rather than approximate: printable ASCII has no continuation characters, so no cluster crosses a span
+    * boundary, and a one-column character never half-fits, so the "stop at the first truncated span" rule cannot fire.
+    * `lineStyle` is the base already patched with the line's style; each span patches its own over it, the cascade
+    * [[Line.styledGraphemes]] defines.
+    */
+  private def setAsciiLine(x: Int, y: Int, line: Line, maxWidth: Int, lineStyle: Style): Int =
+    val spans   = line.spans.iterator
+    var written = 0
+    // a span cut short means the budget or the area's edge is reached, so nothing after it can be drawn
+    var clipped = false
+    while spans.hasNext && !clipped && written < maxWidth do
+      val span    = spans.next()
+      val columns = setSpan(x + written, y, span, maxWidth - written, lineStyle)
+      written += columns
+      clipped = columns < span.content.length
+    written
 
   /** The shared body of both [[setString]] overloads: writes clusters left to right while the write head stays below
     * `limit` (an exclusive column bound already clipped to the area), and answers the columns written.

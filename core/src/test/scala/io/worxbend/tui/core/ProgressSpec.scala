@@ -26,6 +26,9 @@ final class ProgressSpec extends AnyFunSuite with ScalaCheckPropertyChecks:
     assert(Progress.normalized(500.millis, Duration.Zero) == 1.0)
     assert(Progress.normalized(Duration.Zero, Duration.Zero) == 1.0)
 
+  test("normalized reads a negative-length animation as finished"):
+    assert(Progress.normalized(500.millis, (-1).second) == 1.0)
+
   test("normalized is unclamped past 1 once elapsed exceeds total"):
     assert(Progress.normalized(2000.millis, 1000.millis) == 2.0)
 

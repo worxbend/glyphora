@@ -54,6 +54,25 @@ final class CharWidthPropertySpec extends AnyFunSuite with ScalaCheckPropertyChe
     */
   private val genText: Gen[String] = Gen.listOf(interestingPieces).map(_.take(20).mkString)
 
+  /** [[genText]] plus keycap pieces and lone surrogates, for comparing two segmenters rather than measuring widths. */
+  private val genSegmentationText: Gen[String] =
+    Gen
+      .listOf(
+        Gen.oneOf(
+          interestingPieces,
+          Gen.const("#"),
+          Gen.const(fromCodePoint(0x20e3)), // combining enclosing keycap
+          Gen.const("\uD83D"),              // a high surrogate with no partner
+          Gen.const("\uDC4D"),              // a low surrogate with no partner
+        )
+      )
+      .map(_.take(20).mkString)
+
+  test("segmenting one string agrees with segmenting it as a single fragment"):
+    forAll(genSegmentationText) { text =>
+      assert(CharWidth.graphemeClusters(text).toList == CharWidth.graphemeClusters(Iterator.single(text)).toList)
+    }
+
   test("width is never negative and empty text is zero"):
     forAll(genText) { text =>
       assert(CharWidth.of(text) >= 0)

@@ -44,6 +44,18 @@ final class BufferLineSpec extends AnyFunSuite:
     assert(written == 5)
     assert(row(target) == "abcde   ")
 
+  test("an all-ASCII line wider than its budget cuts the second span and keeps each span's style"):
+    val target  = buffer(8)
+    val line    = Line(Seq(Span("ab", Style.Default.bold), Span("cdef", Style.Default.withFg(Color.Red))))
+    val written = target.setLine(1, 0, line, 4, Style.Default.withBg(Color.Blue))
+    assert(written == 4)
+    assert(row(target) == " abcd   ")
+    assert(target.get(1, 0).style == Style.Default.withBg(Color.Blue).bold)
+    assert(target.get(2, 0).style == Style.Default.withBg(Color.Blue).bold)
+    assert(target.get(3, 0).style == Style.Default.withBg(Color.Blue).withFg(Color.Red))
+    assert(target.get(4, 0).style == Style.Default.withBg(Color.Blue).withFg(Color.Red))
+    assert(target.get(5, 0) == Cell.Empty)
+
   test("a wide cluster that would only half-fit inside the budget is dropped whole"):
     // "漢" is two columns; in a budget of three it would run one column past the edge, and half a wide glyph on a real
     // terminal is drawn across the column beyond the budget

@@ -84,6 +84,11 @@ final class EffectSpec extends AnyFunSuite:
     effect.process(1.second, bright, bright.area)
     assert(bright.get(0, 0).style.fg.contains(Color.White)) // completed fade leaves the original colors intact
 
+  test("a fadeIn with a negative duration is already finished"):
+    val buffer = filledBuffer()
+    Effect.fadeIn((-1).second, Easing.Linear).process(Duration.Zero, buffer, buffer.area)
+    assert(buffer.get(0, 0).style.fg.contains(Color.White))
+
   test("typewriter reveals cells in reading order"):
     val effect = Effect.typewriter(1.second)
     val buffer = filledBuffer(6, 2)

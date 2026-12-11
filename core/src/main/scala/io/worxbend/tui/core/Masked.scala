@@ -62,6 +62,17 @@ final case class Masked(content: String, maskChar: String):
     */
   override def toString: String = value
 
+  /** The positional `Product` view, with [[content]] replaced by the mask.
+    *
+    * A Mirror-derived printer (`tui-macros`' `Pretty`, behind the dsl's `inspect`) walks `productIterator`, which reads
+    * through this, and would otherwise print the plaintext the same way the generated `toString` would. Equality is
+    * unaffected: the synthesized `equals` and `hashCode` read the fields themselves.
+    */
+  override def productElement(n: Int): Any = n match
+    case 0 => value
+    case 1 => maskChar
+    case _ => throw IndexOutOfBoundsException(s"Masked has 2 elements, got index $n")
+
 object Masked:
 
   /** The glyph used when no other is given, and the stand-in for a mask argument that holds no grapheme cluster. */

@@ -21,13 +21,14 @@ import scala.concurrent.duration.FiniteDuration
   */
 object Progress:
 
-  /** `elapsed / total` as a fraction, with a zero-length animation reading as finished rather than dividing by zero.
+  /** `elapsed / total` as a fraction, with a zero-length or negative animation reading as finished rather than dividing
+    * by zero or running backwards — a negative `total` comes easily from caller subtraction.
     *
     * The result is deliberately *not* clamped: an `elapsed` past `total` returns a value above 1, and callers that care
     * hand it to `Easing.apply`, which clamps into `[0, 1]` itself.
     */
   def normalized(elapsed: FiniteDuration, total: FiniteDuration): Double =
-    if total.toNanos == 0 then 1.0 else elapsed.toNanos.toDouble / total.toNanos
+    if total.toNanos <= 0L then 1.0 else elapsed.toNanos.toDouble / total.toNanos
 
   /** Which of `steps` positions a cycle of length `period` is at after `elapsed`, wrapping forever.
     *

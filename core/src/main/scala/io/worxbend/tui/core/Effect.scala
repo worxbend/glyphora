@@ -413,38 +413,58 @@ object Effect:
 /** The running form of [[Effect.patterned]], with its per-step evaluation cache. Render-thread-only. */
 private final class PatternedEffect(pattern: Pattern, effect: Effect, total: FiniteDuration) extends Effect:
 
-  // the frame and area the cached steps were evaluated over, and each evaluated step's cells (row-major over `area`)
-  private var cachedFrame: Option[Buffer] = None
-  private var cachedArea: Rect            = Rect(0, 0, 0, 0)
-  private val evaluated                   = scala.collection.mutable.HashMap.empty[Int, Array[Cell]]
+  // the frame and area the cached steps were evaluated over, and each evaluated step's cells (row-major over `area`),
+  // indexed by step: `levelOf` keeps every step in `0..PatternLevels`. The stored `Some`s are read back as they are, so
+  // a lookup allocates nothing
+  private var cachedFrame: Option[Buffer]           = None
+  private var cachedArea: Rect                      = Rect(0, 0, 0, 0)
+  private val evaluated: Array[Option[Array[Cell]]] = Array.fill(Effect.PatternLevels + 1)(None)
 
   def duration: Duration = total
 
   def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
     val progress     = Progress.normalized(elapsed, total)
-    val rendered     = buffer.snapshot
-    if area != cachedArea || !cachedFrame.contains(rendered) then
-      evaluated.clear()
-      cachedFrame = Some(rendered)
-      cachedArea = area
-    val levels       = new Array[Int](area.area)
-    area.foreachPosition: (x, y) =>
-      levels((y - area.y) * area.width + (x - area.x)) = levelOf(pattern(progress, x, y, area))
+    val rendered     = framedOver(buffer, area)
     lazy val scratch = Buffer(buffer.area)
-    // right to left, so a wide grapheme is written after the continuation column it then reclaims
+    // right to left, so a wide grapheme is written after the continuation column it then reclaims; the pattern reads
+    // only positions, never the buffer, so the writes cannot change a later cell's step
     var y            = area.bottom - 1
     while y >= area.y do
       var x = area.right - 1
       while x >= area.x do
-        val index = (y - area.y) * area.width + (x - area.x)
-        val cells = evaluated.getOrElseUpdate(levels(index), evaluate(levels(index), rendered, scratch, area))
-        buffer.set(x, y, cells(index))
+        val level = levelOf(pattern(progress, x, y, area))
+        val cells = evaluated(level) match
+          case Some(known) => known
+          case None        =>
+            val fresh = evaluate(level, rendered, scratch, area)
+            evaluated(level) = Some(fresh)
+            fresh
+        buffer.set(x, y, cells((y - area.y) * area.width + (x - area.x)))
         x -= 1
       y -= 1
     // a finished run will not ask again; the cells are an area's worth per step, so do not keep them around
     if elapsed >= total then
-      evaluated.clear()
+      forgetSteps()
       cachedFrame = None
+
+  /** The cached frame the steps are evaluated over, re-snapshotting `buffer` (and dropping every evaluated step) only
+    * when the area moved or the content changed: comparing first means an unchanged frame allocates no snapshot.
+    */
+  private def framedOver(buffer: Buffer, area: Rect): Buffer =
+    cachedFrame match
+      case Some(cached) if area == cachedArea && cached == buffer => cached
+      case _                                                      =>
+        forgetSteps()
+        val fresh = buffer.snapshot
+        cachedFrame = Some(fresh)
+        cachedArea = area
+        fresh
+
+  private def forgetSteps(): Unit =
+    var level = 0
+    while level < evaluated.length do
+      evaluated(level) = None
+      level += 1
 
   /** A cell's pattern progress as its step in `0..PatternLevels`. A user [[Pattern]] is only documented to answer in
     * `[0, 1]`, so anything outside is clamped (and `NaN` counts as not started): an unclamped step would cost an

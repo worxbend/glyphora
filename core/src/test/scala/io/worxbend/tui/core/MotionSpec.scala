@@ -95,6 +95,21 @@ final class MotionSpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](Spring(damping = Double.NaN))
     assertThrows[IllegalArgumentException](Spring(damping = Double.PositiveInfinity))
 
+  test("a spring cannot be built with a time step too long for its stiffness, which diverges"):
+    assertThrows[IllegalArgumentException](Spring(deltaTime = 0.25))
+    assertThrows[IllegalArgumentException](Spring(frequency = 200.0))
+
+  test("a spring cannot be built with damping so heavy that its integration diverges"):
+    assertThrows[IllegalArgumentException](Spring(damping = 50.0))
+
+  test("a spring cannot be built with an infinite time step"):
+    assertThrows[IllegalArgumentException](Spring(deltaTime = Double.PositiveInfinity))
+
+  test("the documented 20 Hz spring still settles"):
+    val spring = Spring(frequency = 6.0, damping = 0.75, deltaTime = 0.05)
+    val state  = Iterator.iterate(Spring.State(0.0, 0.0))(spring.step(_, 1.0)).take(10_000).find(spring.settled(_, 1.0))
+    assert(state.isDefined)
+
   test("an underdamped spring overshoots its target at least once"):
     val spring = Spring(frequency = 12.0, damping = 0.2)
     var state  = Spring.State(0.0, 0.0)

@@ -324,6 +324,11 @@ Lower damping bounces; `1.0` is approximately critically damped; higher values f
 slower. Springs suit scroll or selection motion where a destination can change
 mid-flight.
 
+The integrator is stable only while `h * (h + 4 * damping) < 4`, where
+`h = frequency * deltaTime`. A tick too long for the stiffness, a very stiff spring
+or a heavily overdamped one would never settle, so construction throws an
+`IllegalArgumentException` instead; shorten `deltaTime` to fix it.
+
 ## Build a skippable splash
 
 ```scala
