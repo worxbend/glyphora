@@ -41,16 +41,26 @@ enum BorderType:
 
   /** This border set, or [Ascii](BorderType.html#Ascii-0) when `support` does not reach the rung this set needs.
     *
-    * What lets an application pick a frame once and still run on a terminal that cannot draw it. Every set above needs
-    * at least [[io.worxbend.tui.core.GlyphSupport.BoxDrawing]] except [Ascii](BorderType.html#Ascii-0) and
-    * [Blank](BorderType.html#Blank-0), which need nothing, so the question is only ever "is box drawing available?" —
-    * the quadrant, one-eighth and proportional sets are all box-drawing-block or block-element glyphs and travel
-    * together.
+    * What lets an application pick a frame once and still run on a terminal that cannot draw it. The solid and dashed
+    * sets draw only from the U+2500 box-drawing block, so they need [[io.worxbend.tui.core.GlyphSupport.BoxDrawing]].
+    * The quadrant, one-eighth, proportional and [Full](BorderType.html#Full-0) sets draw U+2580 block elements, which
+    * sit above that rung — the same rule the progress and spinner presets follow — so they need
+    * [[io.worxbend.tui.core.GlyphSupport.Full]]. [Ascii](BorderType.html#Ascii-0) and [Blank](BorderType.html#Blank-0)
+    * need nothing.
     *
     * The replacement is a full set like any other, and, like every set, does not change `Block.inner`.
     */
   def degraded(support: GlyphSupport): BorderType =
+    if support.permits(requiredSupport) then this else BorderType.Ascii
+
+  /** The lowest glyph rung that can draw every glyph of this set. */
+  private def requiredSupport: GlyphSupport =
     this match
-      case BorderType.Ascii | BorderType.Blank           => this
-      case _ if support.permits(GlyphSupport.BoxDrawing) => this
-      case _                                             => BorderType.Ascii
+      case BorderType.Ascii | BorderType.Blank => GlyphSupport.Ascii
+      case BorderType.Plain | BorderType.Rounded | BorderType.Double | BorderType.Thick | BorderType.LightDoubleDashed |
+          BorderType.LightTripleDashed | BorderType.LightQuadrupleDashed | BorderType.HeavyDoubleDashed |
+          BorderType.HeavyTripleDashed | BorderType.HeavyQuadrupleDashed =>
+        GlyphSupport.BoxDrawing
+      case BorderType.QuadrantInside | BorderType.QuadrantOutside | BorderType.OneEighthWide |
+          BorderType.OneEighthTall | BorderType.ProportionalWide | BorderType.ProportionalTall | BorderType.Full =>
+        GlyphSupport.Full

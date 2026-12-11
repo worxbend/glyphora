@@ -1,5 +1,6 @@
 package io.worxbend.tui.widgets
 
+import io.worxbend.tui.core.{Color, Modifiers, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -22,6 +23,17 @@ final class MenuSpec extends AnyFunSuite:
     assert(lines(2).contains("Save") && lines(2).contains("^S"))
     assert(lines(3).contains("─────")) // separator row
     assert(lines(4).contains("Quit"))
+
+  test("a disabled row keeps the menu's background and dims over it"):
+    val tinted = Menu(
+      Seq(MenuEntry.Item("Open"), MenuEntry.Item("Quit", enabled = false)),
+      style = Style.Default.withBg(Color.Blue),
+    )
+    val buffer = rendered(tinted, MenuState(), 10, 4)
+    (1 until 9).foreach { x =>
+      assert(buffer.get(x, 2).style.bg.contains(Color.Blue))
+      assert(buffer.get(x, 2).style.modifiers.hasAny(Modifiers.Dim))
+    }
 
   test("selectNext skips separators and disabled entries, wrapping back to the top"):
     val state = MenuState(selected = Some(0))

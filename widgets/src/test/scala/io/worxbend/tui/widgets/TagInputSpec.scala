@@ -47,6 +47,14 @@ final class TagInputSpec extends AnyFunSuite:
     state.input.setValue("x")
     assert(state.suggestion.isEmpty && !state.acceptSuggestion())
 
+  test("a focused field keeps its cursor on the first suggestion cell"):
+    val state  = TagInputState(suggestions = Seq("scala"))
+    state.input.setValue("sc")
+    val buffer = rendered(TagInput(), state, 20, 1)
+    assert(lines(buffer).head.stripTrailing == "scala")
+    assert(buffer.get(2, 0).style.modifiers.hasAny(Modifiers.Reverse))
+    assert(buffer.get(2, 0).style.modifiers.hasAny(Modifiers.Dim))
+
   test("a tag already present is never suggested, and an empty field shows its placeholder"):
     val state = TagInputState(Seq("scala"), suggestions = Seq("scala", "scalafix"))
     state.input.setValue("sca")

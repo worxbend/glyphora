@@ -54,26 +54,28 @@ final class LazyListState private (initialSelected: Option[Int], initialOffset: 
     touch()
 
   /** Moves the selection one item down, selecting the first item when nothing was selected. */
-  def selectNext(count: Int): Unit = moveTo(count, selectedValue.fold(0)(_ + 1))
+  def selectNext(count: Int): Unit = moveTo(count, selectedValue.fold(0L)(_ + 1L))
 
   /** Moves the selection one item up, selecting the first item when nothing was selected. */
-  def selectPrevious(count: Int): Unit = moveTo(count, selectedValue.fold(0)(_ - 1))
+  def selectPrevious(count: Int): Unit = moveTo(count, selectedValue.fold(0L)(_ - 1L))
 
   /** Selects the first item. */
-  def selectFirst(count: Int): Unit = moveTo(count, 0)
+  def selectFirst(count: Int): Unit = moveTo(count, 0L)
 
   /** Selects the last item. */
-  def selectLast(count: Int): Unit = moveTo(count, count - 1)
+  def selectLast(count: Int): Unit = moveTo(count, count - 1L)
 
   /** Moves the selection `delta` items, clamped to the list; from no selection it counts from the first item. */
-  def selectBy(count: Int, delta: Int): Unit = moveTo(count, selectedValue.getOrElse(0) + delta)
+  def selectBy(count: Int, delta: Int): Unit = moveTo(count, selectedValue.getOrElse(0).toLong + delta)
 
   /** Selects the item `delta` pages away — one page being the items the last render showed whole. */
-  def pageBy(count: Int, pages: Int): Unit = selectBy(count, pages * math.max(1, pageItems))
+  def pageBy(count: Int, pages: Int): Unit =
+    moveTo(count, selectedValue.getOrElse(0).toLong + pages.toLong * math.max(1, pageItems))
 
-  private def moveTo(count: Int, index: Int): Unit =
+  // the target is a Long so a jump near Int.MaxValue clamps to the last item instead of wrapping round to the first
+  private def moveTo(count: Int, index: Long): Unit =
     if count > 0 then
-      selectedValue = Some(math.max(0, math.min(count - 1, index)))
+      selectedValue = Some(math.max(0L, math.min(count - 1L, index)).toInt)
       offsetValue = settled(count, math.max(1, pageItems))
       touch()
 
@@ -96,13 +98,7 @@ final class LazyListState private (initialSelected: Option[Int], initialOffset: 
 
   /** The offset clamped to the last page of `count` items and moved just far enough to show the selection. */
   private def settled(count: Int, page: Int): Int =
-    val maxOffset = math.max(0, count - page)
-    val clamped   = math.max(0, math.min(offsetValue, maxOffset))
-    val shown     = selectedValue.map(math.min(_, math.max(0, count - 1))) match
-      case Some(selected) if selected < clamped         => selected
-      case Some(selected) if selected >= clamped + page => selected - page + 1
-      case _                                            => clamped
-    math.max(0, math.min(shown, maxOffset))
+    ScrollWindow.offsetFor(offsetValue, selectedValue, count, page)
 
   /** The items a builder should materialise for the next frame: what the last render showed, re-anchored on the current
     * offset and selection, plus one item of overscan on either side — `≤ viewport + 2` items, whatever `count` is.

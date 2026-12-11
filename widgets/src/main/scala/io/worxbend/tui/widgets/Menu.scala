@@ -142,7 +142,7 @@ final case class Menu(
       case MenuEntry.Item(label, shortcut, enabled) =>
         val rowStyle =
           if selected.contains(index) then style.patch(highlightStyle)
-          else if !enabled then disabledStyle
+          else if !enabled then style.patch(disabledStyle)
           else style
         // paint the full row so the highlight spans the popup width
         buffer.setString(inner.x, y, " ".repeat(inner.width), rowStyle)

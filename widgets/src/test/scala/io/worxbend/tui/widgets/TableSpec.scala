@@ -1,7 +1,7 @@
 package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{Constraint, Flex, Line, Modifiers, Style}
-import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
+import io.worxbend.tui.testsupport.BufferAssertions.{lines, rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -161,6 +161,16 @@ final class TableSpec extends AnyFunSuite:
       widths = Seq(Constraint.Length(2)),
     )
     assert(trimmedLines(rendered(table, 4, 4)) == Seq("a", "", "", "b"))
+
+  test("a row pushed past the body by its top margin is not drawn on the footer row"):
+    val table  = Table(
+      rows = Seq(TableRow(row("a")), TableRow(row("overflowing"), topMargin = 1)),
+      widths = Seq(Constraint.Fill(1)),
+      header = Some(row("H")),
+      footer = Some(row("F")),
+    )
+    val buffer = rendered(table, 20, 4)
+    assert(lines(buffer)(3).stripTrailing == "F")
 
   test("a taller row reserves the extra lines and draws its cells at the top of them"):
     val table = Table(

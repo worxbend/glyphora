@@ -79,6 +79,17 @@ final class LazyListViewSpec extends AnyFunSuite:
     state.selectBy(100, 10)
     assert(state.buildWindow(count = 100, fallbackRows = 24, itemHeight = 1) == (6 until 12))
 
+  test("a jump of Int.MaxValue items lands on the last item instead of wrapping round to the first"):
+    val state = LazyListState(selected = Some(5))
+    state.selectBy(10, Int.MaxValue)
+    assert(state.selected.contains(9))
+
+  test("a page jump whose row count passes Int.MaxValue lands on the last item"):
+    val state = LazyListState(selected = Some(5))
+    val _     = rendered(Probe(10).widget, state, 10, 3)
+    state.pageBy(10, Int.MaxValue)
+    assert(state.selected.contains(9))
+
   test("selection moves are clamped to the item count and raise the version"):
     val state  = LazyListState()
     val before = state.version

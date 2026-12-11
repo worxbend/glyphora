@@ -65,6 +65,8 @@ final case class Table(
       val cellCounts  = (header.iterator ++ body.iterator.map(_.cells) ++ footer.iterator).map(TableCell.columnCount)
       val constraints = TableColumns.resolve(widths, cellCounts, area.width)
       val columns     = Layout(Direction.Horizontal, constraints, columnSpacing, flex).split(area)
+      // a row the body could only partly hold must not spill its cells onto the footer's line
+      val bodyBottom  = area.bottom - footerRows
       var y           = area.y
       header.foreach { cells =>
         if y < area.bottom then
@@ -74,7 +76,7 @@ final case class Table(
       body.foreach { row =>
         // the cells sit on the first line of the row's height; the rest of it, and both margins, stay blank
         val line = y + row.contentOffset
-        if line < area.bottom then renderRow(buffer, columns, row.cells, line, row.style.fold(style)(style.patch))
+        if line < bodyBottom then renderRow(buffer, columns, row.cells, line, row.style.fold(style)(style.patch))
         y += row.totalHeight
       }
       if footerRows == 1 then footer.foreach(cells => renderRow(buffer, columns, cells, area.bottom - 1, footerStyle))

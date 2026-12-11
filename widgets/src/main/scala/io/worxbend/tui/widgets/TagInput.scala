@@ -144,7 +144,12 @@ object TagInput:
       Some(1)
     def render(area: Rect, buffer: Buffer): Unit   =
       if !area.isEmpty then
-        input.render(Rect(area.x, area.y, area.width, 1), buffer, state.input)
+        val row = Rect(area.x, area.y, area.width, 1)
+        input.render(row, buffer, state.input)
         if ghost.nonEmpty && state.input.cursor == state.input.clusterSeq.size then
-          val x = area.x + CharWidth.of(state.input.value)
-          buffer.setString(x, area.y, ghost, suggestionStyle, area.right - x)
+          input.caretAt(row, state.input).foreach(renderGhost(buffer, row, _))
+
+    // the ghost starts on the caret cell, where the input drew its cursor, so the cursor is laid back over it
+    private def renderGhost(buffer: Buffer, row: Rect, caret: Position): Unit =
+      buffer.setString(caret.x, caret.y, ghost, suggestionStyle, row.right - caret.x)
+      if input.showCursor then buffer.mapStyle(Rect(caret.x, caret.y, 1, 1))(_.patch(input.cursorStyle))

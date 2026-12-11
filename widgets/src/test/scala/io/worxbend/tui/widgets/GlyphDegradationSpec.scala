@@ -17,6 +17,15 @@ final class GlyphDegradationSpec extends AnyFunSuite:
     assert(BorderType.Thick.degraded(GlyphSupport.BoxDrawing) == BorderType.Thick)
     assert(BorderType.Thick.degraded(GlyphSupport.Ascii) == BorderType.Ascii)
 
+  test("a block-element border needs the full rung, not just box drawing"):
+    assert(BorderType.Full.degraded(GlyphSupport.BoxDrawing) == BorderType.Ascii)
+    assert(BorderType.QuadrantInside.degraded(GlyphSupport.BoxDrawing) == BorderType.Ascii)
+    assert(BorderType.Full.degraded(GlyphSupport.Full) == BorderType.Full)
+
+  test("a dashed or rounded border is box drawing and survives at the box-drawing rung"):
+    assert(BorderType.Rounded.degraded(GlyphSupport.BoxDrawing) == BorderType.Rounded)
+    assert(BorderType.HeavyTripleDashed.degraded(GlyphSupport.BoxDrawing) == BorderType.HeavyTripleDashed)
+
   test("the two sets that need no Unicode at all are never swapped out"):
     GlyphSupport.values.foreach { support =>
       assert(BorderType.Ascii.degraded(support) == BorderType.Ascii)
