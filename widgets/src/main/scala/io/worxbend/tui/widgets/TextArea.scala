@@ -453,9 +453,7 @@ final case class TextArea(
     val lines = state.clusterLines
     if !options.wrap then lines.size
     else
-      val digits      = lines.size.toString.length
-      val gutterWidth = if options.lineNumbers && digits + 1 < width then digits + 1 else 0
-      val textWidth   = math.max(1, width - gutterWidth)
+      val textWidth = math.max(1, width - gutterWidth(lines.size, width))
       state.rowsAt(textWidth).total + phantom(state, textWidth).size
 
   /** The buffer cell the caret occupies when this editor is drawn into `area` for `state` — the counterpart of
@@ -509,10 +507,9 @@ final case class TextArea(
     val lines                      = state.clusterLines
     val (cursorLine, cursorColumn) = state.cursor
     val prompt                     = Option.when(state.search.isDefined)(Rect(area.x, area.bottom - 1, area.width, 1))
-    val digits                     = lines.size.toString.length
-    val gutterWidth                = if options.lineNumbers && digits + 1 < area.width then digits + 1 else 0
+    val gutter                     = gutterWidth(lines.size, area.width)
     val text                       =
-      Rect(area.x + gutterWidth, area.y, area.width - gutterWidth, math.max(0, area.height - prompt.size))
+      Rect(area.x + gutter, area.y, area.width - gutter, math.max(0, area.height - prompt.size))
     if options.wrap then
       val width     = math.max(1, text.width)
       val index     = state.rowsAt(width)
@@ -533,11 +530,18 @@ final case class TextArea(
           val (start, end) = rows(offset)
           VisualRow(line, start, end, offset == rows.size - 1 && !(line == cursorLine && extra.isDefined))
       val scrollRow = ScrollWindow.offsetFor(state.scrollRow, Some(cursorRow), count, text.height)
-      Layout(text, gutterWidth, prompt, count, row, cursorRow, scrollRow, 0)
+      Layout(text, gutter, prompt, count, row, cursorRow, scrollRow, 0)
     else
       val scrollRow = ScrollWindow.offsetFor(state.scrollRow, Some(cursorLine), lines.size, text.height)
       val row       = (index: Int) => VisualRow(index, 0, lines(index).size, last = true)
-      Layout(text, gutterWidth, prompt, lines.size, row, cursorLine, scrollRow, scrolledHorizontally(state, text.width))
+      Layout(text, gutter, prompt, lines.size, row, cursorLine, scrollRow, scrolledHorizontally(state, text.width))
+
+  /** Columns the line-number gutter takes at `width`: the digits of `lineCount` plus a space, or none when line numbers
+    * are off or the gutter would leave no room for text.
+    */
+  private def gutterWidth(lineCount: Int, width: Int): Int =
+    val digits = lineCount.toString.length
+    if options.lineNumbers && digits + 1 < width then digits + 1 else 0
 
   private def covers(row: VisualRow, column: Int): Boolean =
     (column >= row.start && column < row.end) || (row.last && column == row.end)
@@ -648,46 +652,6 @@ final case class TextArea(
     val (scrollFrom, _)            = ClusterRow.clusterAtColumn(clusters, state.scrollColumn)
     val scrolledTo                 = ClusterRow.scrolledTo(clusters, scrollFrom, cursorColumn, width)
     ClusterRow.columnOfCluster(clusters, scrolledTo)
-
-/** Fenwick prefix sums over logical-line row counts. Owned by TextAreaState, render-thread-only. */
-private[widgets] final class WrappedLineIndex(counts: Array[Int]):
-  private val tree = Array.fill(counts.length + 1)(0)
-  counts.indices.foreach { line =>
-    var index = line + 1
-    while index < tree.length do
-      tree(index) += counts(line)
-      index += index & -index
-  }
-
-  def before(line: Int): Int =
-    var index = line
-    var sum   = 0
-    while index > 0 do
-      sum += tree(index)
-      index -= index & -index
-    sum
-
-  def total: Int = before(counts.length)
-
-  def update(line: Int, count: Int): Unit =
-    val delta = count - counts(line)
-    counts(line) = count
-    var index = line + 1
-    while index < tree.length do
-      tree(index) += delta
-      index += index & -index
-
-  def lineAt(row: Int): Int =
-    var index     = 0
-    var remaining = row
-    var step      = Integer.highestOneBit(counts.length)
-    while step > 0 do
-      val next = index + step
-      if next < tree.length && tree(next) <= remaining then
-        index = next
-        remaining -= tree(next)
-      step = step >>> 1
-    math.min(index, counts.length - 1)
 
 object TextArea:
 

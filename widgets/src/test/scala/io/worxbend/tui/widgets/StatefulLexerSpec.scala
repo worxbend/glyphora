@@ -133,5 +133,5 @@ final class StatefulLexerSpec extends AnyFunSuite:
 
   test("a Markdown fence carries the lexer state from line to line"):
     val markdown = MarkdownTheme()
-    val text     = MarkdownParser.parse("```scala\n/* one\ntwo */\n```", markdown)
+    val text     = MarkdownParser.parse("```scala\n/* one\ntwo */\n```", markdown, MarkdownOptions(), Int.MaxValue)
     assert(text.lines(2).spans.map(span => (span.content, span.style)) == Seq(("two */", markdown.syntax.comment)))

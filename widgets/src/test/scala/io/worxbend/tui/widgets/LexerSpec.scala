@@ -39,7 +39,7 @@ final class LexerSpec extends AnyFunSuite:
 
   test("a Markdown fence picks a user lexer from MarkdownOptions.lexers by its info string"):
     val options = MarkdownOptions(lexers = Lexer.builtIn :+ Shout)
-    val text    = MarkdownParser.parse("```loud\nhey\n```", MarkdownTheme(), options)
+    val text    = MarkdownParser.parse("```loud\nhey\n```", MarkdownTheme(), options, Int.MaxValue)
     assert(text.lines(1).spans == Seq(Span("hey", MarkdownTheme().syntax.keyword)))
 
   // ---- one styled golden per new lexer, over a representative snippet ----
@@ -143,7 +143,7 @@ final class LexerSpec extends AnyFunSuite:
 
   test("a fenced yaml block in Markdown is highlighted with the YAML lexer"):
     val markdown = MarkdownTheme()
-    val text     = MarkdownParser.parse("```yaml\nport: 8080\n```", markdown)
+    val text     = MarkdownParser.parse("```yaml\nport: 8080\n```", markdown, MarkdownOptions(), Int.MaxValue)
     assert(text.lines(1) == Lexer.Yaml.highlightLine("port: 8080", markdown.syntax))
     assert(text.lines(1).spans.exists(span => span.content == "port" && span.style == markdown.syntax.variable))
     assert(text.lines(1).spans.exists(span => span.content == "8080" && span.style == markdown.syntax.number))

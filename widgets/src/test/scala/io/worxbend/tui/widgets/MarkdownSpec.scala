@@ -66,7 +66,7 @@ final class MarkdownSpec extends AnyFunSuite:
 
   test("a language-tagged code fence is syntax-highlighted"):
     val theme = MarkdownTheme()
-    val text  = MarkdownParser.parse("```scala\nval x = 1\n```", theme)
+    val text  = MarkdownParser.parse("```scala\nval x = 1\n```", theme, MarkdownOptions(), Int.MaxValue)
     val code  = text.lines(1) // the `val x = 1` row
     val kw    = code.spans.find(_.content == "val").getOrElse(fail("no keyword span"))
     assert(kw.style == theme.syntax.keyword)
@@ -74,7 +74,7 @@ final class MarkdownSpec extends AnyFunSuite:
 
   test("an untagged code fence still renders verbatim in the code style"):
     val theme = MarkdownTheme()
-    val text  = MarkdownParser.parse("```\nplain text\n```", theme)
+    val text  = MarkdownParser.parse("```\nplain text\n```", theme, MarkdownOptions(), Int.MaxValue)
     assert(text.lines(1) == io.worxbend.tui.core.Line.styled("plain text", theme.code))
 
   test("a wrapped list item hangs its continuation rows under the item's text, not under its marker"):

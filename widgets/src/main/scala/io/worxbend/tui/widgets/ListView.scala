@@ -205,6 +205,10 @@ final case class ListView(
         case other            =>
           other.iterator.drop(offset).take(end - offset).zipWithIndex.map((item, i) => (item, offset + i)).toVector
 
+  /** The marker gutter's width in columns and the blank run drawn in it on an unmarked row, built once per frame. */
+  private final case class Gutter(width: Int):
+    val padding: String = " ".repeat(width)
+
   def render(area: Rect, buffer: Buffer, state: ListState): Unit =
     if !area.isEmpty && items.isEmpty then
       // a list that has been emptied — a filter matched nothing, the last row was deleted — used to keep its stale
@@ -212,88 +216,124 @@ final case class ListView(
       // index. Nothing can be selected in an empty list, so repair the state rather than leaving it to the app.
       state.clearSelection()
     else if !area.isEmpty then
-      val count                               = items.size
-      val selected                            = Selection.clamped(state.selected, count)
+      val count    = items.size
+      val selected = Selection.clamped(state.selected, count)
       state.selected = selected
-      // Uniform lists take the padding-aware rule they always did; a list with a multi-row item takes the row-counting
-      // one, which has no padding to offer because "two more items" is not a fixed number of rows there. Which rule
-      // applies, and the per-item heights the second one needs, come from the layout the state remembers for this
-      // item sequence — measured once when the sequence is first seen, not on every repaint — so a frame over an
-      // unchanged list pays for what it draws: the viewport-cost rule the class Scaladoc states.
-      var layout                              = state.layoutFor(items, count)(measured)
-      def offsetWith(layout: ListLayout): Int =
-        layout.heights match
-          case None          => ScrollWindow.offsetFor(state.offset, selected, count, area.height, state.scrollPadding)
-          case Some(heights) => ScrollWindow.offsetForItems(state.offset, selected, heights, area.height)
-      var offset                              = offsetWith(layout)
-      var visible     = window(offset, count, area.height).map((item, index) => (linesOf(item), index))
-      // the one place a remembered layout is checked against the items themselves: a sequence whose contents changed
-      // under the same reference shows up here as a drawn item whose rows disagree with its remembered height. Measure
-      // again, once, and redo the window — the cost of a drift is one extra walk, not a wrong offset every frame.
-      if visible.exists((lines, index) => lines.size != layout.heightAt(index)) then
-        layout = ListLayout.of(items)
-        state.rememberLayout(items, layout)
-        offset = offsetWith(layout)
-        visible = window(offset, count, area.height).map((item, index) => (linesOf(item), index))
-      state.offset = offset
-      // how many columns the marker gutter takes off the text on *every* row. Nothing is drawn in it on an unselected
-      // row, but the columns still have to be subtracted so the text of the selected row and the text of the others
-      // start in the same place.
-      val gutterWidth = highlightSpacing match
-        case HighlightSpacing.Always       => CharWidth.of(highlightSymbol)
-        case HighlightSpacing.WhenSelected => if selected.isDefined then CharWidth.of(highlightSymbol) else 0
-        case HighlightSpacing.Never        => 0
-      val padding     = " ".repeat(gutterWidth)
-      // One counter of visible rows across all the items drawn, so a multi-row item pushes the next item on by its
-      // own height rather than by one. It counts rows away from the anchored edge, so only the edge changes between
-      // the two directions and the scroll arithmetic above cannot drift apart from what is drawn.
-      var row         = 0
-      visible.iterator.takeWhile(_ => row < area.height).foreach { (lines, index) =>
-        val isSelected = selected.contains(index)
-        val rowStyle   = if isSelected then style.patch(highlightStyle) else style
-        // An item is placed as a block, not line by line: `blockTop` is the row its first line lands on, and every
-        // further line goes one row below it, so the lines keep their reading order whichever edge the list grows
-        // from. Top-to-bottom the block starts `row` rows under the ceiling; bottom-to-top its *last* line sits `row`
-        // rows above the floor, which puts its first line `lines.size` rows higher. A block that overruns the area
-        // loses the rows past the far edge — the bottom lines of a top-to-bottom block, the top lines of a
-        // bottom-to-top one — and the walk below visits only the lines that land inside the area, so a block of ten
-        // thousand lines still costs a screenful.
-        val blockTop   = direction match
-          case ListDirection.TopToBottom => area.y + row
-          case ListDirection.BottomToTop => area.bottom - row - lines.size
-        val cutAbove   = math.max(0, area.y - blockTop)
-        lines.iterator.zipWithIndex
-          .drop(cutAbove)
-          .takeWhile((_, lineIndex) => blockTop + lineIndex < area.bottom)
-          .foreach { (line, lineIndex) =>
-            // with no gutter reserved there is no room for the marker either, so the highlight style is the only cue.
-            // The marker belongs to the item, so on a multi-row item it is drawn once, on its first *visible* line,
-            // unless the caller asked for it on every row: a bottom-to-top block cut at the ceiling keeps its marker
-            // on the topmost row it still owns rather than losing it with the cut lines.
-            val marks       = isSelected && gutterWidth > 0 && (lineIndex == cutAbove || repeatHighlightSymbol)
-            val prefix      = if marks then highlightSymbol else padding
-            val y           = blockTop + lineIndex
-            // clip to the area, not just to the buffer: a highlight symbol wider than a narrow list would otherwise be
-            // written straight over whatever owns the columns to the right. The width is measured once: when the
-            // prefix already fits, the substringByWidth cut (and its copy) is skipped, and a padding run in the default
-            // style draws nothing the frame does not already show, so that write is skipped too
-            val prefixWidth = CharWidth.of(prefix)
-            if prefixWidth > area.width then
-              buffer.setString(area.x, y, CharWidth.substringByWidth(prefix, area.width), rowStyle)
-            else if prefix.nonEmpty && (marks || rowStyle != Style.Default) then
-              buffer.setString(area.x, y, prefix, rowStyle)
-            val label       = itemPrefix(index)
-            val labelWidth  = CharWidth.of(label)
-            if label.nonEmpty && gutterWidth < area.width then
-              buffer.setString(area.x + gutterWidth, y, label, rowStyle, area.width - gutterWidth)
-            val contentX    = gutterWidth.toLong + labelWidth
-            if contentX < area.width then
-              val _ =
-                LineRenderer.render(buffer, area.x + contentX.toInt, y, line, area.width - contentX.toInt, rowStyle)
-          }
-        // the rows this block took from the viewport: all of it when it fits, whatever was left when it did not
-        row += math.min(lines.size, area.height - row)
+      drawItems(area, buffer, resolveWindow(area, state, selected, count), selected)
+
+  /** The visible items, each with its rows and index, and the scroll offset they start at, written back to `state`.
+    *
+    * Uniform lists take the padding-aware rule they always did; a list with a multi-row item takes the row-counting
+    * one, which has no padding to offer because "two more items" is not a fixed number of rows there. Which rule
+    * applies, and the per-item heights the second one needs, come from the layout the state remembers for this item
+    * sequence — measured once when the sequence is first seen, not on every repaint — so a frame over an unchanged list
+    * pays for what it draws: the viewport-cost rule the class Scaladoc states.
+    */
+  private def resolveWindow(area: Rect, state: ListState, selected: Option[Int], count: Int): Vector[(Seq[Line], Int)] =
+    var layout  = state.layoutFor(items, count)(measured)
+    var offset  = offsetFor(layout, state, selected, count, area.height)
+    var visible = window(offset, count, area.height).map((item, index) => (linesOf(item), index))
+    // the one place a remembered layout is checked against the items themselves: a sequence whose contents changed
+    // under the same reference shows up here as a drawn item whose rows disagree with its remembered height. Measure
+    // again, once, and redo the window — the cost of a drift is one extra walk, not a wrong offset every frame.
+    if visible.exists((lines, index) => lines.size != layout.heightAt(index)) then
+      layout = ListLayout.of(items)
+      state.rememberLayout(items, layout)
+      offset = offsetFor(layout, state, selected, count, area.height)
+      visible = window(offset, count, area.height).map((item, index) => (linesOf(item), index))
+    state.offset = offset
+    visible
+
+  private def offsetFor(layout: ListLayout, state: ListState, selected: Option[Int], count: Int, height: Int): Int =
+    layout.heights match
+      case None          => ScrollWindow.offsetFor(state.offset, selected, count, height, state.scrollPadding)
+      case Some(heights) => ScrollWindow.offsetForItems(state.offset, selected, heights, height)
+
+  /** How many columns the marker gutter takes off the text on *every* row. Nothing is drawn in it on an unselected row,
+    * but the columns still have to be subtracted so the text of the selected row and the text of the others start in
+    * the same place.
+    */
+  private def gutterWidthFor(selected: Option[Int]): Int =
+    highlightSpacing match
+      case HighlightSpacing.Always       => CharWidth.of(highlightSymbol)
+      case HighlightSpacing.WhenSelected => if selected.isDefined then CharWidth.of(highlightSymbol) else 0
+      case HighlightSpacing.Never        => 0
+
+  private def drawItems(area: Rect, buffer: Buffer, visible: Vector[(Seq[Line], Int)], selected: Option[Int]): Unit =
+    val gutter = Gutter(gutterWidthFor(selected))
+    // One counter of visible rows across all the items drawn, so a multi-row item pushes the next item on by its own
+    // height rather than by one. It counts rows away from the anchored edge, so only the edge changes between the two
+    // directions and the scroll arithmetic cannot drift apart from what is drawn.
+    var row    = 0
+    visible.iterator.takeWhile(_ => row < area.height).foreach { (lines, index) =>
+      drawItem(area, buffer, lines, index, selected.contains(index), row, gutter)
+      // the rows this block took from the viewport: all of it when it fits, whatever was left when it did not
+      row += math.min(lines.size, area.height - row)
+    }
+
+  /** Draws one item as a block, not line by line: `blockTop` is the row its first line lands on, and every further line
+    * goes one row below it, so the lines keep their reading order whichever edge the list grows from. Top-to-bottom the
+    * block starts `row` rows under the ceiling; bottom-to-top its *last* line sits `row` rows above the floor, which
+    * puts its first line `lines.size` rows higher. A block that overruns the area loses the rows past the far edge —
+    * the bottom lines of a top-to-bottom block, the top lines of a bottom-to-top one — and only the lines that land
+    * inside the area are visited, so a block of ten thousand lines still costs a screenful.
+    */
+  private def drawItem(
+      area: Rect,
+      buffer: Buffer,
+      lines: Seq[Line],
+      index: Int,
+      isSelected: Boolean,
+      row: Int,
+      gutter: Gutter,
+  ): Unit =
+    val rowStyle = if isSelected then style.patch(highlightStyle) else style
+    val blockTop = direction match
+      case ListDirection.TopToBottom => area.y + row
+      case ListDirection.BottomToTop => area.bottom - row - lines.size
+    val cutAbove = math.max(0, area.y - blockTop)
+    lines.iterator.zipWithIndex
+      .drop(cutAbove)
+      .takeWhile((_, lineIndex) => blockTop + lineIndex < area.bottom)
+      .foreach { (line, lineIndex) =>
+        // with no gutter reserved there is no room for the marker either, so the highlight style is the only cue. The
+        // marker belongs to the item, so on a multi-row item it is drawn once, on its first *visible* line, unless the
+        // caller asked for it on every row: a bottom-to-top block cut at the ceiling keeps its marker on the topmost
+        // row it still owns rather than losing it with the cut lines.
+        val marks = isSelected && gutter.width > 0 && (lineIndex == cutAbove || repeatHighlightSymbol)
+        val y     = blockTop + lineIndex
+        drawPrefix(area, buffer, y, if marks then highlightSymbol else gutter.padding, marks, rowStyle)
+        drawContent(area, buffer, y, line, index, gutter.width, rowStyle)
       }
+
+  /** Clips the marker or padding to the area, not just to the buffer: a highlight symbol wider than a narrow list would
+    * otherwise be written straight over whatever owns the columns to the right. The width is measured once: when the
+    * prefix already fits, the substringByWidth cut (and its copy) is skipped, and a padding run in the default style
+    * draws nothing the frame does not already show, so that write is skipped too.
+    */
+  private def drawPrefix(area: Rect, buffer: Buffer, y: Int, prefix: String, marks: Boolean, rowStyle: Style): Unit =
+    val prefixWidth = CharWidth.of(prefix)
+    if prefixWidth > area.width then
+      buffer.setString(area.x, y, CharWidth.substringByWidth(prefix, area.width), rowStyle)
+    else if prefix.nonEmpty && (marks || rowStyle != Style.Default) then buffer.setString(area.x, y, prefix, rowStyle)
+
+  /** The item label from `itemPrefix` and then the line itself, both right of the gutter and clipped to the area. */
+  private def drawContent(
+      area: Rect,
+      buffer: Buffer,
+      y: Int,
+      line: Line,
+      index: Int,
+      gutterWidth: Int,
+      rowStyle: Style,
+  ): Unit =
+    val label      = itemPrefix(index)
+    val labelWidth = CharWidth.of(label)
+    if label.nonEmpty && gutterWidth < area.width then
+      buffer.setString(area.x + gutterWidth, y, label, rowStyle, area.width - gutterWidth)
+    val contentX   = gutterWidth.toLong + labelWidth
+    if contentX < area.width then
+      val _ = LineRenderer.render(buffer, area.x + contentX.toInt, y, line, area.width - contentX.toInt, rowStyle)
 
   /** The rows every item together occupies — the sum of the items' own heights, which is one row each until a
     * [[io.worxbend.tui.core.Text Text]] item brings more. Always an answer: a list knows its items without a layout
