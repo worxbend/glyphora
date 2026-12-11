@@ -103,11 +103,8 @@ private def helpOverlayIn(bindings: KeyBindings, title: String, theme: Theme): E
   val rows     = sections.flatMap(_.hints)
   // display columns, not UTF-16 lengths: a binding labelled with a CJK or emoji key otherwise asks for fewer cells
   // than it renders into and the second column stops lining up
-  val width    = rows
-    .map(hint => CharWidth.of(hint.keys) + CharWidth.of(hint.description) + HelpColumnGap)
-    .maxOption
-    .getOrElse(4)
-  val column   = math.min(width, MaxHelpKeyColumn)
+  val widest   = rows.map(hint => CharWidth.of(hint.keys)).maxOption.getOrElse(0)
+  val column   = math.min(widest + HelpColumnGap, MaxHelpKeyColumn)
   val lines    = sections.flatMap { section =>
     section.mode.map(mode => s"$mode:").toSeq ++ section.hints.map { hint =>
       hint.keys + " " * math.max(0, column - CharWidth.of(hint.keys)) + hint.description

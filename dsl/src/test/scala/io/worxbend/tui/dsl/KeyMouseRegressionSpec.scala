@@ -55,6 +55,19 @@ final class KeyMouseRegressionSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.readOnRenderThread(nexts) == 2)
     assert(pilot.readOnRenderThread(selects) == 1)
 
+  test("a focused list leaves Alt+Down to the app binding and keeps its selection"):
+    val backend = HeadlessBackend(Size(20, 4))
+    val state   = ListState()
+    var jumps   = 0
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("alt+down", "jump")(jumps += 1))
+      def view(using ReactiveScope, Theme): Element = list(Seq("a", "b", "c"), state).autofocus
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.press("down").waitForIdle()
+    pilot.press("alt+down").waitForIdle()
+    assert(pilot.readOnRenderThread(jumps) == 1)
+    assert(pilot.readOnRenderThread(state.selected) == Some(0))
+
   test("click counts use the run clock and restart after 400 ms, independent of dispatch speed"):
     val backend = HeadlessBackend(Size(20, 4))
     val clock   = ManualClock()

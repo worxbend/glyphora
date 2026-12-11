@@ -32,6 +32,13 @@ private def clampSplit(percent: Int): Int = math.max(MinSplitPercent, math.min(M
 private def keys(table: PartialFunction[KeyEvent, Unit]): BuiltinKeyHandler =
   event => table.lift(event).isDefined
 
+/** `handler` for unmodified keys only. The navigation vocabularies (arrows, Home/End, Page keys) answer to the bare
+  * key, so a focused list or viewport leaves Alt/Ctrl/Shift chords to bubble — to an app binding, or to spatial
+  * navigation's Alt+arrow — instead of swallowing them as a plain move.
+  */
+private def unmodified(handler: BuiltinKeyHandler): BuiltinKeyHandler =
+  event => event.modifiers.isEmpty && handler(event)
+
 extension (handler: BuiltinKeyHandler)
   /** This handler's keys first, then `next`'s — how a node layers its own keys over a shared vocabulary. */
   private def orElse(next: BuiltinKeyHandler): BuiltinKeyHandler = event => handler(event) || next(event)
@@ -166,19 +173,15 @@ private def wheelScrolls(up: () => Unit, down: () => Unit): BuiltinMouseHandler 
   * built-in key handler on that.
   */
 private def toggleOnActivate(activate: () => Unit): BuiltinKeyHandler =
-  event =>
-    event.code match
-      case KeyCode.Char(' ') | KeyCode.Enter =>
-        activate()
-        true
-      case _                                 => false
+  // Shift is allowed the way typing allows it; a Ctrl or Alt chord keeps bubbling to whatever bound it
+  keys { case event @ KeyEvent(KeyCode.Char(' ') | KeyCode.Enter, _) if isPlainTyping(event) => activate() }
 
 /** The selection key vocabulary shared by every element with a moving highlight (lists, trees, menus, tables): Up/Down
   * move the selection one entry. `next`/`previous` do the moving on the caller-owned state. Anything else is left
   * unconsumed so an element can layer its own keys on top and fall through to this.
   */
 private def selectionKeys(next: () => Unit, previous: () => Unit): BuiltinKeyHandler =
-  event =>
+  unmodified: event =>
     event.code match
       case KeyCode.Down =>
         next()
@@ -197,19 +200,19 @@ private def selectionKeys(next: () => Unit, previous: () => Unit): BuiltinKeyHan
   * on its own. Reusing [[currentPageStep]] keeps a list page and a scroll-viewport page the same size.
   */
 private def selectionJumpKeys(first: () => Unit, last: () => Unit, by: Int => Unit): BuiltinKeyHandler =
-  keys {
+  unmodified(keys {
     case KeyEvent(KeyCode.Home, _)     => first()
     case KeyEvent(KeyCode.End, _)      => last()
     case KeyEvent(KeyCode.PageDown, _) => by(currentPageStep)
     case KeyEvent(KeyCode.PageUp, _)   => by(-currentPageStep)
-  }
+  })
 
 /** The scrolling key vocabulary shared by every viewport-shaped element: Up/Down move one row, PageUp/PageDown move
   * [[currentPageStep]] rows. `up`/`down` are handed the row count to move and do the scrolling on the caller-owned
   * state; anything else is left unconsumed so it keeps bubbling.
   */
 private def scrollKeys(up: Int => Unit, down: Int => Unit): BuiltinKeyHandler =
-  event =>
+  unmodified: event =>
     event.code match
       case KeyCode.Up       =>
         up(1)
@@ -231,10 +234,10 @@ private def scrollKeys(up: Int => Unit, down: Int => Unit): BuiltinKeyHandler =
   * viewport that has no notion of its own bottom can keep the Up/Down/Page pair alone.
   */
 private def scrollJumpKeys(first: () => Unit, last: () => Unit): BuiltinKeyHandler =
-  keys {
+  unmodified(keys {
     case KeyEvent(KeyCode.Home, _) => first()
     case KeyEvent(KeyCode.End, _)  => last()
-  }
+  })
 
 /** The caret and erase key vocabulary shared by every single-line text field: Backspace/Delete erase either side of the
   * caret, Left/Right/Home/End move it. `state` is the caller-owned editing state the keys mutate; anything else is left
@@ -275,7 +278,7 @@ private def isPlainTyping(event: KeyEvent): Boolean =
   * nothing to step through — an empty option list or a tab bar with no pages leaves the arrows free to bubble.
   */
 private def stepsWrapping(size: => Int, index: Int, moveTo: Int => Unit): BuiltinKeyHandler =
-  event =>
+  unmodified: event =>
     val count = size
     if count == 0 then false
     else

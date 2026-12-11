@@ -1,8 +1,8 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
-import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
+import io.worxbend.tui.testsupport.BufferAssertions.{rendered, renderedInto, trimmedLines}
 import io.worxbend.tui.widgets.ScrollViewState
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -33,6 +33,16 @@ final class ContainerElementsSpec extends AnyFunSuite with PilotFixture:
     val reopened = collapsible("Details", open)(text("body text"))
     assert(trimmedLines(rendered(reopened.widget, 20, 3)).take(2) == Seq("▾ Details", "body text"))
     assert(reopened.children.size == 1)
+
+  test("collapsible clips a long header to the right edge of its area"):
+    val element = collapsible("A rather long section title", Signal(false))(text("body"))
+    val buffer  = renderedInto(element.widget, Rect(0, 0, 6, 1), 12, 1)
+    assert(trimmedLines(buffer) == Seq("▸ A ra"))
+
+  test("collapsible writes nothing into a zero-height area"):
+    val element = collapsible("Details", Signal(false))(text("body"))
+    val buffer  = renderedInto(element.widget, Rect(0, 0, 10, 0), 10, 1)
+    assert(trimmedLines(buffer) == Seq(""))
 
   test("splitPane divides by the percent signal"):
     val split   = Signal(50)

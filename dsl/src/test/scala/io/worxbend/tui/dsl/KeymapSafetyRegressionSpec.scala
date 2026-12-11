@@ -51,3 +51,13 @@ final class KeymapSafetyRegressionSpec extends AnyFunSuite:
     assert(app.bindings.head.triggers.head == keyseq"ctrl+q")
     assert(FrameworkKeys.Quit == BindingId("framework.quit"))
     assertThrows[IllegalArgumentException](KeyBindings(binding("q", "quit")(()).withId("framework.quit")))
+
+  test("a binding unbound to none leaves the status-bar hints"):
+    val app = KeyBindings(binding("s", "save")(()), binding("x", "cut")(()))
+      .rebind(Map(BindingId("save") -> KeySequence.unbound))
+    assert(app.hints == Seq("x" -> "cut"))
+
+  test("a binding unbound to none leaves the help overlay rows"):
+    val app = KeyBindings(binding("s", "save")(()), binding("x", "cut")(()))
+      .rebind(Map(BindingId("save") -> KeySequence.unbound))
+    assert(app.helpSections.flatMap(_.hints) == Seq(KeyHint("x", "cut")))

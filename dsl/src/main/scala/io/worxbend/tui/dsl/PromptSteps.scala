@@ -184,7 +184,7 @@ private[dsl] final class TextStep[A](
 
   override def question: String = if default.isEmpty || masked then label else s"$label [$default]"
 
-/** Yes or no: `y`/`n` answer at once, Enter takes `default`. */
+/** Yes or no: `y`/`n` answer at once, Enter keeps the earlier answer or takes `default` when there is none. */
 private[dsl] final class ConfirmStep(val label: String, default: Boolean) extends PromptStep[Boolean]:
 
   def activeRows: Int = 2
@@ -212,7 +212,7 @@ private[dsl] final class ConfirmStep(val label: String, default: Boolean) extend
             StepKey.Submit
           case _   => StepKey.Handled
       case KeyCode.Enter if !event.modifiers.hasAny(KeyModifiers.Ctrl | KeyModifiers.Alt)   =>
-        pending = None
+        // keeps an answer given before a Shift+Tab back to this step; only a never-answered step takes the default
         StepKey.Submit
       case _                                                                                => StepKey.Ignored
 

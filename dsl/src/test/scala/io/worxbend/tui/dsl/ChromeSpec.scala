@@ -58,6 +58,11 @@ final class ChromeSpec extends AnyFunSuite with PilotFixture:
     assert(lines.exists(_.contains("Help")))
     assert(lines.exists(_.contains("quit the app")))
 
+  test("helpOverlay pads the key column to the widest key, not the widest row"):
+    val overlay = helpOverlay(KeyBindings(binding("q", "quit the app")(())))
+    val lines   = trimmedLines(rendered(overlay.widget, 40, 5))
+    assert(lines.exists(_.contains("q   quit the app")))
+
   test("centered pins content at the requested size in the middle"):
     val layout = centered(4, 1)(text("hi"))
     val buffer = rendered(layout.widget, 10, 5)

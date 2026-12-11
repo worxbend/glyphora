@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicReference
 final class PromptFormSpec extends AnyFunSuite with PilotFixture:
 
   private final case class Config(name: String, port: Int, tls: Boolean)
+  private final case class Secured(tls: Boolean, name: String)
+  private final case class Empty()
 
   test("Prompt.form walks a three-field case class one field per step"):
     val backend = HeadlessBackend(Size(40, 8))
@@ -51,6 +53,30 @@ final class PromptFormSpec extends AnyFunSuite with PilotFixture:
     pilot.press("enter").waitForIdle().typeText("81").press("enter").waitForIdle().press("n")
     assert(pilot.awaitTermination())
     assert(result.get.contains(Some(Config("api", 8081, tls = false))))
+
+  test("Enter on a confirm field reached by Shift+Tab keeps the answer it was given"):
+    val backend = HeadlessBackend(Size(40, 8))
+    val result  = AtomicReference(Option.empty[Option[Secured]])
+    val pilot   = startPilot(backend) {
+      result.set(Some(Prompt.form[Secured](using PromptSession.on(backend))))
+      Right(())
+    }
+    pilot.waitForIdle().press("y").waitForIdle()
+    assert(pilot.screenText.contains("? name"))
+    pilot.press("shift+tab").waitForIdle().press("enter").waitForIdle().typeText("api").press("enter")
+    assert(pilot.awaitTermination())
+    assert(result.get.contains(Some(Secured(tls = true, "api"))))
+
+  test("a zero-field form answers at once on a terminal session"):
+    val backend = HeadlessBackend(Size(40, 8))
+    assert(Prompt.form[Empty](using PromptSession.on(backend)).contains(Empty()))
+
+  test("a zero-field form answers at once on a plain session"):
+    val session = PromptSession.plain(() => None, _ => ())
+    assert(Prompt.form[Empty](using session).contains(Empty()))
+
+  test("a zero-field form answers at once on a scripted session"):
+    assert(Prompt.form[Empty](using Prompt.answers(Seq.empty, _ => ())).contains(Empty()))
 
   /** Ctrl-U used to be the form's "back" key, which took the kill-to-line-start chord away from every text field in a
     * form. It is the field's again.

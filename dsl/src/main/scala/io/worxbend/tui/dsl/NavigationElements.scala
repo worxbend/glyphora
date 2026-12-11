@@ -314,7 +314,9 @@ final case class CollapsibleElement(
   override def children: Seq[Element]                                 = if expanded then Seq(body) else Seq.empty
   def widget: Widget                                                  =
     val marker         = if expanded then "▾ " else "▸ "
-    val header: Widget = (area, buffer) => buffer.setString(area.x, area.y, marker + title, focusStyled(props))
+    val header: Widget = (area, buffer) =>
+      if !area.isEmpty then
+        val _ = buffer.setString(area.x, area.y, marker + title, focusStyled(props), area.width)
     (area, buffer) =>
       if expanded then
         w.Column(

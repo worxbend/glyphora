@@ -204,19 +204,28 @@ final class KeyBindings private (
     yield KeyHint(trigger.keys.drop(prefix.size).map(KeySequence.show).mkString(" "), bound.description)
 
   /** `(label, description)` pairs for the status bar, in declaration order — one per live binding, whatever its trigger
-    * count, so a command with several keys is advertised under the one its author chose.
+    * count, so a command with several keys is advertised under the one its author chose. A binding a keymap set to
+    * `none` is left out.
     */
   def hints: Seq[(String, String)] =
-    active.filter(_.showInHints).map(bound => (bound.label, bound.description))
+    active.filter(isHinted).map(bound => (bound.label, bound.description))
 
   /** Every hinted binding grouped for the help overlay: the mode-less ones first under no heading, then each mode's
     * under its id. Without modes this is one untitled section holding exactly [[hints]].
     */
   def helpSections: Seq[HelpSection] =
-    def rows(of: Seq[KeyBinding]) = of.filter(_.showInHints).map(bound => KeyHint(bound.label, bound.description))
+    def rows(of: Seq[KeyBinding]) = of.filter(isHinted).map(bound => KeyHint(bound.label, bound.description))
     val global                    = rows(bindings.filter(_.mode.isEmpty))
     val modal                     = modes.map(id => HelpSection(Some(id), rows(bindings.filter(_.mode.contains(id)))))
     (if global.nonEmpty || modes.isEmpty then Seq(HelpSection(None, global)) else Seq.empty) ++ modal
+
+  /** Whether `bound` belongs in hints and help rows: it asks to be shown and was not unbound by a keymap. A binding a
+    * keymap set to `none` holds only empty sequences; it stays in [[bindings]] for the palette and `Keymap.markdown`,
+    * but advertising it under the key name `none` would promise a key that does nothing. A command declared with no
+    * triggers at all is a palette command its author chose to advertise, and keeps its hint.
+    */
+  private def isHinted(bound: KeyBinding): Boolean =
+    bound.showInHints && (bound.triggers.isEmpty || bound.triggers.exists(_.keys.nonEmpty))
 
   /** These bindings followed by `other`'s, checked for prefix collisions across their combined modes. */
   def ++(other: KeyBindings): KeyBindings = KeyBindings.checked(concat(other))

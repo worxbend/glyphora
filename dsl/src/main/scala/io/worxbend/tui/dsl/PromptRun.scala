@@ -29,19 +29,30 @@ private[dsl] object PromptRun:
       navigation: StepNavigation,
       check: Check = NoCheck,
   ): PromptOutcome =
-    session.resolve() match
-      case PromptSession.Shape.Scripted(answers)                    => scripted(session, answers, steps, check)
-      case PromptSession.Shape.Plain(plain)                         => plainly(session, plain, steps, check)
-      case PromptSession.Shape.Terminal(backend, theme, plain, ran) =>
-        val app = PromptApp(backend, theme, steps, navigation, check)
-        app.runWith(backend) match
-          case Left(RunnerError.Backend(_, _))        => plainly(session, plain(), steps, check)
-          case Left(RunnerError.Handler(error))       => throw error
-          case Left(RunnerError.QueuedTask(failures)) => throw failures.first
-          case Right(())                              =>
-            ran()
-            app.summaries.foreach(session.record)
-            app.outcome
+    // a zero-step prompt (a form over an empty case class) has nothing to ask in any shape, so it is answered here
+    // rather than opening a terminal whose view would index a step that does not exist
+    if steps.isEmpty then answeredWithoutSteps(check)
+    else
+      session.resolve() match
+        case PromptSession.Shape.Scripted(answers)                    => scripted(session, answers, steps, check)
+        case PromptSession.Shape.Plain(plain)                         => plainly(session, plain, steps, check)
+        case PromptSession.Shape.Terminal(backend, theme, plain, ran) =>
+          val app = PromptApp(backend, theme, steps, navigation, check)
+          app.runWith(backend) match
+            case Left(RunnerError.Backend(_, _))        => plainly(session, plain(), steps, check)
+            case Left(RunnerError.Handler(error))       => throw error
+            case Left(RunnerError.QueuedTask(failures)) => throw failures.first
+            case Right(())                              =>
+              ran()
+              app.summaries.foreach(session.record)
+              app.outcome
+
+  /** A zero-step sequence is answered as soon as `check` passes; a failing check has no step to send the user back to,
+    * so it is a programmer error in the spec's validators.
+    */
+  private def answeredWithoutSteps(check: Check): PromptOutcome =
+    check().foreach((_, message) => throw IllegalArgumentException(s"a prompt with no steps was rejected: $message"))
+    PromptOutcome.Answered
 
   private def scripted(
       session: PromptSession,
