@@ -104,16 +104,10 @@ final case class RangeSlider(
 
   def render(area: Rect, buffer: Buffer, state: RangeSliderState): Unit =
     if area.width >= 3 && !area.isEmpty then
-      val last          = area.width - 3
-      val low           = area.x + 1 + state.range.positionOf(state.low, last)
-      val high          = area.x + 1 + state.range.positionOf(state.high, last)
-      buffer.set(area.x, area.y, Cell("├", style))
-      buffer.set(area.right - 1, area.y, Cell("┤", style))
-      (area.x + 1 until area.right - 1).foreach { x =>
-        val inside = x > low && x < high
-        buffer.set(x, area.y, if inside then Cell("━", rangeStyle) else Cell("─", style))
-      }
-      val (back, front) =
-        if state.thumb == RangeThumb.Low then ((high, thumbStyle), (low, focusedThumbStyle))
-        else ((low, thumbStyle), (high, focusedThumbStyle))
-      Seq(back, front).foreach((x, thumb) => buffer.set(x, area.y, Cell("●", thumb)))
+      val low        = SliderTrack.thumbX(area, state.range, state.low)
+      val high       = SliderTrack.thumbX(area, state.range, state.high)
+      SliderTrack.draw(buffer, area, style, rangeStyle, low, high)
+      val lowFocused = state.thumb == RangeThumb.Low
+      // the focused thumb goes second, so it wins when both land on one cell
+      buffer.set(if lowFocused then high else low, area.y, Cell("●", thumbStyle))
+      buffer.set(if lowFocused then low else high, area.y, Cell("●", focusedThumbStyle))

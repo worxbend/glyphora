@@ -154,37 +154,48 @@ final case class ScrollView(
         state.offset = math.max(0, math.min(state.offset, contentHeight - area.height))
         val document  = Rect(0, 0, contentWidth, contentHeight)
         val offscreen = search.filter(_.isActive) match
-          case Some(active) =>
-            val key = (contentIdentity.getOrElse(content), contentWidth, contentHeight)
-            active.cachedMatches(key) match
-              case Some(found) =>
-                active.record(found, state.offset)
-                active.takeReveal().foreach(hit => state.reveal(hit.row, 1))
-                val window   = windowOf(state, area, contentWidth)
-                val windowed = Buffer(window)
-                content.render(document, windowed)
-                SearchHighlight.paint(windowed, window, 0, 0, active, matchStyle, currentMatchStyle)
-                windowed
-              case None        =>
-                val whole = Buffer(document)
-                content.render(document, whole)
-                val found = SearchHighlight.find(SearchHighlight.glyphsIn(whole, document), active.query)
-                active.remember(key, found)
-                active.record(found, state.offset)
-                active.takeReveal().foreach(hit => state.reveal(hit.row, 1))
-                SearchHighlight.paint(whole, document, 0, 0, active, matchStyle, currentMatchStyle)
-                whole
+          case Some(active) => searchedOffscreen(active, state, area, contentWidth, document)
           case None         =>
             search.foreach(_.record(Vector.empty, 0))
-            // only the window in the content's own coordinate space: rows `state.offset` up to the viewport's bottom
-            val windowed = Buffer(windowOf(state, area, contentWidth))
-            // the content still receives the whole `contentHeight` rect, so anything that positions itself relative
-            // to the document (a header at row 0, a footer at the last row) lands where it always did; the buffer
-            // clips the rest
-            content.render(document, windowed)
-            windowed
+            windowedOffscreen(state, area, contentWidth, document)
         buffer.blit(offscreen, area.position, windowOf(state, area, contentWidth))
         if scrollbarWidth == 1 then Scrollbar(contentHeight, state.offset).render(area, buffer)
+
+  /** Finds the matches (from the cache, or by painting the whole document once), records them and scrolls to the
+    * current one, then highlights them in whichever buffer that path painted.
+    */
+  private def searchedOffscreen(
+      active: SearchState,
+      state: ScrollViewState,
+      area: Rect,
+      contentWidth: Int,
+      document: Rect,
+  ): Buffer =
+    val key              = (contentIdentity.getOrElse(content), contentWidth, contentHeight)
+    val (found, painted) = active.cachedMatches(key) match
+      case Some(cached) => (cached, None)
+      case None         =>
+        val whole   = Buffer(document)
+        content.render(document, whole)
+        val matches = SearchHighlight.find(SearchHighlight.glyphsIn(whole, document), active.query)
+        active.remember(key, matches)
+        (matches, Some(whole))
+    active.record(found, state.offset)
+    active.takeReveal().foreach(hit => state.reveal(hit.row, 1))
+    // the window is taken only now, after the reveal may have moved the offset
+    val offscreen        = painted.getOrElse(windowedOffscreen(state, area, contentWidth, document))
+    SearchHighlight.paint(offscreen, offscreen.area, 0, 0, active, matchStyle, currentMatchStyle)
+    offscreen
+
+  /** Paints only the scrolled-to window, in the content's own coordinate space: rows `state.offset` up to the
+    * viewport's bottom. The content still receives the whole `contentHeight` rect, so anything that positions itself
+    * relative to the document (a header at row 0, a footer at the last row) lands where it always did; the buffer clips
+    * the rest.
+    */
+  private def windowedOffscreen(state: ScrollViewState, area: Rect, contentWidth: Int, document: Rect): Buffer =
+    val windowed = Buffer(windowOf(state, area, contentWidth))
+    content.render(document, windowed)
+    windowed
 
   private def windowOf(state: ScrollViewState, area: Rect, contentWidth: Int): Rect =
     Rect(0, state.offset, contentWidth, math.min(area.height, contentHeight - state.offset))

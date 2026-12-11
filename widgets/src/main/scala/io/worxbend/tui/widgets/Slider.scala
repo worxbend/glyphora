@@ -17,12 +17,5 @@ final case class Slider(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if area.width >= 3 && !area.isEmpty then
-      val trackWidth = area.width - 2
-      buffer.set(area.x, area.y, Cell("├", style))
-      buffer.set(area.right - 1, area.y, Cell("┤", style))
-      var x          = area.x + 1
-      while x < area.right - 1 do
-        buffer.set(x, area.y, Cell("─", style))
-        x += 1
-      val knob       = area.x + 1 + range.positionOf(value, trackWidth - 1)
-      buffer.set(knob, area.y, Cell("●", knobStyle))
+      SliderTrack.draw(buffer, area, style, style, area.x, area.x)
+      buffer.set(SliderTrack.thumbX(area, range, value), area.y, Cell("●", knobStyle))

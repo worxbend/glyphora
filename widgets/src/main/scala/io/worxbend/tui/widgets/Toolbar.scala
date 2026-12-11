@@ -74,7 +74,12 @@ final case class Toolbar(
   /** Columns between two neighbours: the gap, or a gap either side of the divider. */
   private val between: Int = divider.fold(math.max(0, gap))(glyph => 2 * math.max(0, gap) + CharWidth.of(glyph))
 
-  private def widths: Seq[Int] = items.map(item => LayoutItem.widthOf(item, 1).fold(1)(math.max(0, _)))
+  private val beforeWidth: Int = CharWidth.of(overflowBefore)
+  private val afterWidth: Int  = CharWidth.of(overflowAfter)
+
+  /** Each item's natural width, measured once per call so a frame asks every child only once. */
+  private def widths: IndexedSeq[Int] =
+    items.iterator.map(item => LayoutItem.widthOf(item, 1).fold(1)(math.max(0, _))).toIndexedSeq
 
   override def widthAt(height: Int): Option[Int] =
     val _ = height
@@ -85,20 +90,7 @@ final case class Toolbar(
     Some(1)
 
   /** The half-open range of items drawn at `width` columns. */
-  def window(width: Int): Toolbar.Window =
-    val sizes = widths
-    if span(sizes) <= width then Toolbar.Window(0, sizes.size)
-    else
-      val fromStart = fitForward(sizes, 0, width - CharWidth.of(overflowAfter))
-      focus.filter(index => index >= fromStart && index < sizes.size) match
-        case Some(index) =>
-          val end   = index + 1
-          val room  =
-            width - CharWidth.of(overflowBefore) - (if end < sizes.size then CharWidth.of(overflowAfter) else 0)
-          var start = index
-          while start > 0 && span(sizes.slice(start - 1, end)) <= room do start -= 1
-          Toolbar.Window(start, end)
-        case None        => Toolbar.Window(0, math.max(1, fromStart).min(sizes.size))
+  def window(width: Int): Toolbar.Window = windowOf(widths, width)
 
   /** The items [[window]] leaves out at `width` columns, in order — those before the window, then those after it. */
   def hidden(width: Int): Seq[Int] =
@@ -109,21 +101,44 @@ final case class Toolbar(
   def placements(area: Rect): Seq[Toolbar.Placement] =
     if area.isEmpty then Seq.empty
     else
-      val sizes                      = widths
-      val Toolbar.Window(start, end) = window(area.width)
-      var x                          = area.x + (if start > 0 then CharWidth.of(overflowBefore) else 0)
-      (start until end).map { index =>
-        if index > start then x += between
-        val placed = Rect(x, area.y, math.max(0, math.min(sizes(index), area.right - x)), 1)
-        x += sizes(index)
-        Toolbar.Placement(index, placed)
-      }
+      val sizes = widths
+      placementsOf(area, sizes, windowOf(sizes, area.width))
+
+  private def windowOf(sizes: IndexedSeq[Int], width: Int): Toolbar.Window =
+    if span(sizes) <= width then Toolbar.Window(0, sizes.size)
+    else
+      val fromStart = fitForward(sizes, width - afterWidth)
+      focus.filter(index => index >= fromStart && index < sizes.size) match
+        case Some(index) => windowEndingAt(sizes, index, width)
+        case None        => Toolbar.Window(0, math.max(1, fromStart).min(sizes.size))
+
+  /** The widest window ending at the `index` item that fits `width` beside the overflow markers. */
+  private def windowEndingAt(sizes: IndexedSeq[Int], index: Int, width: Int): Toolbar.Window =
+    val end   = index + 1
+    val room  = width - beforeWidth - (if end < sizes.size then afterWidth else 0)
+    var start = index
+    var used  = sizes(index).toLong
+    while start > 0 && used + between + sizes(start - 1) <= room do
+      used += between + sizes(start - 1)
+      start -= 1
+    Toolbar.Window(start, end)
+
+  private def placementsOf(area: Rect, sizes: IndexedSeq[Int], window: Toolbar.Window): Seq[Toolbar.Placement] =
+    var x = area.x + (if window.start > 0 then beforeWidth else 0)
+    (window.start until window.end).map { index =>
+      if index > window.start then x += between
+      val placed = Rect(x, area.y, math.max(0, math.min(sizes(index), area.right - x)), 1)
+      x += sizes(index)
+      Toolbar.Placement(index, placed)
+    }
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      val Toolbar.Window(start, end) = window(area.width)
+      val sizes                      = widths
+      val shown                      = windowOf(sizes, area.width)
+      val Toolbar.Window(start, end) = shown
       if start > 0 then buffer.setString(area.x, area.y, overflowBefore, style.patch(dividerStyle), area.width)
-      val placed                     = placements(area)
+      val placed                     = placementsOf(area, sizes, shown)
       placed.foreach { case Toolbar.Placement(index, rect) =>
         divider.filter(_ => index > start).foreach { glyph =>
           buffer.setString(
@@ -137,14 +152,17 @@ final case class Toolbar(
         if !rect.isEmpty then items(index).render(rect, buffer)
       }
       if end < items.size then
-        val markerX = area.right - CharWidth.of(overflowAfter)
+        val markerX = area.right - afterWidth
         buffer.setString(markerX, area.y, overflowAfter, style.patch(dividerStyle), area.right - markerX)
 
   /** Columns `sizes` take laid out with the gaps between them. */
   private def span(sizes: Seq[Int]): Int = sizes.sum + between * math.max(0, sizes.size - 1)
 
-  /** How many items from `start` fit in `room` columns. */
-  private def fitForward(sizes: Seq[Int], start: Int, room: Int): Int =
-    var end = start
-    while end < sizes.size && span(sizes.slice(start, end + 1)) <= room do end += 1
-    end - start
+  /** How many items from the first fit in `room` columns. */
+  private def fitForward(sizes: IndexedSeq[Int], room: Int): Int =
+    var end  = 0
+    var used = -between.toLong
+    while end < sizes.size && used + between + sizes(end) <= room do
+      used += between + sizes(end)
+      end += 1
+    end
