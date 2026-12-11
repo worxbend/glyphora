@@ -169,6 +169,15 @@ final class ScrollRegionSpec extends AnyFunSuite:
     assert(backend.scrollRegionDown(RowRange(0, 4), -2) == Right(()))
     assert(backend.regionScrolls.isEmpty)
 
+  test("a region past the bottom is refused exactly as the JLine backend refuses it, and nothing is recorded"):
+    // accepting it let a Pilot test pass a scroll a real terminal rejects, so the repaint fallback was never exercised
+    val backend = HeadlessBackend(Size(10, 5))
+    assert(
+      backend.scrollRegionUp(RowRange(0, 7), 1) ==
+        Left(BackendError.UnsupportedTerminal(s"row range ${RowRange(0, 7)} does not fit a terminal of ${Size(10, 5)}"))
+    )
+    assert(backend.regionScrolls.isEmpty)
+
   test("scrolls accumulate in order, so a test can count them"):
     // the assertion that separates an app which scrolls from one that repaints the list and happens to look the same
     val backend = HeadlessBackend(Size(3, 5))

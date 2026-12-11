@@ -198,6 +198,11 @@ final class ColorDepthSpec extends AnyFunSuite:
     assert(ColorDepth.downsample(Color.Rgb(200, 50, 50), ColorDepth.Ansi16) == Color.Red)
     assert(ColorDepth.downsample(Color.Cyan, ColorDepth.Ansi16) == Color.Cyan)
 
+  test("16-color downsampling clamps out-of-range Rgb channels the way the 256-color rung does"):
+    // read raw, a saturated red squared past Int.MaxValue and came out black
+    assert(ColorDepth.downsample(Color.Rgb(Int.MaxValue, 0, 0), ColorDepth.Ansi16) == Color.BrightRed)
+    assert(ColorDepth.downsample(Color.Rgb(-300, -300, 400), ColorDepth.Ansi16) == Color.BrightBlue)
+
   /** The bright half of the palette is searched too, so a saturated color reduces to its exact entry instead of the
     * muted base one. `Color.Red` is (205, 49, 49), a visibly different red from (255, 0, 0).
     */

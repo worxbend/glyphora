@@ -462,3 +462,19 @@ final class InputDecoderRegressionSpec extends AnyFunSuite:
     val keys    = List.fill(4500)(input.decode(10)).collect { case Some(Event.Key(key)) => key }
     assert(keys.size == 4300 - 4096, s"${keys.size} keys surfaced")
     assert(keys.forall(_ == KeyEvent.char('a')))
+
+  test("a modified kitty key whose modifier field overflows Int is dropped, not delivered bare"):
+    // left out of position, the unreadable modifier vanished and `CSI 113u` remained: a plain `q` that quits the app
+    dropped(csi("113;4294967297u")*)
+
+  test("an SGR mouse report with an unreadable coordinate is dropped, not shifted into a click elsewhere"):
+    dropped(csi("<0;4294967296;3;7M")*)
+
+  test("a paste capped at the size limit never ends in a lone high surrogate"):
+    val limit   = 1 << 20 // InputDecoder.PasteLimit
+    val session = csi("200~") ++ ("a" * (limit - 1) + "😀").map(_.toInt) ++ csi("201~")
+    decoded(session*) match
+      case Event.Paste(text) =>
+        assert(text.length == limit - 1)
+        assert(!Character.isHighSurrogate(text.charAt(text.length - 1)))
+      case other             => fail(s"expected a paste, got $other")

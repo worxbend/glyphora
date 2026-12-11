@@ -503,18 +503,19 @@ private[terminal] final class InputDecoder(
     // *column*, and the modifier extraction below rejects any second parameter above 16 — so a report from anywhere
     // right of column 16 would never have reached a case at all.
     else if replies.isAwaitingCursorReport && finalByte == 'R' then
-      replies.captureCursorReport(parameterNumbers(params))
+      parameterNumbers(params).foreach(replies.captureCursorReport)
       None
     // XTWINOPS answers `CSI 4 ; height ; width t`. Caught here, before the key path, because `t` is not a key on any
     // terminal and a reply must never be dispatched into whatever has focus.
-    else replies.captureTextAreaReport(parameterNumbers(params))
+    else parameterNumbers(params).flatMap(replies.captureTextAreaReport)
 
   /** A CSI key sequence: the modifier, when the sequence carries one, is the second parameter. */
   private def decodeCsiModifiedKey(params: String, finalByte: Int): Option[Event] =
-    val numbers = parameterNumbers(params)
-    numbers.drop(1).headOption match
-      case Some(code) => modifiersFromCode(code).flatMap(decodeCsiKey(numbers, params, finalByte, _))
-      case None       => decodeCsiKey(numbers, params, finalByte, KeyModifiers.None)
+    parameterNumbers(params).flatMap { numbers =>
+      numbers.drop(1).headOption match
+        case Some(code) => modifiersFromCode(code).flatMap(decodeCsiKey(numbers, params, finalByte, _))
+        case None       => decodeCsiKey(numbers, params, finalByte, KeyModifiers.None)
+    }
 
   /** The numeric parameters of a CSI sequence, in order.
     *
@@ -526,9 +527,15 @@ private[terminal] final class InputDecoder(
     * §5.4.1: "a default value of 1 is used when no explicit value is given"), and a `:` sub-parameter (kitty writes the
     * shifted key and the base layout key after a colon) is discarded: glyphora has no vocabulary for it, and a
     * parameter it cannot read must not shift the ones after it out of position.
+    *
+    * All or nothing: `None` when any field is not an Int (an overflow, a stray byte). Dropping just that field moved
+    * every later one a slot left — `CSI 113;4294967297u` lost its modifier and arrived as a bare `q` — so a sequence
+    * with an unreadable field decodes to no event at all.
     */
-  private def parameterNumbers(params: String): Seq[Int] =
-    parameterFields(params).flatMap(_.takeWhile(_ != ':').toIntOption)
+  private def parameterNumbers(params: String): Option[Seq[Int]] =
+    val fields  = parameterFields(params)
+    val numbers = fields.flatMap(_.takeWhile(_ != ':').toIntOption)
+    Option.when(numbers.length == fields.length)(numbers)
 
   /** The positional fields of a CSI parameter string.
     *
@@ -751,6 +758,7 @@ private[terminal] final class InputDecoder(
     var batchRead = 0
     var stalls    = 0
     var delivered = false
+    var capped    = false
 
     /** Folds one arrived character into the payload and the rolling tail, answering whether it completed the
       * terminator.
@@ -761,13 +769,24 @@ private[terminal] final class InputDecoder(
       // Payload accounting stops when its one event is delivered, so an endless drain cannot overflow it.
       if !delivered then
         read += 1
-        if content.length < PasteLimit then content.append(c.toChar)
+        if keepsPasteChar(c.toChar) then content.append(c.toChar)
       tail.append(c.toChar)
       if tail.length > PasteEnd.length then tail.deleteCharAt(0)
       if isTerminator(tail) then
         if !delivered then trimTerminator(content, read)
         true
       else false
+
+    /** Whether `c` still fits under [[PasteLimit]] without splitting a surrogate pair: a high surrogate in the last
+      * free slot would lose its low half to the cap and leave an unpaired surrogate, which corrupts any string the
+      * payload is appended to.
+      */
+    private def keepsPasteChar(c: Char): Boolean =
+      // latched: once a high surrogate is refused, its low half must be refused too, though it would still fit
+      capped = capped ||
+        content.length >= PasteLimit ||
+        (content.length == PasteLimit - 1 && Character.isHighSurrogate(c))
+      !capped
 
   /** Drops whatever part of the paste terminator was appended to `content`.
     *
@@ -838,11 +857,11 @@ private[terminal] final class InputDecoder(
     * decoder's one reading of a CSI parameter string; what the numbers mean is [[MouseReports]]'s.
     */
   private def decodeSgrMouse(params: String, isPress: Boolean): Option[Event] =
-    MouseReports.sgr(parameterNumbers(params), isPress)
+    parameterNumbers(params).flatMap(MouseReports.sgr(_, isPress))
 
   /** urxvt mouse report `CSI b ; x ; y M` (DEC mode 1015); see [[MouseReports.urxvt]] for the format. */
   private def decodeUrxvtMouse(params: String): Option[Event] =
-    MouseReports.urxvt(parameterNumbers(params))
+    parameterNumbers(params).flatMap(MouseReports.urxvt)
 
   /** Legacy X10 mouse report `CSI M b x y`: three raw bytes read straight off the wire, which is why this half stays in
     * the decoder — [[MouseReports.x10]] owns the arithmetic on them, including the range check that rejects a

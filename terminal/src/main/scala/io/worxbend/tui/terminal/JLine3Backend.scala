@@ -570,7 +570,7 @@ final class JLine3Backend private (
     scrollRegion(region, lines, ScrollDirection.Down)
 
   private def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
-    val result = takeDownPictures().flatMap(_ => scrollRegions.scroll(region, lines, direction))
+    val result = scrollRegions.scroll(region, lines, direction, () => takeDownPictures())
     // Either batch may have reached the terminal before its writer reported failure.
     if result.isLeft then requestFullRedraw()
     result

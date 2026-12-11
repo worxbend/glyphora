@@ -169,6 +169,24 @@ final class GraphicsLayerSpec extends AnyFunSuite:
       assert(sink.toString(UTF_8).contains(KittyGraphics.payload(image)))
     }
 
+  test("a zero-line scroll leaves the pictures on screen and the next identical draw resends nothing"):
+    recovering { (backend, _, sink) =>
+      assert(backend.draw(frame()).isRight)
+      sink.reset()
+      assert(backend.scrollRegionUp(RowRange(0, 3), 0).isRight)
+      assert(sink.toString(UTF_8).isEmpty)
+      assert(backend.draw(frame()).isRight)
+      assert(!sink.toString(UTF_8).contains(KittyGraphics.payload(image)))
+    }
+
+  test("a refused scroll region deletes no picture"):
+    recovering { (backend, _, sink) =>
+      assert(backend.draw(frame()).isRight)
+      sink.reset()
+      assert(backend.scrollRegionUp(RowRange(0, 10_000), 1).isLeft)
+      assert(!sink.toString(UTF_8).contains(KittyGraphics.delete(1)))
+    }
+
   for
     direction   <- Seq(ScrollDirection.Up, ScrollDirection.Down)
     failedBatch <- Seq("delete", "scroll")
