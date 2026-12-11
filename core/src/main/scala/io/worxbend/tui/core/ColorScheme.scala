@@ -28,12 +28,15 @@ object ColorScheme:
 
   /** The relative luminance below which a background is read as dark.
     *
-    * This is the point at which white text and black text have the same WCAG contrast against the background — the same
-    * rule [[Color.readableOn]] applies — rather than the midpoint of the channel range. A mid-grey `#808080` (luminance
-    * 0.22) is therefore a *light* background: black text reads better on it, which is exactly what picking
-    * `Theme.Light` buys.
+    * This is the point at which pure white text and black text have the same WCAG contrast against the background —
+    * `(L + 0.05) / 0.05 == 1.05 / (L + 0.05)`, so `L = sqrt(1.05 * 0.05) - 0.05`, about 0.1791 — rather than the
+    * midpoint of the channel range. It is written as that expression, not a rounded decimal, so a background just under
+    * the crossover is not misread as light. A mid-grey `#808080` (luminance 0.22) is therefore a *light* background:
+    * black text reads better on it, which is exactly what picking `Theme.Light` buys. [[Color.readableOn]] answers a
+    * different question — which of the *named* `Black` and `White` reads better, and `Color.White` is the nominal ANSI
+    * grey `#e5e5e5` — so its cutoff sits lower, near 0.154.
     */
-  private val DarkBelow: Double = 0.179
+  private val DarkBelow: Double = math.sqrt(1.05 * 0.05) - 0.05
 
   /** The scheme a background painted in `background` implies.
     *

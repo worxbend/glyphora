@@ -621,12 +621,15 @@ final class Buffer(val area: Rect):
     placement.area.intersection(area) != placement.area ||
       !IArray.genericWrapArray(cellsIn(placement.area)).sameElements(placement.underneath)
 
-  /** Drops the placements `keep` rejects, handing their cells back to ordinary diffing. The partner of [[covers]] for a
-    * backend that cannot draw a picture, or must take one down while something covers it.
+  /** Drops the placements `keep` rejects, handing their cells back to ordinary diffing — except cells a kept placement
+    * overlaps, which stay reserved for it. The partner of [[covers]] for a backend that cannot draw a picture, or must
+    * take one down while something covers it.
     */
   def dropGraphics(keep: GraphicPlacement => Boolean): Unit =
     val (kept, dropped) = placements.partition(keep)
     dropped.foreach(placement => setDiffDirective(placement.area, DiffDirective.Default))
+    // a dropped area may overlap a kept one, whose cells must stay reserved for its picture
+    kept.foreach(placement => setDiffDirective(placement.area, DiffDirective.Skip))
     placements = kept
 
   /** The cells of `region`, row-major — the fingerprint a [[GraphicPlacement]] keeps of what was under it. */

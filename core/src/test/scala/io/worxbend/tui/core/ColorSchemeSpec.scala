@@ -20,3 +20,22 @@ final class ColorSchemeSpec extends AnyFunSuite:
     assert(ColorScheme.of(Color.Black) == ColorScheme.Dark)
     assert(ColorScheme.of(Color.White) == ColorScheme.Light)
     assert(ColorScheme.of(Color.Reset) == ColorScheme.Unknown)
+
+  /** `#028900` sits just above 0.179 luminance yet below the exact crossover `sqrt(1.05 * 0.05) - 0.05`, where pure
+    * white text still edges out black — a rounded cutoff answered Light for it.
+    */
+  test("a background just under the exact contrast crossover is dark"):
+    assert(ColorScheme.of(Color.Rgb(2, 137, 0)) == ColorScheme.Dark)
+
+  test("a background is dark exactly when pure white text out-contrasts black, across an RGB grid"):
+    val white         = Color.Rgb(255, 255, 255)
+    val disagreements =
+      for
+        r <- 0 to 255
+        g <- 0 to 255
+        b <- Seq(0, 128, 255)
+        c = Color.Rgb(r, g, b)
+        if (ColorScheme
+          .of(c) == ColorScheme.Dark) != (Color.contrastRatio(white, c) > Color.contrastRatio(Color.Black, c))
+      yield c
+    assert(disagreements.isEmpty)

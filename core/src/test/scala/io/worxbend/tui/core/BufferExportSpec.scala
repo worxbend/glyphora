@@ -186,3 +186,63 @@ final class BufferExportSpec extends AnyFunSuite:
   test("a Reset background in the options fills the SVG backdrop with the default background"):
     val svg = BufferExport.svg(frame(), ExportOptions(background = Color.Reset))
     assert(svg.contains("""<rect width="100%" height="100%" fill="#1e1e1e"/>"""))
+
+  // escapeXml is all that stands between a cell, the title or a link and markup injected into the exported file
+  test("svg escapes markup in cell text, title and link"):
+    val (buffer, text, link, title) = markupFrame()
+    val svg                         = BufferExport.svg(buffer, ExportOptions(title = title))
+    val document                    = parse(svg)
+    assert(elements(document, "text").map(_.getTextContent) == Seq(text))
+    assert(elements(document, "a").map(_.getAttribute("href")) == Seq(link))
+    assert(elements(document, "title").map(_.getTextContent) == Seq(title))
+    assert(!svg.contains("<script>"))
+
+  test("html escapes markup in cell text, title and link"):
+    val (buffer, text, link, title) = markupFrame()
+    val html                        = BufferExport.html(buffer, ExportOptions(title = title))
+    val head = html.slice(html.indexOf("<title>"), html.indexOf("</title>\n") + "</title>".length)
+    assert(parse(head).getDocumentElement.getTextContent == title)
+    val pre  = parse(html.slice(html.indexOf("<pre"), html.indexOf("</pre>") + "</pre>".length))
+    assert(elements(pre, "span").map(_.getTextContent) == Seq(text))
+    assert(elements(pre, "a").map(_.getAttribute("href")) == Seq(link))
+    assert(!html.contains("<script>"))
+
+  /** A cell, link and title each holding every character escapeXml rewrites. */
+  private def markupFrame(): (Buffer, String, String, String) =
+    val text   = "<b>&'\""
+    val link   = "https://x.y/?a=1&b='c'"
+    val buffer = Buffer(Rect(0, 0, text.length, 1))
+    buffer.setString(0, 0, text, Style.Default.withLink(link))
+    (buffer, text, link, "</title><script>x</script>")
+
+  test("svg reverse video swaps colours, painting a missing background in the page colour"):
+    val texts = elements(parse(BufferExport.svg(reversedFrame())), "text")
+    val rects = elements(parse(BufferExport.svg(reversedFrame())), "rect").filterNot(_.getAttribute("width") == "100%")
+    assert(texts.map(t => t.getTextContent -> t.getAttribute("fill")) == Seq("a" -> "#1e1e1e", "b" -> "#090909"))
+    assert(rects.map(_.getAttribute("fill")) == Seq("#010203", "#010203"))
+
+  test("html reverse video swaps colours, painting a missing background in the page colour"):
+    val html = BufferExport.html(reversedFrame())
+    assert(html.contains("color:#1e1e1e;background:#010203"))
+    assert(html.contains("color:#090909;background:#010203"))
+
+  /** 2x1: reversed "a" with no background, then reversed "b" over `#090909`, both with foreground `#010203`. */
+  private def reversedFrame(): Buffer =
+    val buffer = Buffer(Rect(0, 0, 2, 1))
+    buffer.setString(0, 0, "a", Style.fg(Color.Rgb(1, 2, 3)).reverse)
+    buffer.setString(1, 0, "b", Style.fg(Color.Rgb(1, 2, 3)).withBg(Color.Rgb(9, 9, 9)).reverse)
+    buffer
+
+  test("svg writes dim as opacity and italic as font-style"):
+    val buffer = Buffer(Rect(0, 0, 1, 1))
+    buffer.setString(0, 0, "x", Style.Default.dim.italic)
+    val text   = elements(parse(BufferExport.svg(buffer)), "text").head
+    assert(text.getAttribute("opacity") == "0.6")
+    assert(text.getAttribute("font-style") == "italic")
+
+  test("html writes dim as opacity and italic as font-style"):
+    val buffer = Buffer(Rect(0, 0, 1, 1))
+    buffer.setString(0, 0, "x", Style.Default.dim.italic)
+    val html   = BufferExport.html(buffer)
+    assert(html.contains(";opacity:0.6"))
+    assert(html.contains(";font-style:italic"))

@@ -39,6 +39,32 @@ final class GraphicPlacementSpec extends AnyFunSuite:
     assert(buffer.diffDirective(9, 3) == DiffDirective.Skip)
     assert(buffer.diffDirective(7, 3) == DiffDirective.Default)
 
+  // a dropped placement hands its cells back to diffing, but a kept one overlapping it still owns the shared cells
+  test("dropping a placement leaves an overlapping kept placement's cells reserved"):
+    val buffer    = frame { b =>
+      placed(b, Rect(0, 0, 4, 2))
+      placed(b, Rect(2, 0, 4, 2))
+    }
+    val Seq(a, b) = buffer.graphics: @unchecked
+    buffer.dropGraphics(_ ne a)
+    assert(buffer.graphics == Seq(b))
+    assert(buffer.diffDirective(2, 0) == DiffDirective.Skip)
+    assert(buffer.diffDirective(0, 0) == DiffDirective.Default)
+
+  test("dropping a lone placement resets its cells and forgets it"):
+    val buffer = frame(placed(_, Rect(1, 1, 2, 1)))
+    buffer.dropGraphics(_ => false)
+    assert(buffer.graphics.isEmpty)
+    assert(buffer.diffDirective(1, 1) == DiffDirective.Default)
+    assert(buffer.diffDirective(2, 1) == DiffDirective.Default)
+
+  test("keeping every placement changes nothing"):
+    val buffer = frame(placed(_, Rect(1, 1, 2, 1)))
+    val before = buffer.graphics
+    buffer.dropGraphics(_ => true)
+    assert(buffer.graphics == before)
+    assert(buffer.diffDirective(1, 1) == DiffDirective.Skip)
+
   test("reset forgets every placement"):
     val buffer = frame(placed(_, Rect(0, 0, 2, 1)))
     buffer.reset()

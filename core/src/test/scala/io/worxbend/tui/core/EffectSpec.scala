@@ -104,6 +104,24 @@ final class EffectSpec extends AnyFunSuite:
     assert(visibleCells(during) == 6)
     assert(effect.isDone(2.seconds))
 
+  test("parallel lasts as long as its longest child"):
+    assert(Effect.parallel(Effect.fadeIn(1.second), Effect.typewriter(2.seconds)).duration == 2.seconds)
+
+  test("an empty parallel takes no time; one with an endless child never ends"):
+    assert(Effect.parallel().duration == Duration.Zero)
+    assert(Effect.parallel(Effect.pulse(), Effect.fadeIn(1.second)).duration == Duration.Inf)
+
+  test("parallel applies each child to the same frame in order"):
+    val first    = Effect.fadeIn(1.second, Easing.Linear)
+    val second   = Effect.typewriter(1.second)
+    val combined = Buffer(Rect(0, 0, 4, 1))
+    combined.setString(0, 0, "abcd", Style.Default.withFg(Color.White))
+    val expected = combined.snapshot
+    Effect.parallel(first, second).process(500.millis, combined, combined.area)
+    first.process(500.millis, expected, expected.area)
+    second.process(500.millis, expected, expected.area)
+    assert(combined == expected)
+
   test("sequence at its exact duration paints the inner effect's end state"):
     val effect = Effect.sequence(Effect.fadeOut(1.second, Easing.Linear))
     val buffer = filledBuffer()
