@@ -262,7 +262,7 @@ object ColorDepth:
     * meant that a color arriving as RGB could never reach them, so pure red downsampled to the muted (205, 49, 49) of
     * `Color.Red` while an exact match sat unused one entry away.
     */
-  private val Ansi16Palette: Seq[Color] = Seq(
+  private val Ansi16Palette: IndexedSeq[Color] = IndexedSeq(
     Color.Black,
     Color.Red,
     Color.Green,
@@ -281,9 +281,27 @@ object ColorDepth:
     Color.BrightWhite,
   )
 
+  /** [[Ansi16Palette]]'s channels, packed `r, g, b` per entry, so [[nearestNamed]] reads plain ints rather than
+    * allocating a tuple per candidate on every colour of every style change.
+    */
+  private val Ansi16Rgb: Array[Int] = Ansi16Palette.toArray.flatMap { color =>
+    val (r, g, b) = Color.approximateRgb(color)
+    Array(r, g, b)
+  }
+
+  /** The [[Ansi16Palette]] entry at the smallest squared RGB distance; a tie goes to the earlier entry. */
   private def nearestNamed(r: Int, g: Int, b: Int): Color =
-    Ansi16Palette.minBy { candidate =>
-      val (cr, cg, cb) = Color.approximateRgb(candidate)
-      val (dr, dg, db) = (cr - r, cg - g, cb - b)
-      dr * dr + dg * dg + db * db
-    }
+    var bestIndex    = 0
+    var bestDistance = Int.MaxValue
+    var index        = 0
+    while index < Ansi16Palette.length do
+      val offset   = index * 3
+      val dr       = Ansi16Rgb(offset) - r
+      val dg       = Ansi16Rgb(offset + 1) - g
+      val db       = Ansi16Rgb(offset + 2) - b
+      val distance = dr * dr + dg * dg + db * db
+      if distance < bestDistance then
+        bestIndex = index
+        bestDistance = distance
+      index += 1
+    Ansi16Palette(bestIndex)

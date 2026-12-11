@@ -218,6 +218,16 @@ final class FrameEncoderSpec extends AnyFunSuite:
       AnsiSequences.moveTo(0, 0) + sgr(Style.Default) + "a" + combiningAcute + AnsiSequences.moveTo(2, 0) + "b"
     assert(encoder.encode(previous, next) == expected)
 
+  test("a run of narrow non-ASCII glyphs advances one column each, with no repositioning before the next cell"):
+    // box-drawing borders take the one-code-unit fast path in `advanceOf`; it must still answer one column each
+    val previous = Buffer(Rect(0, 0, 5, 1))
+    val next     = Buffer(Rect(0, 0, 5, 1))
+    next.set(0, 0, Cell("─", Style.Default))
+    next.set(1, 0, Cell("─", Style.Default))
+    next.set(2, 0, Cell("─", Style.Default))
+    next.set(3, 0, Cell("b", Style.Default))
+    assert(encoder.encode(previous, next) == AnsiSequences.moveTo(0, 0) + sgr(Style.Default) + "───b")
+
   // ---------------------------------------------------------------- a malformed cell cannot smuggle control bytes
 
   test("a cell whose symbol carries a raw escape sequence is written as a blank, not verbatim"):

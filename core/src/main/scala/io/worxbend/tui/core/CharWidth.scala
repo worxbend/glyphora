@@ -248,8 +248,11 @@ object CharWidth:
     * substring: the single-printable-ASCII early-out covers the overwhelmingly common cell, and everything else goes
     * straight to the allocation-free cluster measurement. Behaviour on multi-cluster input is unspecified — it measures
     * the first cluster's rules against the whole string. Callers that hold arbitrary text must use [[of]].
+    *
+    * `private[tui]` rather than `private[core]` so the terminal's frame encoder can measure a one-code-unit cell symbol
+    * — always exactly one cluster — without the iterator chain [[of]] builds for non-ASCII text.
     */
-  private[core] def ofCluster(cluster: String): Int =
+  private[tui] def ofCluster(cluster: String): Int =
     // 0x20-0x7E is exactly one column and covers no combining mark, no East Asian W/F, and no control character
     if cluster.length == 1 && cluster.charAt(0) >= FirstPrintableAscii && cluster.charAt(0) <= LastPrintableAscii then 1
     else clusterWidth(cluster, WidthMode.Narrow)

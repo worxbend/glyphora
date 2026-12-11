@@ -171,10 +171,11 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
     * "b" arrived, so "b" and every later changed cell of the row landed one column left of where the buffer says it is.
     *
     * The continuation test comes first, and it is the only test a wide cell pays for: it is a plain read of the
-    * buffer's bookkeeping, while `CharWidth.of` walks the symbol's grapheme clusters and copies the non-ASCII tail into
-    * a fresh string per cluster — per cell, per frame, on the render hot path. The reorder answers every cell
-    * identically because a zero-width cell can never own a continuation: the buffer reserves the column to a grapheme's
-    * right only when the grapheme is two columns wide, so `isContinuation(x + 1, y)` already implies a non-zero width.
+    * buffer's bookkeeping, while `CharWidth.of` (reached through [[symbolWidth]] for a multi-unit symbol) walks the
+    * symbol's grapheme clusters and copies the non-ASCII tail into a fresh string per cluster — per cell, per frame, on
+    * the render hot path. The reorder answers every cell identically because a zero-width cell can never own a
+    * continuation: the buffer reserves the column to a grapheme's right only when the grapheme is two columns wide, so
+    * `isContinuation(x + 1, y)` already implies a non-zero width.
     *
     * The width question is asked of the symbol only to separate "no advance" from "some advance"; the size of a
     * non-zero advance still comes from the buffer, never from re-measuring, for the reason below. An empty symbol is
@@ -193,8 +194,17 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
   private[terminal] def advanceOf(next: Buffer, x: Int, y: Int, cell: Cell): Int =
     if next.isContinuation(x + 1, y) then 2
     else if cell.symbol.isEmpty then 1
-    else if CharWidth.of(cell.symbol) == 0 then 0
+    else if symbolWidth(cell.symbol) == 0 then 0
     else 1
+
+  /** Width of a cell symbol, without building a cluster iterator when the symbol is one UTF-16 code unit.
+    *
+    * A one-unit symbol is always exactly one grapheme cluster, so the cluster measure and the whole-string measure
+    * agree there and the multi-cluster argument on [[advanceOf]] does not apply. Box-drawing borders, block elements,
+    * braille and spinner glyphs all take this path; anything longer still goes through `CharWidth.of`.
+    */
+  private def symbolWidth(symbol: String): Int =
+    if symbol.length == 1 then CharWidth.ofCluster(symbol) else CharWidth.of(symbol)
 
   /** `symbol`, or a single blank if it is empty or contains a C0 or C1 control code (`ESC` included).
     *
