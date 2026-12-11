@@ -421,8 +421,10 @@ final case class SplitPaneElement(
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]           =
     Some(
       keys {
-        case KeyEvent(KeyCode.Char('['), _) => onSplit(clampSplit(splitPercent - SplitStep))
-        case KeyEvent(KeyCode.Char(']'), _) => onSplit(clampSplit(splitPercent + SplitStep))
+        case event @ KeyEvent(KeyCode.Char('['), _) if isPlainTyping(event) =>
+          onSplit(clampSplit(splitPercent - SplitStep))
+        case event @ KeyEvent(KeyCode.Char(']'), _) if isPlainTyping(event) =>
+          onSplit(clampSplit(splitPercent + SplitStep))
       }
     )
 

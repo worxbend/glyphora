@@ -30,6 +30,11 @@ final case class KeyBinding(
   /** This binding under an id of its own choosing rather than its slugged description. */
   def withId(id: String): KeyBinding = copy(explicitId = Some(BindingId(id)))
 
+  /** This binding still dispatched, offered in the palette and listed by `Keymap.markdown`, but left out of status-bar
+    * hints and the help overlay — for a second key on an action whose first key is already advertised.
+    */
+  def unhinted: KeyBinding = copy(showInHints = false)
+
 /** Declares one binding from a key spec string: `"q"`, `"ctrl+s"`, `"shift+tab"`, `"esc"`, `"f2"`, `"up"`, `"+"`, or a
   * sequence of them — `"g g"`, `"ctrl+k ctrl+s"`, `"<leader> f"` (see [[KeySequence.parse]]). A malformed spec is a
   * programmer error and throws at construction (bindings are static app declarations).

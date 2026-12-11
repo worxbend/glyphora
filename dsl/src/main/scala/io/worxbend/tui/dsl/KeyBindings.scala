@@ -116,7 +116,10 @@ final class KeyBindings private (
         .get(bound.id)
         .fold(bound)(sequence => bound.copy(triggers = Seq(sequence.withLeader(leader.key)), label = sequence.spelling))
     )
-    KeyBindings.validate(new KeyBindings(rebound, modes, currentMode, pending))
+    KeyBindings
+      .collision(rebound, keymap)
+      .toLeft(())
+      .flatMap(_ => KeyBindings.validate(new KeyBindings(rebound, modes, currentMode, pending)))
 
   /** The bindings with `keep` true, everything else about this value unchanged. */
   private[dsl] def filter(keep: KeyBinding => Boolean): KeyBindings =
@@ -156,6 +159,28 @@ object KeyBindings:
     */
   private def checked(bindings: KeyBindings): KeyBindings =
     validate(bindings).fold(error => throw IllegalArgumentException(error.message), identity)
+
+  /** The first binding `keymap` moved onto a sequence that a binding with another id in the same scope also holds.
+    * Dispatch fires the first match, so such a pair would silently leave one action unreachable. Checked only on a
+    * rebind: two bindings sharing an id move together and so never collide with each other.
+    */
+  private def collision(rebound: Seq[KeyBinding], keymap: Map[BindingId, KeySequence]): Option[RebindError] =
+    val collisions = for
+      moved    <- rebound.iterator
+      if keymap.contains(moved.id)
+      other    <- rebound.iterator
+      if other.id != moved.id && sharesScope(moved, other)
+      sequence <- moved.triggers.iterator
+      if sequence.keys.nonEmpty && other.triggers.exists(_.keys == sequence.keys)
+    yield RebindError(
+      Seq(moved.id, other.id),
+      s"key binding collision: \"${sequence.spelling}\" is bound to both ${moved.description} and ${other.description}",
+    )
+    collisions.nextOption()
+
+  /** Whether `a` and `b` can be live at once: either is mode-less, or both belong to the same mode. */
+  private def sharesScope(a: KeyBinding, b: KeyBinding): Boolean =
+    a.mode.isEmpty || b.mode.isEmpty || a.mode == b.mode
 
   private def validate(bindings: KeyBindings): Either[RebindError, KeyBindings] =
     val scopes   = if bindings.modes.isEmpty then Seq(None) else bindings.modes.map(Some(_))

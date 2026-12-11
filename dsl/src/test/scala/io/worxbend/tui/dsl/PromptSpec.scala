@@ -110,6 +110,16 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     assert(key.awaitTermination())
     assert(two.get.contains(None))
 
+  test("multiSelect asking for more picks than it has options throws at the call"):
+    given PromptSession = Prompt.answers(Seq("alpha, beta"), _ => ())
+    val error           = intercept[IllegalArgumentException](Prompt.multiSelect("Many", Seq("alpha", "beta"), min = 3))
+    assert(error.getMessage.contains("needs at least 3 of 2 options"), error.getMessage)
+
+  test("number with min above max throws at the call"):
+    given PromptSession = Prompt.answers(Seq("7"), _ => ())
+    val error           = intercept[IllegalArgumentException](Prompt.number("Count", min = 10, max = 5))
+    assert(error.getMessage.contains("min 10 above max 5"), error.getMessage)
+
   test("multiSelect: Space ticks, Enter answers in list order"):
     val backend         = HeadlessBackend(Size(40, 8))
     val (pilot, result) = asking(backend)(Prompt.multiSelect("Langs", Seq("scala", "rust", "go")))

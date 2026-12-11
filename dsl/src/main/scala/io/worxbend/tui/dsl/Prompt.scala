@@ -93,7 +93,8 @@ object Prompt:
     )
 
   /** Any subset of `options`: Space ticks the one under the cursor, Enter answers with the ticked ones in list order.
-    * `preselected` starts ticked; `min` is the fewest the answer may hold.
+    * `preselected` starts ticked; `min` is the fewest the answer may hold. A `min` above `options.size` could never be
+    * met, so it is a programmer error and throws `IllegalArgumentException` at the call rather than hanging the prompt.
     */
   def multiSelect[A](
       label: String,
@@ -102,6 +103,7 @@ object Prompt:
       preselected: Seq[A] = Nil,
       min: Int = 0,
   )(using session: PromptSession): Option[Seq[A]] =
+    require(min <= options.size, s"multiSelect '$label' needs at least $min of ${options.size} options")
     val initial = preselected.map(options.indexOf).filter(_ >= 0).toSet
     single(
       session,
@@ -118,13 +120,16 @@ object Prompt:
       ),
     )
 
-  /** A whole number within `[min, max]`. An empty answer is `default`, when there is one. */
+  /** A whole number within `[min, max]`. An empty answer is `default`, when there is one. A `min` above `max` leaves no
+    * answer to give, so it is a programmer error and throws `IllegalArgumentException` at the call.
+    */
   def number(
       label: String,
       default: Option[Long] = None,
       min: Long = Long.MinValue,
       max: Long = Long.MaxValue,
   )(using session: PromptSession): Option[Long] =
+    require(min <= max, s"number '$label' has min $min above max $max")
     val parse: String => Either[String, Long] = raw =>
       raw.trim.toLongOption match
         case None => Left(Messages.active.filled(Messages.active.promptNotANumber, "input" -> raw))

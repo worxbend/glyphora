@@ -75,7 +75,7 @@ class AirSensorApp(
     binding("?", "help")(showHelp.update(!_)),
     binding("q", "quit")(quit()),
     // the same action on a second key, hidden from the status bar so the hint line does not say "quit" twice
-    binding("esc", "quit")(quit()).copy(showInHints = false),
+    binding("esc", "quit")(quit()).unhinted,
   )
 
   // ---- lifecycle -------------------------------------------------------------------------------

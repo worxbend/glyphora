@@ -19,9 +19,10 @@ def topBar(title: String, tabs: Seq[String] = Seq.empty, selectedTab: Int = 0, r
   parts += Element.text(title).styled(_ => theme.surface.bold).length(CharWidth.of(title))
   parts += Element.spacer(1)
   if tabs.nonEmpty then
-    val tabsWidth = tabs.map(CharWidth.of).sum + (tabs.size - 1) * 3 // " │ " between titles
+    // the tabs measure themselves, divider included, so the bar reserves exactly what they draw
+    val tabsNode = Element.tabs(tabs, selectedTab).styled(_ => theme.surface)
     parts += Element.spacer(2)
-    parts += Element.tabs(tabs, selectedTab).styled(_ => theme.surface).length(tabsWidth)
+    parts += tabsNode.length(tabsNode.intrinsicWidth(1).getOrElse(0))
   parts += Element.spacer
   if right.nonEmpty then
     parts += Element.text(right).styled(_ => theme.surface).length(CharWidth.of(right))

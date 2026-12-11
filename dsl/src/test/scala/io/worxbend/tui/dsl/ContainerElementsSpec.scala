@@ -51,6 +51,18 @@ final class ContainerElementsSpec extends AnyFunSuite with PilotFixture:
     assert(lines.head.startsWith("LL"))
     assert(lines.head.contains("RR"))
 
+  test("a focused splitPane lets a Ctrl+] chord bubble to the app binding"):
+    val backend = HeadlessBackend(Size(12, 3))
+    val split   = Signal(50)
+    var jumps   = 0
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+]", "jump") { jumps += 1 })
+      def view(using ReactiveScope, Theme): Element = splitPane(text("L").fill, text("R").fill, split)
+    val pilot   = startPilot(backend) { app.runWith(backend) }
+    pilot.waitForIdle().press("ctrl+]").waitForIdle()
+    assert(jumps == 1)
+    assert(split.peek == 50)
+
   test("a focused scrollView scrolls with the arrow keys end to end"):
     val backend = HeadlessBackend(Size(12, 3))
     val state   = ScrollViewState()

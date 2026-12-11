@@ -110,6 +110,10 @@ override def bindings =
 Collisions are checked per mode: `"d"` in insert mode does not collide with `"d d"` in
 normal mode.
 
+A second key for an action whose first key is already advertised can stay out of the
+status bar and the help overlay with `.unhinted` — `binding("esc", "quit")(quit()).unhinted`
+still fires, and the palette and `Keymap.markdown` still list it.
+
 ## User keymaps
 
 Every binding has a `BindingId`. Unless it names one with `.withId("…")`, the id is its
@@ -133,6 +137,10 @@ as in `ctrl+#`, it is the key already. `none` unbinds an application or framewor
 binding. Framework ids use the reserved `framework.` namespace: `quit = ctrl+q`
 changes only an application command, while `framework.quit = ctrl+q` changes the
 framework's Ctrl+C action. Explicit app ids may not start with `framework.`.
+
+A rebind that moves a binding onto a key another binding in the same mode still holds
+is rejected too, naming both: dispatch fires the first match, so one of the two would
+silently stop working. Swapping two bindings' keys in one file is fine.
 
 For an end-user file, validate against the declarations and use the non-throwing
 `rebindEither` path, retaining the defaults on failure:

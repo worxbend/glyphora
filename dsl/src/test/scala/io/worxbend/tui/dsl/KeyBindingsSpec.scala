@@ -36,10 +36,18 @@ final class KeyBindingsSpec extends AnyFunSuite:
   test("hints expose labels and descriptions in declaration order"):
     val bindings = KeyBindings(
       binding("q", "quit")(()),
-      binding("?", "help")(()).copy(showInHints = false),
+      binding("?", "help")(()).unhinted,
       binding("ctrl+s", "save")(()),
     )
     assert(bindings.hints == Seq("q" -> "quit", "ctrl+s" -> "save"))
+
+  test("an unhinted binding leaves the hints and help but still fires"):
+    var helps    = 0
+    val bindings = KeyBindings(binding("q", "quit")(()), binding("?", "help")(helps += 1).unhinted)
+    assert(bindings.hints == Seq("q" -> "quit"))
+    assert(bindings.helpSections.flatMap(_.hints).map(_.description) == Seq("quit"))
+    assert(bindings.handle(Key.char('?')))
+    assert(helps == 1)
 
   /** A vim-flavoured app wants `j` and `down` to mean one command. Declaring the action twice would fire correctly but
     * advertise the command twice — two hints, two help rows, two palette entries — so one binding carries both keys.

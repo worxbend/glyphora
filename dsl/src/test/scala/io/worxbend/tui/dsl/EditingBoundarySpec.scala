@@ -1,7 +1,8 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
+import io.worxbend.tui.testsupport.BufferAssertions.{renderedInto, trimmedLines}
 import org.scalatest.funsuite.AnyFunSuite
 
 final class EditingBoundarySpec extends AnyFunSuite with PilotFixture:
@@ -79,6 +80,12 @@ final class EditingBoundarySpec extends AnyFunSuite with PilotFixture:
     assert(key(KeyEvent(KeyCode.Char('d'), KeyModifiers.Alt)))
     assert(state.value.isEmpty)
     assert(state.kills.size == 0)
+
+  test("autocomplete writes nothing into a zero-height area"):
+    val state  = AutocompleteState()
+    state.input.insert("alpha")
+    val buffer = renderedInto(autocomplete(Seq("alpha"), state).widget, Rect(0, 1, 10, 0), 10, 3)
+    assert(trimmedLines(buffer) == Seq("", "", ""))
 
   test("autocomplete shares selection, word kills, undo and cursor keys"):
     val state = AutocompleteState()

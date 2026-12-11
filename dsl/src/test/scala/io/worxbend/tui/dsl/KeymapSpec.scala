@@ -67,6 +67,20 @@ final class KeymapSpec extends AnyFunSuite with PilotFixture:
   test("a rebind that creates a prefix collision is rejected"):
     assertThrows[IllegalArgumentException](declared(()).rebind(Map(BindingId("save") -> keyseq"g")))
 
+  private val quitAndSave: KeyBindings = KeyBindings(binding("ctrl+q", "quit")(()), binding("ctrl+s", "save")(()))
+
+  test("a keymap that moves a binding onto a key another binding holds is rejected on its line"):
+    val result = Keymap.validate("save = ctrl+q\n", quitAndSave, FrameworkKeys.default)
+    assert(result.left.exists(_.line == 1), result)
+
+  test("a keymap that swaps two bindings' keys validates"):
+    val result = Keymap.validate("save = ctrl+q\nquit = ctrl+s\n", quitAndSave, FrameworkKeys.default)
+    assert(result.isRight, result)
+
+  test("rebinding an id two bindings share moves both without a collision"):
+    val shared = KeyBindings(binding("q", "quit")(()), binding("esc", "quit")(()))
+    assert(shared.rebindEither(Map(BindingId("quit") -> keyseq"ctrl+q")).isRight)
+
   test("framework keys are ids too: a keymap moves focus traversal and quit"):
     val keys = FrameworkKeys.default.rebind(
       Keymap.parse("framework.focus-next = ctrl+n\nframework.quit = ctrl+q\n").toOption.get

@@ -309,7 +309,7 @@ firing into a loop nobody drains.
     binding("-", "faster")(rescale(_ / 2L)),
     binding("q", "quit")(quit()),
     // the same action on a second key, hidden so the hint line does not say "quit" twice
-    binding("esc", "quit")(quit()).copy(showInHints = false),
+    binding("esc", "quit")(quit()).unhinted,
   )
 
   private def rescale(adjust: FiniteDuration => FiniteDuration): Unit =
