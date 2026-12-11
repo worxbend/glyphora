@@ -200,8 +200,9 @@ private val prefs = persisted(configDir.resolve("prefs.txt"), Prefs("dark", side
 ```
 
 The file format comes from the `Codec` for the value's type. One is derived for any
-case class, enum or sealed hierarchy built from `String`, `Int`, `Long`, `Double`,
-`Boolean`, `Option`, `Seq`, `List`, `Vector` and `Set`; a type the derivation cannot see
+case class, enum or sealed hierarchy built from `String`, `Char`, `Byte`, `Short`, `Int`,
+`Long`, `Float`, `Double`, `BigInt`, `BigDecimal`, `Boolean`, `Option`, `Seq`, `List`,
+`Vector`, `Set` and `Map`; a type the derivation cannot see
 through is taught with one line next to it — `given Codec[Email] = Codec.atom[Email](_.value, Email.parse)` —
 and a hand-written given always wins over the derivation. The text is a compact
 length-prefixed form made for round-tripping, not for editing by hand or for exchange,

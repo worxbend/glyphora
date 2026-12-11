@@ -86,4 +86,46 @@ final class CodecSpec extends AnyFunSuite:
     val codec       = deriveCodec[Holder]
     assert(codec.decode(codec.encode(Holder(Id("abc")))) == Right(Holder(Id("ABC"))))
 
+  test("i9-16 the numeric and character primitives Pretty covers round-trip"):
+    def roundTrips[A](values: A*)(using codec: Codec[A]): Unit =
+      values.foreach(value => assert(codec.decode(codec.encode(value)) == Right(value), value))
+    roundTrips[Float](0.0f, -1.5f, Float.MaxValue, Float.MinPositiveValue)
+    roundTrips[Short](Short.MinValue, 0, Short.MaxValue)
+    roundTrips[Byte](Byte.MinValue, 0, Byte.MaxValue)
+    roundTrips[Char]('a', ':', '設', ' ')
+    roundTrips[BigInt](BigInt(0), BigInt("-123456789012345678901234567890"))
+    roundTrips[BigDecimal](
+      BigDecimal("0.1"),
+      BigDecimal("1.234567890123456789012345678901234567890123"),
+      BigDecimal("-1.23E+400"),
+      BigDecimal("12345678901234567890.000"),
+    )
+
+  test("i9-16 a primitive outside its range or spelling is a Left naming the text"):
+    val string = summon[Codec[String]]
+    assert(summon[Codec[Byte]].decode(string.encode("128")).left.exists(_.contains("128")))
+    assert(summon[Codec[Short]].decode(string.encode("40000")).left.exists(_.contains("40000")))
+    assert(summon[Codec[Char]].decode(string.encode("ab")).left.exists(_.contains("ab")))
+    assert(summon[Codec[Char]].decode(string.encode("")).isLeft)
+    assert(summon[Codec[BigInt]].decode(string.encode("1.5")).left.exists(_.contains("1.5")))
+    assert(summon[Codec[BigDecimal]].decode(string.encode("abc")).left.exists(_.contains("abc")))
+
+  test("i9-16 a Map round-trips, including keys and values that hold the framing characters"):
+    val codec = summon[Codec[Map[String, Int]]]
+    Seq(Map.empty[String, Int], Map("a:b" -> 1, "" -> -2, "3:x" -> Int.MaxValue)).foreach { value =>
+      assert(codec.decode(codec.encode(value)) == Right(value))
+    }
+
+  test("i9-16 a case class with Map and BigDecimal fields derives a codec"):
+    final case class Prefs(widths: Map[String, Int], budget: BigDecimal)
+    val codec = summon[Codec[Prefs]]
+    val value = Prefs(Map("name" -> 20, "size" -> 8), BigDecimal("19.99"))
+    assert(codec.decode(codec.encode(value)) == Right(value))
+
+  test("i9-16 a truncated Map or an oversized Map size is a Left, never a throw"):
+    val codec   = summon[Codec[Map[String, Int]]]
+    val encoded = codec.encode(Map("a" -> 1, "b" -> 2))
+    assert(codec.decode(encoded.dropRight(2)).isLeft)
+    assert(codec.decode("10:2000000000").isLeft)
+
 final case class Id(raw: String)

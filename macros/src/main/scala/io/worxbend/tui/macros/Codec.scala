@@ -26,17 +26,18 @@ import scala.util.control.NonFatal
   * `tui-runtime` treats as "start from the initial value". The tag is written once, at the top: a nested value carries
   * none.
   *
-  * Instances for the primitives, `Option` and the immutable collections are in the companion, and so is
-  * [[Codec.derived]], which hands any case class, enum or sealed hierarchy the codec [[deriveCodec]] builds — so a
-  * `Codec[Settings]` is summoned without a declaration, nested types included. A type of your own that is none of
-  * those, or that wants a different text form, joins by declaring a `given Codec[YourType]` next to it, usually through
-  * [[Codec.atom]]; a given in lexical scope wins over the derivation.
+  * Instances for the primitives (`BigInt` and `BigDecimal` included), `Option`, the immutable collections and `Map` are
+  * in the companion, and so is [[Codec.derived]], which hands any case class, enum or sealed hierarchy the codec
+  * [[deriveCodec]] builds — so a `Codec[Settings]` is summoned without a declaration, nested types included. A type of
+  * your own that is none of those, or that wants a different text form, joins by declaring a `given Codec[YourType]`
+  * next to it, usually through [[Codec.atom]]; a given in lexical scope wins over the derivation.
   *
   * Pure and thread-agnostic: `write` and `read` touch only their arguments, so an instance may be shared and called
   * from any thread — a persisted signal encodes on the render thread and writes the text on a worker.
   */
 @implicitNotFound(
-  "no Codec is defined for ${A}. String, Int, Long, Double, Boolean, Option, Seq, List, Vector and Set of those, and " +
+  "no Codec is defined for ${A}. String, Char, Byte, Short, Int, Long, Float, Double, BigInt, BigDecimal, Boolean, " +
+    "Option, Seq, List, Vector, Set and Map of those, and " +
     "any case class, enum or sealed hierarchy over them, are supported out of the box; declare a `given Codec[${A}]` " +
     "through Codec.atom next to your own type to teach the derivation about it."
 )
@@ -189,6 +190,25 @@ object Codec:
   given long: Codec[Long]       = parsed("a whole number")(_.toLongOption)
   given double: Codec[Double]   = parsed("a number")(_.toDoubleOption)
   given boolean: Codec[Boolean] = parsed("true/false")(_.toBooleanOption)
+  given byte: Codec[Byte]       = parsed("a whole number from -128 to 127")(_.toByteOption)
+  given short: Codec[Short]     = parsed("a whole number from -32768 to 32767")(_.toShortOption)
+  given float: Codec[Float]     = parsed("a number")(_.toFloatOption)
+  given bigInt: Codec[BigInt]   = parsed("a whole number")(raw => decimal(BigInt(raw)))
+
+  given bigDecimal: Codec[BigDecimal] = parsed("a number")(raw => decimal(BigDecimal(raw)))
+
+  // A `Char` is one UTF-16 unit, and the atom frame counts UTF-16 units too, so `length` here is wire framing, not
+  // display width.
+  given char: Codec[Char] =
+    atom[Char](
+      _.toString,
+      raw => if raw.length == 1 then Right(raw.charAt(0)) else Left(s"'$raw' is not one character"),
+    )
+
+  // `BigInt`/`BigDecimal` have no `toXOption`; their parsers signal bad text only by throwing this.
+  private def decimal[A](parse: => A): Option[A] =
+    try Some(parse)
+    catch case _: NumberFormatException => None
 
   given option[A](using inner: Codec[A]): Codec[Option[A]] =
     new Codec[Option[A]]:
@@ -229,6 +249,18 @@ object Codec:
   given list[A](using inner: Codec[A]): Codec[List[A]]     = collection(inner, _.toList)
   given vector[A](using inner: Codec[A]): Codec[Vector[A]] = collection(inner, identity)
   given set[A](using inner: Codec[A]): Codec[Set[A]]       = collection(inner, _.toSet)
+
+  /** A `Map` is a collection of key/value pairs: its size, then each key followed by its value. */
+  given map[K, V](using key: Codec[K], value: Codec[V]): Codec[Map[K, V]] =
+    collection[(K, V), Map[K, V]](pair(key, value), _.toMap)
+
+  private def pair[K, V](key: Codec[K], value: Codec[V]): Codec[(K, V)] =
+    new Codec[(K, V)]:
+      def write(entry: (K, V), out: StringBuilder): Unit =
+        key.write(entry._1, out)
+        value.write(entry._2, out)
+      def read(in: Codec.Reader): Either[String, (K, V)] =
+        key.read(in).flatMap(k => value.read(in).map(k -> _))
 
   /** [[deriveCodec]] as a given, so a case class, enum or sealed hierarchy needs no declaration to be persisted and the
     * derivation reaches nested types through the ordinary `Codec[Seq[Inner]]` search. The hand-written instances above
