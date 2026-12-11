@@ -23,6 +23,7 @@ trait ProcessSource:
   /** Shown in the header, so a reader can tell live data from the fallback at a glance. */
   def name: String
 
+  /** The current process list; throws rather than returning an empty or partial list when it cannot be read. */
   def sample(): Seq[ProcessInfo]
 
 object ProcessSource:
@@ -86,9 +87,15 @@ object PsProcessSource:
       }
     val lines  =
       try Using.resource(scala.io.Source.fromInputStream(process.getInputStream, "UTF-8"))(_.getLines().toVector)
-      catch case _: IOException if killed.get => Vector.empty
-    if !process.waitFor(timeout, unit) then
+      catch
+        case _: IOException if killed.get => Vector.empty
+    // A timed-out or failed `ps` is a failed sample, not an empty or partial table: throwing lets `Async.runCatching`
+    // report it, where returning the rows read so far would blank the screen and call it "0 processes".
+    if killed.get || !process.waitFor(timeout, unit) then
       val _ = process.destroyForcibly()
+      throw IOException(s"ps did not finish within $timeout ${unit.toString.toLowerCase}")
+    val status = process.exitValue()
+    if status != 0 then throw IOException(s"ps exited with status $status")
     lines.flatMap(parse)
 
   /** `"  1842 worxbend   28.4  1.9 firefox"` — the limit of 5 keeps a command containing spaces in one piece. */

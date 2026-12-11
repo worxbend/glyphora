@@ -104,14 +104,26 @@ object StyledGoldens:
         case Nil                                         => current
         case "0" :: rest                                 => loop(rest, Style.Default)
         case ("38" | "48") :: "5" :: index :: rest       =>
-          loop(rest, withColor(current, remaining.head, Color.Indexed(index.toInt)))
+          loop(rest, withColorIfParsed(current, remaining.head, indexedColor(index)))
         case ("38" | "48") :: "2" :: r :: g :: b :: rest =>
-          loop(rest, withColor(current, remaining.head, Color.Rgb(r.toInt, g.toInt, b.toInt)))
+          loop(rest, withColorIfParsed(current, remaining.head, rgbColor(r, g, b)))
         case code :: rest                                => loop(rest, applySimple(current, code))
     loop(parts.filter(_.nonEmpty), style)
 
-  private def withColor(style: Style, selector: String, color: Color): Style =
-    if selector == "38" then style.withFg(color) else style.withBg(color)
+  /** A selector whose numbers do not parse is skipped whole, so a mangled fixture fails as a mismatch rather than as a
+    * `NumberFormatException` that hides the report.
+    */
+  private def withColorIfParsed(style: Style, selector: String, color: Option[Color]): Style =
+    color.fold(style)(parsed => if selector == "38" then style.withFg(parsed) else style.withBg(parsed))
+
+  private def indexedColor(index: String): Option[Color] = index.toIntOption.map(Color.Indexed(_))
+
+  private def rgbColor(r: String, g: String, b: String): Option[Color] =
+    for
+      red   <- r.toIntOption
+      green <- g.toIntOption
+      blue  <- b.toIntOption
+    yield Color.Rgb(red, green, blue)
 
   /** One parameter that stands alone: a text attribute, a named colour, a reset, or a colon-parameterised underline. */
   private def applySimple(style: Style, code: String): Style =
@@ -132,11 +144,11 @@ object StyledGoldens:
           case Some(n) if n >= 100 && n <= 107 => style.withBg(Named(8 + n - 100))
           case _                               => style
 
-  /** `58:5:n` and `58:2::r:g:b`, the two underline-colour forms the exporter writes. */
+  /** `58:5:n` and `58:2::r:g:b`, the two underline-colour forms the exporter writes; a malformed number is `Reset`. */
   private def underlineColor(code: String): Color =
     code.split(":", -1).toList match
-      case "58" :: "5" :: index :: Nil            => Color.Indexed(index.toInt)
-      case "58" :: "2" :: _ :: r :: g :: b :: Nil => Color.Rgb(r.toInt, g.toInt, b.toInt)
+      case "58" :: "5" :: index :: Nil            => indexedColor(index).getOrElse(Color.Reset)
+      case "58" :: "2" :: _ :: r :: g :: b :: Nil => rgbColor(r, g, b).getOrElse(Color.Reset)
       case _                                      => Color.Reset
 
   /** SGR 1–9 in order, so code `n` is `ModifierFlags(n - 1)`. */

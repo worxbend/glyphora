@@ -23,6 +23,21 @@ final class StyledGoldensSpec extends AnyFunSuite:
     val source = styledFrame("ab")
     assert(StyledGoldens.parseAnsi(BufferExport.ansi(source)) == source)
 
+  test("a colour selector with a non-numeric index is skipped whole, leaving the default style"):
+    val expected = Buffer(Rect(0, 0, 2, 1))
+    expected.setString(0, 0, "ab", Style.Default)
+    assert(StyledGoldens.parseAnsi("\u001b[38;5;xmab") == expected)
+
+  test("an RGB colour selector with a non-numeric channel is skipped whole, leaving the default style"):
+    val expected = Buffer(Rect(0, 0, 2, 1))
+    expected.setString(0, 0, "ab", Style.Default)
+    assert(StyledGoldens.parseAnsi("\u001b[48;2;1;x;3mab") == expected)
+
+  test("an underline colour with a non-numeric index parses as the reset colour"):
+    val expected = Buffer(Rect(0, 0, 2, 1))
+    expected.setString(0, 0, "ab", Style.Default.withUnderlineColor(Color.Reset))
+    assert(StyledGoldens.parseAnsi("\u001b[58:5:xmab") == expected)
+
   test("a frame matches the styled fixture recorded from it"):
     val source = styledFrame("ab")
     TempWorkspace.withWorkspace("glyphora-styled") { directory =>
