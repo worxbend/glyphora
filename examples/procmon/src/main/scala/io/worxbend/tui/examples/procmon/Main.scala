@@ -4,6 +4,7 @@ import io.worxbend.tui.dsl.*
 
 import java.util.Locale
 import scala.concurrent.duration.DurationInt
+import scala.util.control.NonFatal
 
 /** procmon: a `top`-like live process monitor — a sortable, filterable `DataTable` whose rows are thrown away and
   * rebuilt every couple of seconds while the user is still looking at them.
@@ -92,19 +93,38 @@ class ProcmonApp(val source: ProcessSource = ProcessSource.detect()) extends Tui
       refresh()
     ticksUntilRefresh -= 1
 
+  /** Whether a sample is running. Read and written only on the render thread, so a plain `var` is enough. */
+  private var isSampling: Boolean = false
+
+  /** Starts one sample unless one is already running. `Async.runCatching` has no cancellation handle, so not starting
+    * the next one is the only defence against a held `r` or a `ps` slower than the tick piling up overlapping samples
+    * that land out of order and step the table back in time.
+    */
   private def refresh(): Unit =
+    if !isSampling then
+      isSampling = true
+      try startSample()
+      catch
+        case NonFatal(error) =>
+          // admission overload throws synchronously and never reaches the callback that would clear the flag
+          isSampling = false
+          throw error
+
+  private def startSample(): Unit =
     // `sample()` shells out to `ps`, which costs tens of milliseconds — far too long to spend on the render thread,
     // because that is also the thread drawing frames. `Async.runCatching` runs it on a worker and delivers the result
     // back on the render thread, which is the only place a `Signal` may be written.
-    Async.runCatching(source.sample()) {
-      case Right(sampled) =>
-        processes.set(sampled.toVector)
-        sampleCount.update(_ + 1)
-      // The new immutable row source automatically refreshes the table cache, even at the same row count.
-      case Left(error)    =>
-        // A bare `IOException()` or an NPE carries a null message; the type name is the most the toast can say.
-        val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
-        notify(s"sample failed: $reason", NoticeLevel.Warning)
+    Async.runCatching(source.sample()) { outcome =>
+      isSampling = false
+      outcome match
+        case Right(sampled) =>
+          processes.set(sampled.toVector)
+          sampleCount.update(_ + 1)
+        // The new immutable row source automatically refreshes the table cache, even at the same row count.
+        case Left(error)    =>
+          // A bare `IOException()` or an NPE carries a null message; the type name is the most the toast can say.
+          val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+          notify(s"sample failed: $reason", NoticeLevel.Warning)
     }
 
   // ---- keys ----

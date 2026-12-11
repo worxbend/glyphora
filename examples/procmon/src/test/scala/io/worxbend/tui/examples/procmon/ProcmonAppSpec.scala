@@ -8,6 +8,9 @@ import io.worxbend.tui.widgets.{ColumnSort, KeyedRow, SortDirection}
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+
 import scala.concurrent.duration.DurationInt
 
 final class ProcmonAppSpec extends AnyFunSuite:
@@ -247,6 +250,29 @@ final class ProcmonAppSpec extends AnyFunSuite:
     Pilot.using(backend) { app.runWith(backend) } { pilot =>
       pilot.waitUntil("the failure toast to appear", 10.seconds)(pilot.screenText.contains("sample failed"))
       assert(pilot.screenText.contains("sample failed: IOException"), pilot.screenText)
+      pilot.press("q")
+      assert(pilot.awaitTermination())
+    }
+
+  test("a refresh requested while a sample is still running starts no second sample"):
+    val release = CountDownLatch(1)
+    val calls   = AtomicInteger(0)
+    val slow    = new ProcessSource:
+      def name: String               = "slow"
+      def sample(): Seq[ProcessInfo] =
+        val _ = calls.incrementAndGet()
+        val _ = release.await(10, TimeUnit.SECONDS)
+        Seq(ProcessInfo(1, "root", 0.0, 0.0, "init"))
+    val backend = HeadlessBackend(Size(96, 24))
+    val app     = ProcmonApp(slow)
+    Pilot.using(backend) { app.runWith(backend) } { pilot =>
+      pilot.waitUntil("the first tick to start a sample", 10.seconds)(calls.get == 1)
+      pilot.press("r", "r", "r").waitForIdle()
+      assert(calls.get == 1, "a refresh while one is in flight must not start another `ps`")
+      release.countDown()
+      pilot.waitUntil("the in-flight sample to land", 10.seconds)(app.sampleCount.peek == 1)
+      pilot.waitForIdle()
+      assert(app.sampleCount.peek == 1)
       pilot.press("q")
       assert(pilot.awaitTermination())
     }
