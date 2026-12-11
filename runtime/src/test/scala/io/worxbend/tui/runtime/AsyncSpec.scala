@@ -93,19 +93,25 @@ final class AsyncSpec extends AnyFunSuite:
     assert(!reportedOn.get().exists(_.startsWith("glyphora-async")))
 
   test("after fires once on the render thread"):
-    val fired = new AtomicInteger(0)
+    val fired   = new AtomicInteger(0)
     Async.after(20.millis)(fired.incrementAndGet())
     pumpUntil(2000)(fired.get() > 0)
-    Thread.sleep(60)
-    RenderThread.drainPending()
+    // a later control timer firing proves the scheduler ran well past the first one's due time
+    val control = new AtomicInteger(0)
+    Async.after(60.millis)(control.incrementAndGet())
+    pumpUntil(2000)(control.get() > 0)
+    assert(control.get() == 1)
     assert(fired.get() == 1)
 
   test("after can be canceled before it fires"):
-    val fired  = new AtomicInteger(0)
-    val handle = Async.after(500.millis)(fired.incrementAndGet())
+    val fired   = new AtomicInteger(0)
+    val handle  = Async.after(20.millis)(fired.incrementAndGet())
     handle.cancel()
-    Thread.sleep(120)
-    RenderThread.drainPending()
+    // the control timer is due after the cancelled one, so its firing proves the cancelled one's moment has passed
+    val control = new AtomicInteger(0)
+    Async.after(60.millis)(control.incrementAndGet())
+    pumpUntil(2000)(control.get() > 0)
+    assert(control.get() == 1)
     assert(fired.get() == 0)
 
   test("every ticks repeatedly until canceled"):

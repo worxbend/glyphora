@@ -11,7 +11,9 @@ import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration}
 final class Stopwatch(initial: FiniteDuration = Duration.Zero) extends TickDriven:
   private var elapsedNanos: Long = clampedNanos(initial.toNanos)
 
-  protected def advance(deltaNanos: Long): Unit = elapsedNanos += deltaNanos
+  // Saturates at `Long.MaxValue` rather than wrapping negative: both operands are non-negative, so the guard is exact.
+  protected def advance(deltaNanos: Long): Unit =
+    elapsedNanos = if deltaNanos > Long.MaxValue - elapsedNanos then Long.MaxValue else elapsedNanos + deltaNanos
 
   def reset(): Unit =
     elapsedNanos = 0L

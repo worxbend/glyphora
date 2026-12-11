@@ -132,6 +132,27 @@ final class PersistedSpec extends AnyFunSuite:
       assert(Files.readString(path) == "written|2")
     }
 
+  test("i4-3 a throwing encode does not stop later subscribers and is reported by the next write"):
+    withTempDir { dir =>
+      val path                                    = dir.resolve("state.txt")
+      def fragileEncode(v: (String, Int)): String =
+        if v._2 == 1 then throw IllegalStateException("enc") else encode(v)
+      val signal                                  = Persisted.signal(path, "fresh" -> 0)(fragileEncode, decode)
+      val derived                                 = Computed(signal.get._2)
+      assert(derived.peek == 0)
+      signal.set("x" -> 1)
+      assert(derived.peek == 1)
+      signal.set("y" -> 2)
+      var reported                                = false
+      val deadline                                = System.nanoTime() + 3_000_000_000L
+      while !(reported && Files.isRegularFile(path)) && System.nanoTime() < deadline do
+        try RenderThread.drainPending()
+        catch case error: IllegalStateException if error.getMessage == "enc" => reported = true
+        Thread.sleep(2)
+      assert(reported, "the encode failure must be reported once the writer runs again, not swallowed")
+      assert(Files.readString(path) == "y|2")
+    }
+
   test("i3-9 an exit-time flush writes a value still pending on disk, synchronously"):
     withTempDir { dir =>
       val path   = dir.resolve("state.txt")

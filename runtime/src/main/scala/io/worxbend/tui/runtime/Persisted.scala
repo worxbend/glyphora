@@ -31,7 +31,9 @@ import scala.util.control.NonFatal
   * when the app exits — and the signal keeps its in-memory value regardless. A drain reports its first write failure,
   * attempts newer pending values, and releases its gate so later changes can recover; it does not retain an unbounded
   * list of failures during a burst. A write the async owner refuses at admission (its callback capacity is full) never
-  * throws out of `set`: the value stays pending, the next change retries it, and that drain reports the refusal.
+  * throws out of `set`: the value stays pending, the next change retries it, and that drain reports the refusal. An
+  * `encode` that throws is treated the same way: `set` completes, nothing is written for that value, and the next
+  * write's drain reports the error.
   *
   * Ownership and threads: the render-thread rules of `Signal` are unchanged; `set` is a render-thread call. The encoded
   * text is produced on the render thread at change time, so `encode` sees a consistent value, and only the finished
@@ -58,7 +60,10 @@ object Persisted:
     val writer = new Writer(path)
     PendingWrites.register(writer)
     value.subscribe(new Subscriber:
-      def markStale(): Unit = writer.schedule(encode(value.peek)))
+      // `encode` is caller code; a throw here would escape `set` and silence every later subscriber
+      def markStale(): Unit =
+        try writer.schedule(encode(value.peek))
+        catch case NonFatal(error) => writer.retain(error))
     value
 
   /** The most the exit hook waits for every persisted signal's writes together: 2 seconds. */
@@ -103,8 +108,8 @@ object Persisted:
     catch case NonFatal(_) => None
 
   /** Single-flight, latest-wins file writer. `pending` holds the newest text not yet on disk; `inFlight` is whether a
-    * worker is currently draining it; `refused` is an admission failure not yet reported. All are atomics because
-    * `schedule` runs on the render thread and `drain` on a worker.
+    * worker is currently draining it; `refused` is an admission or encode failure not yet reported. All are atomics
+    * because `schedule` runs on the render thread and `drain` on a worker.
     */
   private final class Writer(path: Path):
     private val pending  = AtomicReference(Option.empty[String])
@@ -123,6 +128,12 @@ object Persisted:
           case NonFatal(error) =>
             inFlight.set(false)
             val _ = refused.compareAndSet(None, Some(error))
+
+    /** Keeps `error` (an `encode` throw) for the next drain to report, as a refusal is kept. Only the first unreported
+      * error is retained, so a burst of failures holds one.
+      */
+    def retain(error: Throwable): Unit =
+      val _ = refused.compareAndSet(None, Some(error))
 
     /** Waits until no worker drains this writer or `deadlineNanos` passes, then claims the gate and writes the pending
       * value on the calling thread. Gives up, writing nothing, if the deadline passes first. Exit-time only: a failure
