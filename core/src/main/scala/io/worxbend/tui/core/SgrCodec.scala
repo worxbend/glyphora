@@ -21,9 +21,9 @@ private[tui] object SgrCodec:
     if colors.emitsColor then
       effective.fg.foreach(color => appendParam(codes, foregroundCode(colors.downsample(color))))
       effective.bg.foreach(color => appendParam(codes, backgroundCode(colors.downsample(color))))
-    ModifierCodes.foreach((flag, code) => if style.modifiers.hasAny(flag) then appendParam(codes, code))
+    ModifierCodes.foreach((flag, code) => if effective.modifiers.hasAny(flag) then appendParam(codes, code))
     // the styled-underline selector is a text attribute (kept without colour); the underline color is a color (dropped)
-    underlineStyleCode(style.underlineStyle).foreach(code => appendParam(codes, code))
+    underlineStyleCode(effective.underlineStyle).foreach(code => appendParam(codes, code))
     if colors.emitsColor then
       effective.underlineColor.foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
     codes.append('m').result()

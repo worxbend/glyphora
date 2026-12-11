@@ -287,19 +287,22 @@ object MarkupLiteral:
   /** A tag word that is not a bare attribute: a styled underline, `fg=`/`bg=`/`link=`, or a foreground colour. */
   private def keyedAttribute(word: String, lower: String): Either[String, Attribute] =
     lower match
-      case "underline=double"             => Right(Attribute.Literal(Style.Default.doubleUnderline))
-      case "underline=curly"              => Right(Attribute.Literal(Style.Default.curlyUnderline))
-      case "underline=dotted"             => Right(Attribute.Literal(Style.Default.dottedUnderline))
-      case "underline=dashed"             => Right(Attribute.Literal(Style.Default.dashedUnderline))
-      case _ if lower.startsWith("fg=")   =>
+      case _ if lower.startsWith("underline=") =>
+        // `straight` stays out of the markup vocabulary: a plain underline is already the bare `underline` word
+        StyleSyntax
+          .underline(s"${lower.drop(10)}-underline")
+          .filter(_ != UnderlineStyle.Straight)
+          .map(u => Attribute.Literal(Style.Default.withUnderlineStyle(u)))
+          .toRight(s"'$word' is not a style: expected $Vocabulary")
+      case _ if lower.startsWith("fg=")        =>
         parseColor(word.drop(3)).map(c => Attribute.Literal(Style.fg(c)))
-      case _ if lower.startsWith("bg=")   =>
+      case _ if lower.startsWith("bg=")        =>
         parseColor(word.drop(3)).map(c => Attribute.Literal(Style.bg(c)))
-      case _ if lower.startsWith("link=") =>
+      case _ if lower.startsWith("link=")      =>
         val url = word.drop(5)
         if url.isEmpty then Left("link= needs a URL, as in [link=https://example.com] or [link=$url]")
         else Right(Attribute.Literal(Style.Default.withLink(url)))
-      case _                              =>
+      case _                                   =>
         parseColor(word).map(c => Attribute.Literal(Style.fg(c)))
 
   /** A colour word: `ansi(n)` for a palette index, or anything [[Color.parse]] reads. */

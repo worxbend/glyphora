@@ -228,9 +228,8 @@ final class Layout private (
     if parts <= 0 then IndexedSeq.empty
     else
       val base  = total / parts
-      // all keys equal, so [[LayoutSolver.distributeRemainder]] falls back to index order: the earliest slots get the spare cells
-      val extra = LayoutSolver.distributeRemainder(total % parts, IndexedSeq.fill(parts)(0.0))
-      (0 until parts).map(i => base + extra(i)).toIndexedSeq
+      val extra = total % parts
+      IndexedSeq.tabulate(parts)(i => if i < extra then base + 1 else base)
 
   private def addSpacing(gaps: IndexedSeq[Int]): IndexedSeq[Int] = gaps.map(_ + step)
 

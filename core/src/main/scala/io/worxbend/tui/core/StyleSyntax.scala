@@ -133,7 +133,11 @@ private[core] object StyleSyntax:
   private def clearedAttribute(key: String): Option[Modifiers] =
     Option.when(key.startsWith("not-"))(key.drop(4)).flatMap(attribute)
 
-  private def underline(key: String): Option[UnderlineStyle] = Underlines.find(_._1 == key).map(_._2)
+  /** The underline style a `<style>-underline` word names.
+    *
+    * Package-visible so [[MarkupLiteral]] reads its `underline=` words from this table instead of keeping a second one.
+    */
+  private[core] def underline(key: String): Option[UnderlineStyle] = Underlines.find(_._1 == key).map(_._2)
 
   /** The flag an attribute word (lower case, as [[render]] writes it) names.
     *
