@@ -14,18 +14,18 @@ import scala.concurrent.duration.{Duration, DurationInt}
 final class JLine3BackendSpec extends AnyFunSuite:
 
   test("a finite timeout is passed through in milliseconds"):
-    assert(JLine3Backend.readTimeoutMillis(250.millis) == 250L)
-    assert(JLine3Backend.readTimeoutMillis(2.seconds) == 2000L)
+    assert(EventPump.readTimeoutMillis(250.millis) == 250L)
+    assert(EventPump.readTimeoutMillis(2.seconds) == 2000L)
 
   test("an infinite timeout becomes JLine's blocking read instead of throwing"):
     // `Duration.Inf.toMillis` throws, and the throw was caught as `BackendError.Io` — which the runner treats as
     // fatal, so the blocking read that `Backend.readEvent` documents killed the app instead of waiting
-    assert(JLine3Backend.readTimeoutMillis(Duration.Inf) == 0L)
+    assert(EventPump.readTimeoutMillis(Duration.Inf) == 0L)
 
   test("a positive timeout under one millisecond rounds up instead of becoming a blocking read"):
     // `500.micros.toMillis` is 0, which JLine reads as "block until input": a sub-millisecond poll parked forever
-    assert(JLine3Backend.readTimeoutMillis(500.micros) == 1L)
-    assert(JLine3Backend.readTimeoutMillis(1.nanos) == 1L)
+    assert(EventPump.readTimeoutMillis(500.micros) == 1L)
+    assert(EventPump.readTimeoutMillis(1.nanos) == 1L)
 
   test("a negative caret position goes out as a well-formed CUP clamped to the first row and column"):
     WiredTerminal.using("xterm-256color", env = Map("TERM" -> "xterm-256color")) { harness =>

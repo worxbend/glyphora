@@ -43,7 +43,7 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
     def undress(active: Boolean, step: => Either[BackendError, Unit]): Unit =
       if active then
         step.left.foreach { error =>
-          JLine3Backend.logTeardownFailure(error)
+          TerminalDressing.reportTeardownFailure("could not restore the terminal", error)
           failures += error
         }
 
@@ -112,9 +112,19 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
     * *does* report, through [[releaseTerminal]].
     */
   private def bestEffort(step: Either[BackendError, Unit]): Unit =
-    step.left.foreach(error => JLine3Backend.reportTeardownFailure("could not reclaim the terminal", error))
+    step.left.foreach(error => TerminalDressing.reportTeardownFailure("could not reclaim the terminal", error))
 
 private[terminal] object TerminalDressing:
+
+  /** Reports a teardown step that failed, always, on `System.err`, parameterized by what was being attempted.
+    *
+    * This used to be gated behind a `GLYPHORA_DEBUG` environment variable, which meant the single most user-visible
+    * failure the library has — the terminal handed back raw, on the alternate screen, or with the cursor hidden — was
+    * silent by default. By the time this fires the app is exiting and the alternate screen is already gone, so there is
+    * no UI left for the line to corrupt.
+    */
+  private[terminal] def reportTeardownFailure(phrase: String, error: BackendError): Unit =
+    System.err.println(s"glyphora: $phrase: ${error.message}")
 
   /** Which terminal modes were active at a given moment, so they can be restored in the same shape.
     *

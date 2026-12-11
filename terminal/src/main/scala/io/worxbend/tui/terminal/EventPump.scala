@@ -112,7 +112,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
   private def awaitResume(timeout: Duration): Either[BackendError, Option[Event]] =
     try
       pauseGate.synchronized {
-        if paused && !woken.getAndSet(false) then pauseGate.wait(JLine3Backend.readTimeoutMillis(timeout))
+        if paused && !woken.getAndSet(false) then pauseGate.wait(EventPump.readTimeoutMillis(timeout))
       }
     catch case _: InterruptedException => () // a stray interrupt is "nothing arrived", as on the reading path
     Right(None)
@@ -129,7 +129,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     // announcing. That is exactly the latency `wake()` exists to remove.
     try
       if paused || woken.getAndSet(false) then Right(None)
-      else Right(decoder.decode(JLine3Backend.readTimeoutMillis(timeout)))
+      else Right(decoder.decode(EventPump.readTimeoutMillis(timeout)))
     catch
       // The decoder keeps every interrupted sequence for itself — a paste or a control-string skip retains its
       // progress, a half-read sequence re-queues its prefix — so the only interrupt that reaches this boundary is one
@@ -161,6 +161,20 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     }
 
 private[terminal] object EventPump:
+
+  /** The millisecond timeout to hand JLine's reader for a [[Backend.readEvent]] timeout.
+    *
+    * `Duration.Infinite.toMillis` *throws*, so an infinite timeout — which [[Backend.readEvent]] documents and
+    * `HeadlessBackend` implements as "block until an event arrives" — used to be caught as an I/O failure and reported
+    * as `BackendError.Io`, which the runner treats as fatal. JLine reads a non-positive timeout as an unbounded
+    * blocking read, which is exactly what was asked for — and for the same reason a positive timeout shorter than a
+    * millisecond rounds *up* to one: truncated to `0` it would turn a bounded poll into that unbounded read.
+    *
+    * That encoding is JLine's, not `InputDecoder.awaitReply`'s, which reads `Duration.Inf` as unbounded and a
+    * non-positive wait as "already expired". Do not feed this result to the reply round trips.
+    */
+  private[terminal] def readTimeoutMillis(timeout: Duration): Long =
+    if timeout.isFinite then math.max(1L, timeout.toMillis) else 0L
 
   /** A resize a signal handler posted: the size it read, and whether it must be delivered even unchanged. */
   final case class PendingResize(size: Size, forced: Boolean)

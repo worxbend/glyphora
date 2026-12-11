@@ -18,7 +18,7 @@ import scala.concurrent.duration.Duration
   */
 final class HeadlessBackend(initialSize: Size) extends Backend:
 
-  import HeadlessBackend.{Op, PollSliceMillis}
+  import HeadlessBackend.{Op, PollSliceMillis, Recorded}
 
   /** Posted events (`Some`) and wake tokens (`None`), in the order they were asked for. A token is how [[wake]] ends a
     * parked read without the app ever seeing an event it did not receive; see [[woken]] for why there is at most one.
@@ -62,8 +62,8 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   @volatile private var reported: TerminalCapabilities = TerminalCapabilities.unknown
   @volatile private var pointerShape: PointerShape     = PointerShape.Default
   @volatile private var taskbarShown: TaskbarState     = TaskbarState.Cleared
-  private val notifications                            = scala.collection.mutable.ArrayBuffer.empty[DesktopNotification]
-  private val taskbarRequests                          = scala.collection.mutable.ArrayBuffer.empty[TaskbarState]
+  private val notifications                            = Recorded[DesktopNotification]()
+  private val taskbarRequests                          = Recorded[TaskbarState]()
   @volatile private var lastClipboard: Option[String]  = None
   @volatile private var lastTitle: Option[String]      = None
   @volatile private var caret: Option[Position]        = None
@@ -79,13 +79,12 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   private val emergencyRestoreCounter                  = AtomicLong(0)
   private val printedLines                             = scala.collection.mutable.ArrayBuffer.empty[String]
   private var printAboveTrips                          = 0 // guarded by printedLines
-  private val rawWrites                                = scala.collection.mutable.ArrayBuffer.empty[String]
+  private val rawWrites                                = Recorded[String]()
   private val graphics                                 = GraphicsLayer()
-  private val clears                                   = scala.collection.mutable.ArrayBuffer.empty[ClearType]
-  private val insertedBlocks                           = scala.collection.mutable.ArrayBuffer.empty[Buffer]
-  private val sizeRequests                             = scala.collection.mutable.ArrayBuffer.empty[Size]
-  private val scrolls                                  =
-    scala.collection.mutable.ArrayBuffer.empty[(RowRange, Int, ScrollDirection)]
+  private val clears                                   = Recorded[ClearType]()
+  private val insertedBlocks                           = Recorded[Buffer]()
+  private val sizeRequests                             = Recorded[Size]()
+  private val scrolls                                  = Recorded[(RowRange, Int, ScrollDirection)]()
 
   /** The failures armed by [[failNext]], at most one per operation and removed as each is consumed. A concurrent map
     * rather than a guarded `var`, because a test arms a failure from its own thread while the render thread is the one
@@ -115,7 +114,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     attempt(Op.Draw) {
       // the same picture bookkeeping the JLine backend runs, so an app's images can be tested against either answer
       val pictures = graphics.compose(buffer, ImageProtocol.select(reported), repaintAll = false)
-      if !pictures.isEmpty then rawWrites.synchronized { val _ = rawWrites += pictures.before + pictures.after }
+      if !pictures.isEmpty then rawWrites.add(pictures.before + pictures.after)
       pictures.commit()
       lastFrame = Some(buffer.snapshot)
       val _        = drawCounter.incrementAndGet()
@@ -186,8 +185,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
 
   /** Records the notification, unless the installed capabilities deny desktop notifications. */
   override def notifyDesktop(title: String, body: String): Either[BackendError, Unit] =
-    if reported.desktopNotifications.usable then
-      notifications.synchronized { val _ = notifications += DesktopNotification(title, body) }
+    if reported.desktopNotifications.usable then notifications.add(DesktopNotification(title, body))
     Right(())
 
   /** Records the progress request, unless the installed capabilities deny taskbar progress. */
@@ -197,7 +195,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   /** Records the state request, unless the installed capabilities deny taskbar progress. */
   override def setTaskbarState(state: TaskbarState): Either[BackendError, Unit] =
     if reported.taskbarProgress.usable then
-      taskbarRequests.synchronized { val _ = taskbarRequests += state }
+      taskbarRequests.add(state)
       taskbarShown = state
     Right(())
 
@@ -276,7 +274,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     */
   override def requestSize(size: Size): Either[BackendError, Unit] =
     Backend.requirePositiveSize(size)
-    sizeRequests.synchronized { val _ = sizeRequests += size }
+    sizeRequests.add(size)
     resizeTo(size)
     Right(())
 
@@ -299,7 +297,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     if lines <= 0 then Right(())
     else
       ScrollRegions.fits(region, terminalSize).map { _ =>
-        scrolls.synchronized { val _ = scrolls += ((region, lines, direction)) }
+        scrolls.add((region, lines, direction))
         lastFrame = lastFrame.map(frame => ScrollDirection.shifted(frame, region, lines, direction))
       }
 
@@ -323,11 +321,11 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
       rawMode = wasRaw
 
   override def clearRegion(kind: ClearType): Either[BackendError, Unit] =
-    clears.synchronized { val _ = clears += kind }
+    clears.add(kind)
     Right(())
 
   override def writeRaw(sequence: String): Either[BackendError, Unit] =
-    rawWrites.synchronized { val _ = rawWrites += sequence }
+    rawWrites.add(sequence)
     Right(())
 
   override def printAbove(lines: Seq[String]): Either[BackendError, Unit] =
@@ -350,7 +348,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     else
       // a throwing widget is a Left, as on JLine3Backend, so a Pilot test sees what production sees
       Backend.attempt(Backend.renderBlock(terminalSize.width, height, widget)).map { buffer =>
-        insertedBlocks.synchronized { val _ = insertedBlocks += buffer }
+        insertedBlocks.add(buffer)
         printedLines.synchronized { printedLines ++= FrameEncoder.plainLines(buffer) }
       }
 
@@ -476,7 +474,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   /** Every desktop notification raised through [[notifyDesktop]] and not refused by the installed capabilities, in
     * order.
     */
-  def desktopNotifications: Seq[DesktopNotification] = notifications.synchronized(notifications.toSeq)
+  def desktopNotifications: Seq[DesktopNotification] = notifications.snapshot
 
   /** Every progress value handed to [[setTaskbarProgress]] or [[setTaskbarState]] and not refused, in order, by its
     * fraction — `None` entries are clears (and indeterminate bars; [[taskbarStateRequests]] tells them apart).
@@ -487,7 +485,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   def currentTaskbarProgress: Option[Double] = taskbarShown.progress
 
   /** Every taskbar state requested and not refused, in order — a fraction-only request recorded as its state. */
-  def taskbarStateRequests: Seq[TaskbarState] = taskbarRequests.synchronized(taskbarRequests.toSeq)
+  def taskbarStateRequests: Seq[TaskbarState] = taskbarRequests.snapshot
 
   /** The state currently shown on the simulated taskbar: the last request, or `Cleared` once cleared or closed. */
   def currentTaskbarState: TaskbarState = taskbarShown
@@ -540,19 +538,19 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     * The interesting assertion is usually the *count*: an app that scrolls a list one row and repaints the whole list
     * anyway is a correct app doing the expensive thing, and this is what tells the two apart.
     */
-  def regionScrolls: Seq[(RowRange, Int, ScrollDirection)] = scrolls.synchronized(scrolls.toSeq)
+  def regionScrolls: Seq[(RowRange, Int, ScrollDirection)] = scrolls.snapshot
 
   /** The sizes asked for via [[requestSize]], in order — what the app wanted, as opposed to what it got. */
-  def requestedSizes: Seq[Size] = sizeRequests.synchronized(sizeRequests.toSeq)
+  def requestedSizes: Seq[Size] = sizeRequests.snapshot
 
   /** The erases requested via [[clearRegion]], in order. */
-  def clearedRegions: Seq[ClearType] = clears.synchronized(clears.toSeq)
+  def clearedRegions: Seq[ClearType] = clears.snapshot
 
   /** The styled blocks emitted above the app via [[insertBefore]], in order, each as the
     * [[io.worxbend.tui.core.Buffer Buffer]] the widget was rendered into. Their text also appears in [[printedAbove]];
     * this is the view that still carries the styling.
     */
-  def insertedAbove: Seq[Buffer] = insertedBlocks.synchronized(insertedBlocks.toSeq)
+  def insertedAbove: Seq[Buffer] = insertedBlocks.snapshot
 
   /** The lines emitted above the app via [[printAbove]] or [[insertBefore]], in order. */
   def printedAbove: Seq[String] = printedLines.synchronized(printedLines.toSeq)
@@ -568,7 +566,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     * draws the JLine backend would have put around that frame's cells, concatenated. An unchanged frame appends
     * nothing.
     */
-  def rawSequences: Seq[String] = rawWrites.synchronized(rawWrites.toSeq)
+  def rawSequences: Seq[String] = rawWrites.snapshot
 
   /** Total rows scrolled off the top via [[appendLines]] — how much room an inline viewport asked the shell for. */
   def appendedLineCount: Long = appendedLineCounter.get()
@@ -623,6 +621,16 @@ object HeadlessBackend:
     * app with a multi-second tick rate; long enough that an idle runner is not spinning.
     */
   private val PollSliceMillis: Long = 25L
+
+  /** An append-only log a test thread reads while the render thread writes, behind its own lock so neither side can
+    * forget it. `snapshot` copies, so a caller never iterates the buffer the render thread is appending to.
+    */
+  private final class Recorded[A]:
+    private val entries = scala.collection.mutable.ArrayBuffer.empty[A]
+
+    def add(entry: A): Unit = entries.synchronized { val _ = entries += entry }
+
+    def snapshot: Seq[A] = entries.synchronized(entries.toSeq)
 
   /** Which [[HeadlessBackend]] operation [[HeadlessBackend.failNext]] arms to fail.
     *

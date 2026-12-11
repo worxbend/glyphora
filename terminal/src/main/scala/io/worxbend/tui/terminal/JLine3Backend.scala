@@ -219,7 +219,9 @@ final class JLine3Backend private (
     val (frame, pictures) = composeFrame(buffer, blank = forced || erasing, erasing)
     // an unchanged frame writes nothing at all, so a redraw-on-tick app with a static screen stays silent — unless the
     // erase itself has to go out, which is the one case where "nothing changed" still needs a write
-    if frame.nonEmpty then writeFrameAtomically(frame)
+    // one write, under the monitor: the terminal shows the previous frame until the whole batch arrives, and a Ctrl+Z
+    // landing mid-frame cannot leave the alternate screen and spill this frame over the user's shell
+    if frame.nonEmpty then write(frame)
     pictures.commit()
     baseline.commit(buffer)
 
@@ -256,14 +258,6 @@ final class JLine3Backend private (
         )
       else ""
     (frame, pictures)
-
-  /** Writes one composed frame as a single atomic update: the terminal shows the previous frame until the whole batch
-    * has arrived.
-    *
-    * Under the monitor, so a Ctrl+Z landing mid-frame cannot leave the alternate screen between the two writes and
-    * spill this frame's cursor moves and box-drawing over the user's shell.
-    */
-  private def writeFrameAtomically(frame: String): Unit = write(frame)
 
   /** Asks the next [[draw]] to repaint every cell. Safe to call from any thread.
     *
@@ -956,31 +950,3 @@ object JLine3Backend:
       if !stopped.waitFor(1L, TimeUnit.SECONDS) then
         val _ = stopped.destroyForcibly()
     catch case NonFatal(_) => ()
-
-  /** The millisecond timeout to hand JLine's reader for a [[Backend.readEvent]] timeout.
-    *
-    * `Duration.Infinite.toMillis` *throws*, so an infinite timeout — which [[Backend.readEvent]] documents and
-    * `HeadlessBackend` implements as "block until an event arrives" — used to be caught as an I/O failure and reported
-    * as `BackendError.Io`, which the runner treats as fatal. JLine reads a non-positive timeout as an unbounded
-    * blocking read, which is exactly what was asked for — and for the same reason a positive timeout shorter than a
-    * millisecond rounds *up* to one: truncated to `0` it would turn a bounded poll into that unbounded read.
-    *
-    * That encoding is JLine's, not `InputDecoder.awaitReply`'s, which reads `Duration.Inf` as unbounded and a
-    * non-positive wait as "already expired". Do not feed this result to the reply round trips.
-    */
-  private[terminal] def readTimeoutMillis(timeout: Duration): Long =
-    if timeout.isFinite then math.max(1L, timeout.toMillis) else 0L
-
-  /** Reports a teardown step that failed, always, on `System.err`.
-    *
-    * This used to be gated behind a `GLYPHORA_DEBUG` environment variable, which meant the single most user-visible
-    * failure the library has — the terminal handed back raw, on the alternate screen, or with the cursor hidden — was
-    * silent by default. By the time this fires the app is exiting and the alternate screen is already gone, so there is
-    * no UI left for the line to corrupt.
-    */
-  private[terminal] def logTeardownFailure(error: BackendError): Unit =
-    reportTeardownFailure("could not restore the terminal", error)
-
-  /** The one place teardown failures are printed, parameterized by what was being attempted. */
-  private[terminal] def reportTeardownFailure(phrase: String, error: BackendError): Unit =
-    System.err.println(s"glyphora: $phrase: ${error.message}")
