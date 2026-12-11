@@ -1,7 +1,7 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.Size
-import io.worxbend.tui.runtime.{RenderThread, Signal}
+import io.worxbend.tui.runtime.{Cancelable, RenderThread, Signal}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{ManualClock, Pilot}
 
@@ -41,6 +41,24 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines.head.trim == "100.00")
     pilot.interrupt()
     val _       = pilot.awaitTermination()
+
+  test("animateTo off the render thread fails fast and leaves no motion registered"):
+    val value = Signal(0.0)
+    withTickingApp(value)(KeyBindings()) { (pilot, _) =>
+      val _ = intercept[IllegalStateException](value.animateTo(1.0, 200.millis, Easing.Linear))
+      assert(!pilot.readOnRenderThread(SignalMotion.isActive))
+    }
+
+  test("cancelling a motion off the render thread fails fast and leaves the motion running"):
+    val value  = Signal(0.0)
+    val handle = new java.util.concurrent.atomic.AtomicReference[Cancelable]()
+    withTickingApp(value)(
+      KeyBindings(binding("a", "animate")(handle.set(value.animateTo(1.0, 400.millis, Easing.Linear))))
+    ) { (pilot, _) =>
+      pilot.press("a").waitForIdle()
+      val _ = intercept[IllegalStateException](handle.get.cancel())
+      assert(pilot.readOnRenderThread(SignalMotion.isActive))
+    }
 
   test("an Int sample past Int range saturates at the bound instead of wrapping to the other sign"):
     val int = summon[AnimatedValue[Int]]

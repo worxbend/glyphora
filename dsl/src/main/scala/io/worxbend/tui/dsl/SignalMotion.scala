@@ -66,8 +66,9 @@ object AnimatedValue:
   * Per loop for the same reason `AnimationClock` is: a motion `set`s a signal, which is confined to the render thread
   * that owns it, and two runners in one JVM are two such threads. The map is concurrent only so that a loop can be
   * looked up from any thread; each loop's own entry — its motions, its clock — is touched by that loop's render thread
-  * alone. `TuiApp` attaches a run's clock and wake-up in `onStart` and releases the entry on exit; a caller belonging
-  * to no attached run gets the system clock and no wake-up, which is enough for a unit test that steps motions itself.
+  * alone, which `start` and its handle enforce with `RenderThread.checkRenderThread`. `TuiApp` attaches a run's clock
+  * and wake-up in `onStart` and releases the entry on exit; a caller belonging to no attached run gets the system clock
+  * and no wake-up, which is enough for a unit test that steps motions itself.
   */
 private[dsl] object SignalMotion:
 
@@ -122,6 +123,8 @@ private[dsl] object SignalMotion:
       easing: Easing,
       apply: Double => Unit,
   ): Cancelable =
+    // before any `loops` access: off the render thread `capture()` still finds the sole loop, whose map is unguarded
+    RenderThread.checkRenderThread()
     if duration <= Duration.Zero || from == to then
       // still replaces the motion in flight, or its next sample would overwrite `to`; a lookup, not `loop`, so a call
       // outside any run allocates no Loop
@@ -135,6 +138,7 @@ private[dsl] object SignalMotion:
       // the ambient ticker is retargeted after a frame, so a run with no tick rate owes one frame before it ticks
       current.wake()
       () =>
+        RenderThread.checkRenderThread()
         motion.cancelled = true
         if current.motions.get(signal).exists(_ eq motion) then
           val _ = current.motions.remove(signal)
