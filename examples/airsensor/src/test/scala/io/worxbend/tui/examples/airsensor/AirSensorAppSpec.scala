@@ -141,13 +141,12 @@ final class AirSensorAppSpec extends AnyFunSuite:
       assert(pilot.awaitTermination())
     }
 
-  /** An `HttpClient` whose `send` always throws `InterruptedException`, so the interrupt contract of
-    * `AirGradientClient.fetch` is testable without a socket. Every other method is a stub; the client under test never
-    * calls them.
+  /** An `HttpClient` whose `send` answers with `answer`, so the error contract of `AirGradientClient.fetch` is testable
+    * without a socket. Every other method is a stub; the client under test never calls them.
     */
-  private val interruptingHttpClient: HttpClient = new HttpClient:
+  private def stubHttpClient(answer: [T] => HttpRequest => HttpResponse[T]): HttpClient = new HttpClient:
     override def send[T](request: HttpRequest, responseBodyHandler: HttpResponse.BodyHandler[T]): HttpResponse[T] =
-      throw InterruptedException("stop requested")
+      answer[T](request)
     override def sendAsync[T](
         request: HttpRequest,
         responseBodyHandler: HttpResponse.BodyHandler[T],
@@ -169,6 +168,28 @@ final class AirSensorAppSpec extends AnyFunSuite:
     override def executor(): Optional[Executor]           = unsupported
 
   private def unsupported: Nothing = throw UnsupportedOperationException("test stub")
+
+  /** A response that carries only a status; the client must not read the body of a non-200 answer. */
+  private final class StatusOnlyResponse[T](status: Int, sent: HttpRequest) extends HttpResponse[T]:
+    override def statusCode(): Int                                = status
+    override def request(): HttpRequest                           = sent
+    override def previousResponse(): Optional[HttpResponse[T]]    = Optional.empty()
+    override def headers(): java.net.http.HttpHeaders             = unsupported
+    override def body(): T                                        = unsupported
+    override def sslSession(): Optional[javax.net.ssl.SSLSession] = Optional.empty()
+    override def uri(): java.net.URI                              = sent.uri()
+    override def version(): HttpClient.Version                    = HttpClient.Version.HTTP_1_1
+
+  private val interruptingHttpClient: HttpClient =
+    stubHttpClient([T] => (_: HttpRequest) => throw InterruptedException("stop requested"))
+
+  test("a non-200 answer reports the status rather than parsing the body"):
+    val client =
+      AirGradientClient(httpClient = stubHttpClient([T] => (sent: HttpRequest) => StatusOnlyResponse[T](503, sent)))
+    assert(client.read() == Left("sensor returned HTTP 503"))
+
+  test("a base URL that is not a valid URI is a Left, not a thrown exception"):
+    assert(AirGradientClient("http://air gradient.local").read().isLeft)
 
   test("an interrupted read reports the failure and restores the thread's interrupt status"):
     val client = AirGradientClient(httpClient = interruptingHttpClient)

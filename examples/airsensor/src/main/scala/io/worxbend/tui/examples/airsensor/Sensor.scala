@@ -80,8 +80,11 @@ final class AirGradientClient(
       if response.statusCode() == 200 then Right(response.body())
       else Left(s"sensor returned HTTP ${response.statusCode()}")
     catch
-      case e: java.io.IOException  => Left(AirGradientClient.describeThrowable(e))
-      case e: InterruptedException =>
+      case e: java.io.IOException      => Left(AirGradientClient.describeThrowable(e))
+      // a `baseUrl` that is not a URI, or names a scheme the client cannot speak, is a configuration mistake the
+      // banner should show, not an exception that escapes the `Either` onto the poller's worker thread
+      case e: IllegalArgumentException => Left(AirGradientClient.describeThrowable(e))
+      case e: InterruptedException     =>
         // Catching InterruptedException clears the thread's interrupt status; swallowing it would stop the poller's
         // worker thread from ever learning it was asked to shut down. Restore the status before returning the error.
         Thread.currentThread().interrupt()
