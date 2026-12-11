@@ -1,7 +1,7 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Color, Style}
-import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
+import io.worxbend.tui.core.{Color, Rect, Style}
+import io.worxbend.tui.testsupport.BufferAssertions.{line, rendered, renderedInto, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -49,18 +49,34 @@ final class NoticeAndBadgeSpec extends AnyFunSuite:
     val notice = Notice("deployed", NoticeLevel.Success, Some(LocalTime.of(9, 0, 0)))
     assert(render(notice, 32) == render(notice, 32))
 
-  test("an over-long message clips rather than spilling"):
+  test("an over-long message clips at its area's right edge rather than spilling"):
     val long = Notice("a message far wider than the area it was given", NoticeLevel.Info)
-    assert(render(long, 12).length <= 12)
-    assert(render(long, 1).length <= 1)
-    assert(render(long, 0).isEmpty)
+    assert(line(renderedInto(long, Rect(0, 0, 12, 1), 20, 1), 0) == "• a message " + " " * 8)
 
-  test("a wrapping notice grows instead of clipping, and reports the height it needs"):
+  test("an over-long message in a one-column area draws only the icon"):
+    val long = Notice("a message far wider than the area it was given", NoticeLevel.Info)
+    assert(line(renderedInto(long, Rect(0, 0, 1, 1), 4, 1), 0) == "•   ")
+
+  test("a notice in a zero-width area draws nothing"):
+    val long = Notice("a message far wider than the area it was given", NoticeLevel.Info)
+    assert(line(renderedInto(long, Rect(0, 0, 0, 1), 4, 1), 0) == "    ")
+
+  test("a wrapping notice reports the rows its message needs beside the prefix"):
     val notice = Notice("one two three four five six", NoticeLevel.Info, overflow = Overflow.Wrap)
-    assert(notice.heightAt(12).exists(_ > 1))
-    val drawn  = trimmedLines(rendered(notice, 12, notice.heightAt(12).getOrElse(1)))
-    assert(drawn.count(_.nonEmpty) > 1, s"wrapping produced $drawn")
-    assert(Notice("short", NoticeLevel.Info).heightAt(40).contains(1), "a non-wrapping notice is always one row")
+    assert(notice.heightAt(12).contains(3))
+
+  test("a wrapping notice hangs continuation rows under the message, not the icon"):
+    val notice = Notice("one two three four five six", NoticeLevel.Info, overflow = Overflow.Wrap)
+    assert(trimmedLines(rendered(notice, 12, 3)) == Seq("• one two", "  three four", "  five six"))
+
+  test("a wrapping notice whose prefix fills the width is one row and draws only the prefix"):
+    val notice =
+      Notice("one two three", NoticeLevel.Success, Some(LocalTime.of(12, 4, 31)), overflow = Overflow.Wrap)
+    assert(notice.heightAt(13).contains(1))
+    assert(line(renderedInto(notice, Rect(0, 0, 13, 1), 20, 1), 0) == "[12:04:31] ✔ " + " " * 7)
+
+  test("a non-wrapping notice is always one row"):
+    assert(Notice("short", NoticeLevel.Info).heightAt(40).contains(1))
 
   test("the icon and the message are styled independently"):
     val buffer = rendered(
