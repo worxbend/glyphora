@@ -71,3 +71,18 @@ final class CellFilterSpec extends AnyFunSuite:
     assert(buffer.get(1, 1).symbol == "#") // where matched
     assert(buffer.get(3, 0).isBlank)       // blank, so text failed
     assert(CellFilter.all.matches(Cell.Empty, 0, 0, Rect(0, 0, 1, 1)))
+
+  test("inner measures its margin from the area's own origin, not from (0, 0)"):
+    val area = Rect(10, 5, 6, 4)
+    assert(!CellFilter.inner(1).matches(Cell.Empty, 10, 5, area))
+    assert(CellFilter.inner(1).matches(Cell.Empty, 11, 6, area))
+    assert(!CellFilter.inner(1).matches(Cell.Empty, 15, 8, area))
+
+  test("inner with margin 0 matches every cell of the area"):
+    val area = Rect(10, 5, 6, 4)
+    assert(area.positions.forall(p => CellFilter.inner(0).matches(Cell.Empty, p.x, p.y, area)))
+
+  test("a margin past half the area leaves nothing inner and everything outer"):
+    val area = Rect(10, 5, 6, 4)
+    assert(area.positions.forall(p => !CellFilter.inner(3).matches(Cell.Empty, p.x, p.y, area)))
+    assert(area.positions.forall(p => CellFilter.outer(3).matches(Cell.Empty, p.x, p.y, area)))

@@ -221,3 +221,12 @@ final class AnsiParserSpec extends AnyFunSuite:
     def only(s: String): Style = Text.fromAnsi(s"${s}x").lines.head.spans.head.style
     assert(only(s"$Esc[38;5;300m") == Style.Default)
     assert(only(s"$Esc[38;2;300;0;0m") == Style.fg(Color.Rgb(255, 0, 0)), "channels clamp, as Color.rgb does")
+
+  test("erase-in-line mode 1 blanks from the start of the line through the cursor"):
+    assert(Text.fromAnsi(s"abcdef\rab$Esc[1K").plainText == "   def")
+
+  test("erase-in-line mode 2 clears the whole line but keeps the cursor column"):
+    assert(Text.fromAnsi(s"abcdef\rab$Esc[2Kx").plainText == "  x")
+
+  test("erase-in-line ignores an unknown mode"):
+    assert(Text.fromAnsi(s"abc$Esc[3Kd").plainText == "abcd")

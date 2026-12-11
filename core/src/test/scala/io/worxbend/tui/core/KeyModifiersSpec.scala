@@ -28,3 +28,24 @@ final class KeyModifiersSpec extends AnyFunSuite:
   test("All holds every defined modifier"):
     assert(KeyModifiers.All.hasAll(KeyModifiers.Shift | KeyModifiers.Ctrl | KeyModifiers.Alt))
     assert(KeyModifiers.All.show == "Shift|Ctrl|Alt")
+
+  test("show reads None for an empty set"):
+    assert(KeyModifiers.None.show == "None")
+
+  test("show lists held modifiers in declaration order, not the order they were ORed"):
+    assert((KeyModifiers.Ctrl | KeyModifiers.Shift).show == "Shift|Ctrl")
+
+  test("names lists held modifiers in declaration order"):
+    assert((KeyModifiers.Alt | KeyModifiers.Shift).names == Seq("Shift", "Alt"))
+
+  test("names is empty when no modifier is held"):
+    assert(KeyModifiers.None.names.isEmpty)
+
+  test("hasAny with several flags is an any-of test"):
+    assert(KeyModifiers.Ctrl.hasAny(KeyModifiers.Ctrl | KeyModifiers.Alt))
+
+  test("hasAll with several flags is an every-of test"):
+    assert(!KeyModifiers.Ctrl.hasAll(KeyModifiers.Ctrl | KeyModifiers.Alt))
+
+  test("hasAll of the empty set holds vacuously"):
+    assert(KeyModifiers.None.hasAll(KeyModifiers.None))

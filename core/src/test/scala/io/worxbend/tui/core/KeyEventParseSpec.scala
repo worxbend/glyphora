@@ -239,3 +239,9 @@ final class KeyEventParseSpec extends AnyFunSuite:
 
   test("a media key produces no text"):
     assert(KeyCode.Media(MediaKey.PlayPause).text.isEmpty)
+
+  test("toString spells the character and the modifier names"):
+    assert(KeyEvent(KeyCode.Char('q'), KeyModifiers.Ctrl).toString == "KeyEvent(Char(q), Ctrl)")
+
+  test("toString renders a code point above the BMP as its character"):
+    assert(KeyEvent.charAt(0x1f600).toString == "KeyEvent(Char(😀), None)")

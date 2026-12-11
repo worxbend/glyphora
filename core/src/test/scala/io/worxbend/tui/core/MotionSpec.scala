@@ -118,3 +118,27 @@ final class MotionSpec extends AnyFunSuite:
       state = spring.step(state, 1.0)
       maxPos = math.max(maxPos, state.position)
     assert(maxPos > 1.0, "underdamped spring should overshoot")
+
+  test("every in-out easing passes through the midpoint"):
+    Easing.values.filter(_.toString.endsWith("InOut")).foreach { easing =>
+      assert(math.abs(easing(0.5) - 0.5) < 1e-9, s"$easing at 0.5")
+    }
+
+  test("every out easing mirrors its in easing"):
+    val families = Seq("Quad", "Cubic", "Quart", "Quint", "Sine", "Expo", "Circ", "Back", "Elastic", "Bounce")
+    for
+      family <- families
+      step   <- 0 to 20
+    do
+      val t       = step / 20.0
+      val easeIn  = Easing.valueOf(s"${family}In")
+      val easeOut = Easing.valueOf(s"${family}Out")
+      assert(math.abs(easeOut(t) - (1 - easeIn(1 - t))) < 1e-9, s"$family at $t")
+
+  test("bounce-out is continuous across its segment seams"):
+    Seq(1.0, 2.0, 2.5).map(_ / 2.75).foreach { seam =>
+      assert(math.abs(Easing.BounceOut(seam - 1e-9) - Easing.BounceOut(seam)) < 1e-6, s"seam at $seam")
+    }
+
+  test("bounce-out matches the reference value at 0.5"):
+    assert(math.abs(Easing.BounceOut(0.5) - 0.765625) < 1e-9)

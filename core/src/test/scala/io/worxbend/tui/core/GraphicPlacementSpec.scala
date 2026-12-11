@@ -123,3 +123,31 @@ final class GraphicPlacementSpec extends AnyFunSuite:
     local.blit(buffer, Position(0, 0), buffer.area)
     buffer.blit(local, Position(0, 0), local.area)
     assert(buffer.graphics.size == 1)
+
+  // the window keeps cell (3, 1) of a 6x3 box over a 2x1 picture: that cell's share of the pixels rounds to zero wide
+  // and zero tall, and a zero-pixel slice is nothing a backend could draw
+  test("a crop narrower than one pixel still shows one pixel of the picture"):
+    val content = Buffer(Rect(0, 0, 6, 3))
+    content.placeGraphic(Rect(0, 0, 6, 3), RgbaImage.tabulate(2, 1)((_, _) => 0xff0000ff))
+    val screen  = frame(_.blit(content, Position(0, 0), Rect(3, 1, 1, 1)))
+    val crop    = screen.graphics.head
+    assert(crop.crop.contains(GraphicCrop(columns = 6, rows = 3, column = 3, row = 1)))
+    assert(crop.sourcePixels == Rect(1, 0, 1, 1))
+
+  test("placement equality ignores the payload and the cells underneath"):
+    val withPayload = frame { b =>
+      b.setString(0, 0, "ab", Style.Default)
+      b.placeGraphic(Rect(0, 0, 2, 1), image, Some(GraphicPayload("kitty", "AAAA")))
+    }.graphics.head
+    val plain       = frame { b =>
+      b.setString(0, 0, "zz", Style.Default)
+      b.placeGraphic(Rect(0, 0, 2, 1), image)
+    }.graphics.head
+    assert(withPayload == plain)
+    assert(withPayload.hashCode == plain.hashCode)
+
+  test("placements of different pictures in the same box are not equal"):
+    val other  = RgbaImage.tabulate(2, 2)((_, _) => 0xffff0000)
+    val first  = frame(_.placeGraphic(Rect(0, 0, 2, 1), image)).graphics.head
+    val second = frame(_.placeGraphic(Rect(0, 0, 2, 1), other)).graphics.head
+    assert(first != second)
