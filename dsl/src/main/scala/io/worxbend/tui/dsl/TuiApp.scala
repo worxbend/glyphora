@@ -756,40 +756,51 @@ trait TuiApp:
       redrawRequested = () => run.host.pollStates() || run.invalidated,
       onStop = () => stopRun(run, scope),
     ).run(
-      handle =>
-        activeHandle.set(Some(handle))
-        // published for the same reason and with the same lifetime as the handle: `focusTo`/`clearFocus` are called
-        // from app code that cannot see this run's `RunState`, and must be inert once the run is over
-        activeFocus.set(Some(run.tracker))
-        activeHost.set(Some(run.host))
-        // per-node bounds cost a wrapper per node per frame, so they are recorded only where something reads them: a
-        // headless run (a test, which is what `boundsOf` exists for), an app that has asked once, and — switched on
-        // frame by frame in `effectiveView` — a modal that closes on a click outside it
-        run.host.recordBounds = boundsRequested || recordsBoundsByDefault(backend)
-        // a headless run is a test: the element-tree snapshot and the a11y lint read every node, so it records them all
-        run.host.recordAllBounds = recordsBoundsByDefault(backend)
-        // a mouse-capturing app has taken the terminal's own selection away, so it selects text itself
-        run.host.textSelection = runConfig.mouseCapture
-        // on the render thread, and while this run is still registered on it: the clock this app's animations read
-        // is the one belonging to this loop, and the exit path below can no longer resolve it for itself
-        run.renderLoop = Some(AnimationClock.attachToCurrentLoop())
-        // the same loop's `animateTo` motions sample this run's clock and ask this run for their frames
-        SignalMotion.attachToCurrentLoop(nanoTime, () => requestRedraw())
-        // what the probe established, before the first frame: a `Theme.auto` first frame is already the right one
-        colorSchemeSignal.set(backend.capabilities.colorScheme)
-        // and the picture protocol, so `pixelImage` encodes for it off the render thread from the first frame
-        run.host.imageProtocol = ImageProtocol.select(backend.capabilities)
-        shownPointer = PointerShape.Default
-        motionRequested = false
-        shownTaskbar = TaskbarState.Cleared
-        terminalFocused = true
-        screenStack.beginRun()
-        Messages.scoped(runMessages)(onStart())
-        screenStack.enterRemaining()
-      ,
+      handle => startRun(run, handle, backend, runConfig, nanoTime),
       (event, handle) => Messages.scoped(runMessages)(handleEvent(event, run, handle)),
       frame => Messages.scoped(runMessages)(renderFrame(frame, run, scope)),
     )
+
+  /** The start stage, on the render thread once the terminal is dressed: publishes this run's handle, focus and host,
+    * attaches the loop's animation clocks, applies what the backend probe established, resets the per-run terminal
+    * state, then runs [[onStart]] and re-enters retained screens.
+    */
+  private def startRun(
+      run: RunState,
+      handle: RunnerHandle,
+      backend: Backend,
+      runConfig: RunnerConfig,
+      nanoTime: () => Long,
+  ): Unit =
+    activeHandle.set(Some(handle))
+    // published for the same reason and with the same lifetime as the handle: `focusTo`/`clearFocus` are called
+    // from app code that cannot see this run's `RunState`, and must be inert once the run is over
+    activeFocus.set(Some(run.tracker))
+    activeHost.set(Some(run.host))
+    // per-node bounds cost a wrapper per node per frame, so they are recorded only where something reads them: a
+    // headless run (a test, which is what `boundsOf` exists for), an app that has asked once, and — switched on
+    // frame by frame in `effectiveView` — a modal that closes on a click outside it
+    run.host.recordBounds = boundsRequested || recordsBoundsByDefault(backend)
+    // a headless run is a test: the element-tree snapshot and the a11y lint read every node, so it records them all
+    run.host.recordAllBounds = recordsBoundsByDefault(backend)
+    // a mouse-capturing app has taken the terminal's own selection away, so it selects text itself
+    run.host.textSelection = runConfig.mouseCapture
+    // on the render thread, and while this run is still registered on it: the clock this app's animations read
+    // is the one belonging to this loop, and the exit path in `stopRun` can no longer resolve it for itself
+    run.renderLoop = Some(AnimationClock.attachToCurrentLoop())
+    // the same loop's `animateTo` motions sample this run's clock and ask this run for their frames
+    SignalMotion.attachToCurrentLoop(nanoTime, () => requestRedraw())
+    // what the probe established, before the first frame: a `Theme.auto` first frame is already the right one
+    colorSchemeSignal.set(backend.capabilities.colorScheme)
+    // and the picture protocol, so `pixelImage` encodes for it off the render thread from the first frame
+    run.host.imageProtocol = ImageProtocol.select(backend.capabilities)
+    shownPointer = PointerShape.Default
+    motionRequested = false
+    shownTaskbar = TaskbarState.Cleared
+    terminalFocused = true
+    screenStack.beginRun()
+    Messages.scoped(runMessages)(onStart())
+    screenStack.enterRemaining()
 
   /** `config` with the app's stdio-capture default applied. A print run ([[PrintBackend]]) never captures: it has no UI
     * for a `println` to land above, and the headless `printAbove` it would be handed to drops it — so the app's own
