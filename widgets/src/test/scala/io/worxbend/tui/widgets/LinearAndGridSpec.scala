@@ -82,7 +82,11 @@ final class LinearAndGridSpec extends AnyFunSuite:
 
   test("a NaN rail reads as an empty track rather than poisoning every slot"):
     val spinner = LinearSpinner(300.millis, LinearSpinnerOptions(rail = Double.NaN))
-    assert(cells(spinner, 12, 1).nonEmpty)
+    assert(cells(spinner, 12, 1) == cells(LinearSpinner(300.millis, LinearSpinnerOptions(rail = 0.0)), 12, 1))
+
+  test("a NaN rail never lights the whole track"):
+    val spinner = LinearSpinner(300.millis, LinearSpinnerOptions(rail = Double.NaN))
+    assert(cells(spinner, 12, 1) != cells(LinearSpinner(300.millis, LinearSpinnerOptions(rail = 1.0)), 12, 1))
 
   // ---------------------------------------------------------------- linear: the motion
 

@@ -13,7 +13,7 @@ import scala.collection.mutable
   * Render-thread-only, like the editor states that write it.
   */
 final class KillRing(capacity: Int = 32):
-  require(capacity > 0, "a kill ring holds at least one entry")
+  require(capacity > 0, s"a kill ring holds at least one entry, got capacity $capacity")
 
   private val entries               = mutable.ArrayDeque.empty[String]
   private var owner: Option[AnyRef] = None
