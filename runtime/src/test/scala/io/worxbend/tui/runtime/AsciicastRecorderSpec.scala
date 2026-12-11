@@ -97,3 +97,23 @@ final class AsciicastRecorderSpec extends AnyFunSuite:
     recorder(frame(0, "one"))
     val failure  = intercept[java.io.IOException](recorder.close())
     assert(failure.getMessage == "disk full")
+
+  test("i3-29 flush returns rather than hanging once a fatal error has ended the writer thread"):
+    val out      = new java.io.Writer:
+      def write(chars: Array[Char], offset: Int, length: Int): Unit = throw StackOverflowError("deep frame")
+      def flush(): Unit                                             = ()
+      def close(): Unit                                             = ()
+    val recorder = AsciicastRecorder(out, () => 0L, () => 0L)
+    recorder(frame(0, "one"))
+    // a plain thread, not a Future: `Try` and `Future` both let a fatal error escape without completing
+    val outcome  = java.util.concurrent.atomic.AtomicReference(Option.empty[Throwable])
+    val flusher  = Thread { () =>
+      try recorder.flush()
+      catch
+        case error: Throwable => outcome.set(Some(error)) // the error under test is fatal, so NonFatal would miss it
+    }
+    flusher.setDaemon(true)
+    flusher.start()
+    flusher.join(2000)
+    assert(!flusher.isAlive, "flush must not hang once the writer thread is gone")
+    assert(outcome.get.collect { case error: StackOverflowError => error.getMessage } == Some("deep frame"))

@@ -2,7 +2,9 @@ package io.worxbend.tui.runtime
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, StandardCopyOption}
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.locks.LockSupport
 import scala.util.control.NonFatal
 
 /** A [[Signal]] whose value survives a restart: loaded from a file when the signal is created, written back whenever
@@ -34,6 +36,12 @@ import scala.util.control.NonFatal
   * Ownership and threads: the render-thread rules of `Signal` are unchanged; `set` is a render-thread call. The encoded
   * text is produced on the render thread at change time, so `encode` sees a consistent value, and only the finished
   * `String` crosses to the worker. The file is this signal's: two signals on one path would overwrite each other.
+  *
+  * Exit: `Async` workers are daemons, so nothing else would keep the JVM alive for a write still queued or running when
+  * the app returns from `main`. The first persisted signal therefore installs one JVM shutdown hook that waits — at
+  * most [[ExitFlushBudgetNanos]] across every persisted signal — for each in-flight write to finish, then writes any
+  * value still pending synchronously, so a change made just before quitting still reaches the file. A write that fails
+  * there has no render loop left to report to and is dropped; the previous file stays intact.
   */
 object Persisted:
 
@@ -48,9 +56,36 @@ object Persisted:
       case None       => initial
     val value  = Signal(loaded)
     val writer = new Writer(path)
+    PendingWrites.register(writer)
     value.subscribe(new Subscriber:
       def markStale(): Unit = writer.schedule(encode(value.peek)))
     value
+
+  /** The most the exit hook waits for every persisted signal's writes together: 2 seconds. */
+  private val ExitFlushBudgetNanos: Long = 2_000_000_000L
+
+  /** Waits until `deadlineNanos` (a `System.nanoTime` instant) for every in-flight write, then writes each pending
+    * value on the calling thread. What the exit hook runs; callable directly so a test can see the effect without
+    * exiting.
+    */
+  private[runtime] def flushPendingWrites(deadlineNanos: Long): Unit = PendingWrites.flushAll(deadlineNanos)
+
+  /** Every writer created in this process, and the one shutdown hook that flushes them, installed with the first. A
+    * writer stays registered for the life of the process — it holds only a path and two small atomics.
+    */
+  private object PendingWrites:
+    private val writers = ConcurrentHashMap.newKeySet[Writer]()
+
+    private lazy val hook: Unit =
+      Runtime.getRuntime.addShutdownHook(
+        Thread(() => flushAll(System.nanoTime() + ExitFlushBudgetNanos), "glyphora-persisted-flush")
+      )
+
+    def register(writer: Writer): Unit =
+      hook
+      val _ = writers.add(writer)
+
+    def flushAll(deadlineNanos: Long): Unit = writers.forEach(_.flushBlocking(deadlineNanos))
 
   // `decode` is caller code (a hand-written parser, a case-class `require`): a throw is a rejection like any `Left`
   private def decoded[A](text: String, decode: String => Either[String, A]): Option[A] =
@@ -89,6 +124,17 @@ object Persisted:
             inFlight.set(false)
             val _ = refused.compareAndSet(None, Some(error))
 
+    /** Waits until no worker drains this writer or `deadlineNanos` passes, then claims the gate and writes the pending
+      * value on the calling thread. Gives up, writing nothing, if the deadline passes first. Exit-time only: a failure
+      * has nowhere left to be reported, so it is dropped and the previous file stays intact.
+      */
+    def flushBlocking(deadlineNanos: Long): Unit =
+      while inFlight.get() && System.nanoTime() < deadlineNanos do LockSupport.parkNanos(Writer.PollNanos)
+      if inFlight.compareAndSet(false, true) then
+        try pending.getAndSet(None).foreach(write)
+        catch case NonFatal(_) => ()
+        finally inFlight.set(false)
+
     private def drain(): Unit =
       var failure  = refused.getAndSet(None)
       var draining = true
@@ -121,3 +167,7 @@ object Persisted:
         val _ = Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
       finally
         val _ = Files.deleteIfExists(temp)
+
+  private object Writer:
+    /** How often an exit flush rechecks a write still in flight: 1 millisecond. */
+    val PollNanos: Long = 1_000_000L

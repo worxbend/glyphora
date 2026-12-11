@@ -131,3 +131,16 @@ final class PersistedSpec extends AnyFunSuite:
       assert(reported, "the refused write must be reported once the writer runs again, not swallowed")
       assert(Files.readString(path) == "written|2")
     }
+
+  test("i3-9 an exit-time flush writes a value still pending on disk, synchronously"):
+    withTempDir { dir =>
+      val path   = dir.resolve("state.txt")
+      val signal = Persisted.signal(path, "fresh" -> 0)(encode, decode)
+      // fill the detached owner's callback capacity, so the write stays pending with no worker draining it
+      (1 to RenderThread.DetachedQueueLimit).foreach(_ => RenderThread.runLater(()))
+      signal.set("last" -> 9)
+      try
+        Persisted.flushPendingWrites(System.nanoTime() + 2_000_000_000L)
+        assert(Files.readString(path) == "last|9")
+      finally RenderThread.drainPending()
+    }

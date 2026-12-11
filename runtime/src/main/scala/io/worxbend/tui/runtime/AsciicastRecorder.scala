@@ -7,7 +7,7 @@ import java.io.Writer
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.Locale
-import java.util.concurrent.{ArrayBlockingQueue, CountDownLatch}
+import java.util.concurrent.{ArrayBlockingQueue, CountDownLatch, TimeUnit}
 import scala.util.control.NonFatal
 
 /** Writes the frames of one run as an [[https://docs.asciinema.org/manual/asciicast/v2/ asciicast v2]] recording: a
@@ -38,6 +38,7 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
 
   private val queue                                = ArrayBlockingQueue[Job](AsciicastRecorder.QueueCapacity)
   @volatile private var failure: Option[Throwable] = None
+  @volatile private var dead                       = false // set once by the writer thread as it ends, for any reason
   private var closed                               = false // the calling thread's own view; the writer never reads it
 
   // writer-thread state: only `writeFrame` touches these
@@ -64,7 +65,7 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
     if !closed then
       val done = CountDownLatch(1)
       enqueue(Job.Flush(done))
-      awaitUninterruptibly(done.await())
+      awaitUninterruptibly(while !done.await(AsciicastRecorder.DeadPollMillis, TimeUnit.MILLISECONDS) && !dead do ())
       rethrowFailure()
 
   /** Writes what is queued, flushes and closes the writer, and stops the writer thread; later frames are ignored.
@@ -77,7 +78,11 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
       awaitUninterruptibly(writer.join())
       rethrowFailure()
 
-  private def enqueue(job: Job): Unit = awaitUninterruptibly(queue.put(job))
+  // Polls rather than `put`s: a writer thread that has died will never make room, and the job is moot then anyway.
+  private def enqueue(job: Job): Unit =
+    awaitUninterruptibly(
+      while !queue.offer(job, AsciicastRecorder.DeadPollMillis, TimeUnit.MILLISECONDS) && !dead do ()
+    )
 
   private def rethrowFailure(): Unit = failure.foreach(error => throw error)
 
@@ -94,10 +99,29 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
       catch case _: InterruptedException => interrupted = true
     if interrupted then Thread.currentThread().interrupt()
 
-  /** The writer thread's loop: one job at a time until `Stop`. After a failure it keeps taking jobs, so a caller
-    * blocked on a full queue or a flush is released, but writes nothing more.
+  /** The writer thread's loop: one job at a time until `Stop`. After a non-fatal failure it keeps taking jobs, so a
+    * caller blocked on a full queue or a flush is released, but writes nothing more. A fatal error ends the thread: it
+    * is recorded for the caller, `dead` releases every later wait, and flushes already queued are counted down.
     */
   private def drain(): Unit =
+    try takeJobs()
+    catch
+      case error: Throwable =>
+        if failure.isEmpty then failure = Some(error)
+        throw error
+    finally
+      dead = true
+      releaseLeftovers()
+
+  private def releaseLeftovers(): Unit =
+    val leftovers = java.util.ArrayList[Job]()
+    val _         = queue.drainTo(leftovers)
+    leftovers.forEach {
+      case Job.Flush(done)             => done.countDown()
+      case Job.Record(_, _) | Job.Stop => ()
+    }
+
+  private def takeJobs(): Unit =
     var running = true
     while running do
       queue.take() match
@@ -136,6 +160,9 @@ object AsciicastRecorder:
 
   /** How many frames may wait for the writer thread before [[AsciicastRecorder.apply]] waits for room. */
   private val QueueCapacity: Int = 256
+
+  /** How often a caller waiting on the writer thread checks whether that thread has died. */
+  private val DeadPollMillis: Long = 10L
 
   /** What the calling thread hands the writer thread. */
   private enum Job:
