@@ -356,10 +356,23 @@ final class MouseInteractionSpec extends AnyFunSuite with PilotFixture:
     assert(split.peek == 75)
     quitApp(pilot)
 
-  private def drag(pilot: Pilot, x: Int, y: Int): Unit =
+  test("a right-button drag leaves the splitPane divider alone"):
+    // a context-menu gesture starts with a right press, and must not drag the divider to the pointer
+    val split = Signal(50)
+    val pilot = startApp(splitPane(text("L").fill, text("R").fill, split))
+    drag(pilot, 10, 2, MouseButton.Right)
+    assert(split.peek == 50)
+    quitApp(pilot)
+
+  private def drag(pilot: Pilot, x: Int, y: Int, button: MouseButton = MouseButton.Left): Unit =
     pilot.backend.postEvent(
       io.worxbend.tui.core.Event.Mouse(
-        io.worxbend.tui.core.MouseEvent(Position(x, y), io.worxbend.tui.core.MouseEventKind.Drag, KeyModifiers.None)
+        io.worxbend.tui.core.MouseEvent(
+          Position(x, y),
+          io.worxbend.tui.core.MouseEventKind.Drag,
+          KeyModifiers.None,
+          button,
+        )
       )
     )
     val _ = pilot.waitForIdle()

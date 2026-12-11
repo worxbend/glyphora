@@ -38,6 +38,11 @@ extension [E <: Element](element: E)
   def caretStyle(style: CaretStyle): element.Self =
     element.withProps(element.props.copy(caretStyle = style))
 
+/** The letters whose `Alt+<letter>` chord [[editingChords]] gives a text field: word left and right, delete the word
+  * after the caret, cycle the kill ring. A focused field keeps these ahead of a `menuBar` mnemonic.
+  */
+private[dsl] val TextEntryAltChords: Set[Char] = Set('b', 'd', 'f', 'y')
+
 /** The editing chords every free-text node shares, over the [[io.worxbend.tui.widgets.EditBuffer EditBuffer]] both
   * editor states are:
   *
@@ -51,11 +56,6 @@ extension [E <: Element](element: E)
   *
   * Answers whether the event was one of them.
   */
-/** The letters whose `Alt+<letter>` chord [[editingChords]] gives a text field: word left and right, delete the word
-  * after the caret, cycle the kill ring. A focused field keeps these ahead of a `menuBar` mnemonic.
-  */
-private[dsl] val TextEntryAltChords: Set[Char] = Set('b', 'd', 'f', 'y')
-
 private def editingChords(state: w.EditBuffer, secret: Boolean = false)(event: KeyEvent): Boolean =
   val mods                                = event.modifiers
   val select                              = mods.hasAny(KeyModifiers.Shift)
@@ -232,6 +232,7 @@ final case class AutocompleteElement(
   override def debugName: String                                 = "autocomplete"
   private[dsl] override def editsText: Boolean                   = true
   private[dsl] override def componentRole: Option[ComponentRole] = Some(InputRole)
+  override def pointerShape: Option[PointerShape]                = textPointer(props)
 
   /** Caps how many matches the dropdown shows at once. */
   def maxSuggestions(count: Int): AutocompleteElement = copy(maxSuggestions = count)

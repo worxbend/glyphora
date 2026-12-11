@@ -48,6 +48,22 @@ final class LogConsoleScrollSpec extends AnyFunSuite with PilotFixture:
     ring.log(LogLevel.Info, "app", "record 11")
     assert(messages(console, 3) == Seq("record 6", "record 7", "record 8"))
 
+  test("scrollDown(Int.MaxValue) from a detached window re-attaches instead of overflowing"):
+    val state   = LogConsoleState()
+    val console = logConsole(numbered(10), state).zone(ZoneOffset.UTC)
+    val _       = messages(console, 3)
+    state.scrollUp(2)
+    state.scrollDown(Int.MaxValue)
+    assert(state.following)
+
+  test("scrollUp(Int.MinValue) does not wrap the window past the oldest record"):
+    val state   = LogConsoleState()
+    val console = logConsole(numbered(10), state).zone(ZoneOffset.UTC)
+    val _       = messages(console, 3)
+    state.scrollUp(2)
+    state.scrollUp(Int.MinValue)
+    assert(messages(console, 3) == Seq("record 8", "record 9", "record 10"))
+
   test("scrolling back down to the end re-attaches, and toggleFollow flips following by hand"):
     val ring    = numbered(10)
     val state   = LogConsoleState()

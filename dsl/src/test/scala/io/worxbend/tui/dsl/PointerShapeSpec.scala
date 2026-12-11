@@ -42,6 +42,19 @@ final class PointerShapeSpec extends AnyFunSuite with PilotFixture:
       pilot.mouseMove(1, 2).waitUntil("hand over the link")(backend.currentPointerShape == PointerShape.Pointer)
     }
 
+  test("an autocomplete field shows the I-beam like every other text-entry node"):
+    val backend = HeadlessBackend(Size(20, 4))
+    val app     = new TuiApp:
+      private val completion                        = AutocompleteState()
+      def view(using ReactiveScope, Theme): Element =
+        column(button("Go")(()), autocomplete(Seq("alpha", "beta"), completion))
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.mouseMove(0, 0).waitUntil("hand over the button")(backend.currentPointerShape == PointerShape.Pointer)
+    pilot.mouseMove(1, 1).waitUntil("I-beam over the autocomplete")(backend.currentPointerShape == PointerShape.Text)
+    pilot.interrupt()
+    val _       = pilot.awaitTermination()
+
   test("an explicit .pointer wins, and empty space hands the default back"):
     driving { (pilot, backend) =>
       pilot.mouseMove(2, 3).waitUntil("the explicit shape")(backend.currentPointerShape == PointerShape.Wait)

@@ -156,22 +156,12 @@ final case class DropdownElement(
     * offset, so the difference between the node's screen rectangle and its local one is the shift to undo.
     */
   private def floatList(area: Rect, buffer: Buffer, popupRows: Int, scrim: Element, popup: Element): Unit =
-    val screen     = FrameCoordinates.translate(area)
+    val screen = FrameCoordinates.translate(area)
     // no frame root: there is nothing to run out of room against, so the list opens below as it always did
-    val frame      = FrameCoordinates.frameBoundary.getOrElse(Rect(screen.x, screen.y, area.width, 1 + popupRows))
-    val roomBelow  = frame.bottom - (screen.y + 1)
-    val roomAbove  = screen.y - frame.y
-    val opensBelow = roomBelow >= popupRows || roomBelow >= roomAbove
-    val height     = math.min(popupRows, if opensBelow then roomBelow else roomAbove)
-    if height > 0 && !FrameCoordinates.visible(Rect(area.x, area.y, area.width, 1)).isEmpty then
-      val top    = if opensBelow then screen.y + 1 else screen.y - height
-      val shiftX = screen.x - area.x
-      val shiftY = screen.y - area.y
-      val target = Rect(area.x, top - shiftY, area.width, height)
-      if PortalQueue.isCollecting then
-        PortalQueue.offer(frame.offset(-shiftX, -shiftY), scrim)
-        PortalQueue.offer(target, popup)
-      else popup.widget.render(target, buffer)
+    val frame  = FrameCoordinates.frameBoundary.getOrElse(Rect(screen.x, screen.y, area.width, 1 + popupRows))
+    val target = Popups.placeVertically(screen, frame, screen.x, area.width, popupRows)
+    if !target.isEmpty && !FrameCoordinates.visible(Rect(area.x, area.y, area.width, 1)).isEmpty then
+      Popups.float(area, buffer, target, Seq(scrim -> frame), popup)
 
   private[dsl] def withProps(props: ElementProps): DropdownElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): DropdownElement = copy(floating = children)

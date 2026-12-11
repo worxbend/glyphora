@@ -1,7 +1,6 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{
-  Buffer,
   CharWidth,
   KeyCode,
   KeyEvent,
@@ -192,8 +191,8 @@ final case class ToolbarElement(
             if !props.inert then
               val placed = overflowTarget(area, popup.width, popup.height)
               if !placed.isEmpty then
-                val frame = popupFrame(area, 1 + popup.height)
-                floatPopup(area, buffer, placed, Seq(shown(shown.size - 2) -> frame), shown.last)
+                val frame = Popups.frame(area, 1 + popup.height)
+                Popups.float(area, buffer, placed, Seq(shown(shown.size - 2) -> frame), shown.last)
       case Some(state)                                   =>
         val current = strip(shown)
         (area, buffer) =>
@@ -205,14 +204,10 @@ final case class ToolbarElement(
     * frame has less room below than the popup needs and more above — clipped to the frame.
     */
   private def overflowTarget(area: Rect, width: Int, height: Int): Rect =
-    val frame      = popupFrame(area, 1 + height)
-    val screen     = FrameCoordinates.translate(area)
-    val x          = math.max(frame.x, math.min(screen.right, frame.right) - width)
-    val below      = frame.bottom - (screen.y + 1)
-    val above      = screen.y - frame.y
-    val opensBelow = below >= height || below >= above
-    val rows       = math.min(height, if opensBelow then below else above)
-    Rect(x, if opensBelow then screen.y + 1 else screen.y - rows, math.min(width, frame.width), math.max(0, rows))
+    val frame  = Popups.frame(area, 1 + height)
+    val screen = FrameCoordinates.translate(area)
+    val x      = math.max(frame.x, math.min(screen.right, frame.right) - width)
+    Popups.placeVertically(screen, frame, x, math.min(width, frame.width), height)
 
   private[dsl] def withProps(props: ElementProps): ToolbarElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): ToolbarElement = copy(decorated = children)
@@ -317,30 +312,6 @@ private[dsl] final case class MenuScrimElement(dismiss: () => Unit, props: Eleme
       case _                   => false
   }
 
-/** Hands each scrim (with its screen rectangle) and then `popup` to the frame root, `popup` at `screenTarget` (screen
-  * coordinates) — or, outside a frame, paints the popup in place. `area` is the local area of the node doing the
-  * floating, whose screen placement gives the shift back to the local coordinates [[PortalQueue.offer]] expects.
-  */
-private def floatPopup(
-    area: Rect,
-    buffer: Buffer,
-    screenTarget: Rect,
-    scrims: Seq[(Element, Rect)],
-    popup: Element,
-): Unit =
-  val screen = FrameCoordinates.translate(area)
-  val shiftX = screen.x - area.x
-  val shiftY = screen.y - area.y
-  if PortalQueue.isCollecting then
-    scrims.foreach((scrim, rect) => if !rect.isEmpty then PortalQueue.offer(rect.offset(-shiftX, -shiftY), scrim))
-    PortalQueue.offer(screenTarget.offset(-shiftX, -shiftY), popup)
-  else popup.widget.render(screenTarget.offset(-shiftX, -shiftY), buffer)
-
-/** The frame a node floating a popup is drawn in: the host's boundary, or — outside a host — a generous stand-in. */
-private def popupFrame(area: Rect, fallbackHeight: Int): Rect =
-  val screen = FrameCoordinates.translate(area)
-  FrameCoordinates.frameBoundary.getOrElse(Rect(screen.x, screen.y, math.max(area.width, 80), fallbackHeight))
-
 /** A one-row menu bar over [[io.worxbend.tui.widgets.MenuBar w.MenuBar]] with drop-downs drawn by the existing
   * [[io.worxbend.tui.widgets.Menu w.Menu]] through the frame root, over everything else. `Alt+<mnemonic>` opens a menu
   * and the `menu-bar` framework key (`F10`) opens the first, whatever holds focus; while a menu is open `Left`/`Right`
@@ -387,7 +358,7 @@ final case class MenuBarElement(
       current.render(Rect(area.x, area.y, area.width, math.min(1, area.height)), buffer, state)
       (openMenu, children) match
         case (Some(index), Seq(above, below, popup)) if !props.inert && !area.isEmpty =>
-          val frame  = popupFrame(area, 1 + current.dropdown(index).heightAt(0).getOrElse(0))
+          val frame  = Popups.frame(area, 1 + current.dropdown(index).heightAt(0).getOrElse(0))
           val screen = FrameCoordinates.translate(area)
           val menu   = current.dropdown(index)
           val width  = math.min(menu.widthAt(0).getOrElse(0), frame.width)
@@ -401,7 +372,7 @@ final case class MenuBarElement(
             above -> Rect(frame.x, frame.y, frame.width, math.max(0, screen.y - frame.y)),
             below -> Rect(frame.x, top, frame.width, math.max(0, frame.bottom - top)),
           )
-          if height > 0 then floatPopup(area, buffer, Rect(x, top, width, height), scrims, popup)
+          if height > 0 then Popups.float(area, buffer, Rect(x, top, width, height), scrims, popup)
         case _                                                                        => ()
   private[dsl] def withProps(props: ElementProps): MenuBarElement = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): MenuBarElement = copy(floating = children)
@@ -527,10 +498,10 @@ final case class ContextMenuElement(
       children.headOption.foreach(_.widget.render(area, buffer))
       (state.at, children.drop(1)) match
         case (Some(at), Seq(scrim, popup)) if !props.inert =>
-          val frame  = popupFrame(area, at.y + menu.heightAt(0).getOrElse(0))
+          val frame  = Popups.frame(area, at.y + menu.heightAt(0).getOrElse(0))
           val target =
             w.ContextMenu.placement(at, menu.widthAt(0).getOrElse(0), menu.heightAt(0).getOrElse(0), frame)
-          if !target.isEmpty then floatPopup(area, buffer, target, Seq(scrim -> frame), popup)
+          if !target.isEmpty then Popups.float(area, buffer, target, Seq(scrim -> frame), popup)
         case _                                             => ()
   private[dsl] def withProps(props: ElementProps): ContextMenuElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): ContextMenuElement = copy(decorated = children)

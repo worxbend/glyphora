@@ -552,6 +552,12 @@ trait TuiApp:
   protected final def focusedKey: Option[String] =
     activeFocus.get().flatMap(_.focusedKey)
 
+  /** How the element declared with `.key(key)` is announced — see [[ElementHost.accessibleLabel]]: `button Save,
+    * disabled`. `None` when no element on the last frame carried the key or the app is not running. Render-thread only.
+    */
+  final def accessibleLabel(key: String): Option[String] =
+    activeHost.get().flatMap(_.accessibleLabel(key))
+
   /** Where the element declared with `.key(key)` was painted on the last frame: its rect in the frame's coordinates,
     * mapped out of any `scrollView` it sits in, so a test clicks it without knowing the layout —
     * `pilot.click(app.boundsOf("save").get)`. `None` when no element on the last frame carried the key, when it was
@@ -564,12 +570,6 @@ trait TuiApp:
     * Readable from the test thread once the frame has been observed as drawn (`pilot.waitForIdle()` first): the answer
     * is the last *published* frame's record, never the paint in progress.
     */
-  /** How the element declared with `.key(key)` is announced — see [[ElementHost.accessibleLabel]]: `button Save,
-    * disabled`. `None` when no element on the last frame carried the key or the app is not running. Render-thread only.
-    */
-  final def accessibleLabel(key: String): Option[String] =
-    activeHost.get().flatMap(_.accessibleLabel(key))
-
   final def boundsOf(key: String): Option[Rect] =
     boundsRequested = true
     activeHost.get().flatMap(_.boundsOf(key))
@@ -1089,12 +1089,6 @@ trait TuiApp:
       screen.presentation == Presentation.Modal && screen.dismissal.byClickOutside
     )
 
-  /** The composed view: base -> screens -> palette -> toasts.
-    *
-    * The theme is resolved once here and passed *into* `view` and every screen's `view` as a `using` argument, not
-    * merely installed as a given around the call — a given installed here is lexically scoped to this method and would
-    * not be in scope inside an app's own `view` body.
-    */
   /** [[theme]] with an auto theme ([[Theme.isAuto]]) resolved against the terminal's colour scheme; any other theme is
     * returned as is. Reading the scheme through `scope` is what subscribes a frame to a later mode 2031 report.
     */
@@ -1105,9 +1099,6 @@ trait TuiApp:
     val configured = theme
     configured.resolve(scheme)
 
-  /** Pushes the bound progress source's current value to the taskbar when it differs from what is showing. Read under
-    * `scope`, so a change to the source schedules the frame that pushes it.
-    */
   /** The debug-border overlay and then the F12 overlay over the frame just composed — see [[Inspector]]. Painted after
     * effects, so it is never dissolved.
     */
@@ -1116,6 +1107,9 @@ trait TuiApp:
     if inspectorMode != InspectorMode.Off then
       frame.renderWidget(Inspector.overlay(run.host, inspectorMode, inspectedPointer), frame.area)
 
+  /** Pushes the bound progress source's current value to the taskbar when it differs from what is showing. Read under
+    * `scope`, so a change to the source schedules the frame that pushes it.
+    */
   private def syncTaskbar(using scope: ReactiveScope): Unit =
     taskbarSource.foreach(source => showTaskbar(source(scope)))
 
@@ -1145,6 +1139,12 @@ trait TuiApp:
       handle.setPointerShape(wanted)
       shownPointer = wanted
 
+  /** The composed view: base -> screens -> palette -> toasts.
+    *
+    * The theme is resolved once here and passed *into* `view` and every screen's `view` as a `using` argument, not
+    * merely installed as a given around the call — a given installed here is lexically scoped to this method and would
+    * not be in scope inside an app's own `view` body.
+    */
   private def effectiveView(resolved: Theme)(using scope: ReactiveScope): Element =
     given Theme      = resolved
     val entries      = screenStack.entries
@@ -1192,10 +1192,6 @@ trait TuiApp:
     */
   private val colorSchemeSignal: Signal[ColorScheme] = Signal(ColorScheme.Unknown)
 
-  // Terminal-state bookkeeping for the modern OSC set, written only on the render thread and reset at the start of every
-  // run: the pointer shape and taskbar progress the terminal was last told, the bound progress source, and whether the
-  // terminal window has focus (true until the terminal says otherwise, since a terminal without focus reporting never
-  // says anything).
   /** [[debugLayout]], asked once per app instance rather than once per frame. */
   private lazy val debugLayoutOn: Boolean = debugLayout
 
@@ -1205,6 +1201,10 @@ trait TuiApp:
   private var inspectorMode: InspectorMode       = InspectorMode.Off
   private var inspectedPointer: Option[Position] = None
 
+  // Terminal-state bookkeeping for the modern OSC set, written only on the render thread and reset at the start of every
+  // run: the pointer shape and taskbar progress the terminal was last told, the bound progress source, and whether the
+  // terminal window has focus (true until the terminal says otherwise, since a terminal without focus reporting never
+  // says anything).
   private var shownPointer: PointerShape                           = PointerShape.Default
   private var shownTaskbar: TaskbarState                           = TaskbarState.Cleared
   private var taskbarSource: Option[ReactiveScope => TaskbarState] = None

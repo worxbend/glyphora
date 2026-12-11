@@ -30,13 +30,13 @@ final class LogConsoleState extends VersionedState:
   def scrollUp(count: Int = 1): Unit =
     if followValue then top = tailTop
     followValue = false
-    top = math.max(0, top - count)
+    top = clampedTop(top.toLong - count)
     touch()
 
   /** Scrolls `count` records towards the newest; reaching the end re-attaches to the tail. */
   def scrollDown(count: Int = 1): Unit =
     if !followValue then
-      top = math.min(tailTop, top + count)
+      top = clampedTop(top.toLong + count)
       if top >= tailTop then followValue = true
       touch()
 
@@ -60,6 +60,9 @@ final class LogConsoleState extends VersionedState:
     else followTail()
 
   private def tailTop: Int = math.max(0, lastRows - lastHeight)
+
+  // Long, so `scrollDown(Int.MaxValue)` — "to the end" — cannot wrap negative and leave the console detached
+  private def clampedTop(target: Long): Int = math.max(0L, math.min(tailTop.toLong, target)).toInt
 
   /** The first row to draw for `rows` filtered records in a viewport `height` rows tall, remembering both for the
     * scroll methods. Called by the render; clamps a detached window that the records no longer reach.

@@ -8,6 +8,7 @@ import io.worxbend.tui.core.{
   KeyEvent,
   Layout,
   Line,
+  MouseButton,
   MouseEventKind,
   Position,
   Rect,
@@ -345,7 +346,7 @@ final case class SplitPaneElement(
   private[dsl] override def selectionIsFocusCue: Boolean                     = true
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some { (event, area) =>
-      if event.kind == MouseEventKind.Drag then
+      if event.kind == MouseEventKind.Drag && event.button == MouseButton.Left then
         val fraction = axis match
           case Direction.Horizontal => (event.position.x - area.x).toDouble / math.max(1, area.width)
           case Direction.Vertical   => (event.position.y - area.y).toDouble / math.max(1, area.height)
