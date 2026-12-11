@@ -181,3 +181,16 @@ final class RunStatsSpec extends AnyFunSuite:
       assert(next.summary.mean == ((values.map(BigInt(_)).sum + BigInt(values.last)) / 3).toLong)
     assert(LatencySummary.ofSorted(Vector(Long.MinValue, Long.MaxValue)).mean == 0L)
     assert(LatencySummary.ofSorted(Vector(Long.MinValue, Long.MinValue)).mean == Long.MinValue)
+
+  test("mean stays exact when the running sum overflows partway through the samples"):
+    val values = Vector(Long.MinValue, Long.MinValue, -1L, Long.MaxValue, Long.MaxValue)
+    assert(LatencySummary.ofSorted(values).mean == (values.map(BigInt(_)).sum / values.size).toLong)
+    val rising = Vector(-1L, Long.MaxValue, Long.MaxValue)
+    assert(LatencySummary.ofSorted(rising).mean == (rising.map(BigInt(_)).sum / rising.size).toLong)
+
+  test("a batch entirely at or above the current maximum appends in order"):
+    val initial = record(Vector(0L, 4L), 2)
+    val next    = initial.record(Vector(Sample.Ok(9L), Sample.Ok(4L)), 2)
+    assert(next.latencies == Vector(0L, 4L, 4L, 9L))
+    assert(next.summary == LatencySummary.ofSorted(Vector(0L, 4L, 4L, 9L)))
+    assert(next.histogram == Histogram.of(next.latencies, 2))

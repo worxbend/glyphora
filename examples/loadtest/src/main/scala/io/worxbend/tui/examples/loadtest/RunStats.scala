@@ -34,29 +34,36 @@ final case class RunStats(
   /** Folds a whole drained batch in at once — per-sample `copy` would rebuild the error map thousands of times a second
     * for no benefit.
     *
-    * The cost is O(batch) plus one merge into the sorted `latencies`; the only O(n) path left is the histogram rebuild
-    * on a new extreme, and even a million-request run does that a handful of times.
+    * A batch with no successes reuses `latencies` and `summary` untouched. Otherwise the sorted merge is O(n + m), cut
+    * to O(m) when the whole batch lands at or above the current maximum, and the summary walks the merged vector once;
+    * the histogram adds a full rebuild only on a new extreme, which even a million-request run hits a handful of times.
     */
   def record(batch: Vector[Sample], histogramBuckets: Int): RunStats =
     if batch.isEmpty then this
     else
       val successes = batch.collect { case Sample.Ok(micros) => micros }.sorted
       val failures  = batch.collect { case Sample.Failed(reason) => reason }
-      val merged    = mergeSorted(latencies, successes)
+      val merged    = if successes.isEmpty then latencies else mergeSorted(latencies, successes)
       RunStats(
         sent = sent + batch.size,
         ok = ok + successes.size,
         failed = failed + failures.size,
         latencies = merged,
         errors = failures.foldLeft(errors)((tally, reason) => tally.updated(reason, tally.getOrElse(reason, 0) + 1)),
-        summary = LatencySummary.ofSorted(merged),
+        summary = if successes.isEmpty then summary else LatencySummary.ofSorted(merged),
         histogram = foldHistogram(successes, merged, histogramBuckets),
       )
 
   /** Merges `incoming` (already sorted) into `existing` (already sorted) in O(n + m) — re-sorting the accumulated
-    * vector on every batch would be O(n log n) per render tick.
+    * vector on every batch would be O(n log n) per render tick. A batch that starts at or above the current maximum is
+    * appended instead, which shares the existing vector's structure and costs O(m).
     */
   private def mergeSorted(existing: Vector[Long], incoming: Vector[Long]): Vector[Long] =
+    if incoming.isEmpty then existing
+    else if existing.isEmpty || existing.last <= incoming.head then existing.appendedAll(incoming)
+    else interleave(existing, incoming)
+
+  private def interleave(existing: Vector[Long], incoming: Vector[Long]): Vector[Long] =
     val builder = Vector.newBuilder[Long]
     var left    = 0
     var right   = 0
@@ -119,11 +126,28 @@ object LatencySummary:
         count = sorted.size,
         min = sorted.head,
         max = sorted.last,
-        mean = (sorted.iterator.map(BigInt(_)).sum / sorted.size).toLong,
+        mean = exactMean(sorted),
         p50 = percentile(sorted, 0.50),
         p90 = percentile(sorted, 0.90),
         p99 = percentile(sorted, 0.99),
       )
+
+  /** Truncating mean over any `Long` inputs. Sums in a `Long` and widens to `BigInt` only from the first sample that
+    * would overflow, so a normal run allocates nothing per sample on the render tick.
+    */
+  private def exactMean(values: Vector[Long]): Long =
+    var total    = 0L
+    var index    = 0
+    var overflow = false
+    while !overflow && index < values.length do
+      val value = values(index)
+      val next  = total + value
+      if ((total ^ next) & (value ^ next)) < 0 then overflow = true
+      else
+        total = next
+        index += 1
+    if overflow then ((BigInt(total) + values.iterator.drop(index).map(BigInt(_)).sum) / values.length).toLong
+    else total / values.length
 
   /** Nearest-rank percentile over an already-sorted vector. The toolkit ships no statistics helpers — this is the whole
     * of what a load test needs, so it lives here rather than being hunted for.
