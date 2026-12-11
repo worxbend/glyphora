@@ -425,7 +425,7 @@ trait Backend:
     else
       size
         .flatMap(sz => Backend.attempt(Backend.renderBlock(sz.width, height, widget)))
-        .flatMap(buffer => printAbove(Backend.plainRows(buffer)))
+        .flatMap(buffer => printAbove(FrameEncoder.plainLines(buffer)))
 
   /** Erases part of the screen, as `kind` describes.
     *
@@ -559,37 +559,6 @@ private[terminal] object Backend:
     widget.render(area, buffer)
     buffer
 
-  /** The text of `buffer`, one string per row, with trailing blanks removed.
-    *
-    * How [[Backend.insertBefore]]'s default implementation flattens a rendered block back down to the plain lines
-    * [[Backend.printAbove]] takes. Styling is dropped — that is the whole point of the fallback — but the glyphs and
-    * their columns are kept.
-    *
-    * Continuation columns are skipped rather than printed. A two-column grapheme (a CJK ideograph, most emoji) occupies
-    * two cells, and the second one is a reserved blank the terminal never draws: writing it out would push everything
-    * after it one column to the right. Trailing blanks go because a row is padded to the terminal's full width, and a
-    * scrollback line that carries that padding is a line whose background bleeds to the edge of the window.
-    *
-    * Every symbol goes through [[FrameEncoder.guarded]], as in the ANSI encoders: plain rows reach standard output in a
-    * `Plain` no-TTY run, and a control byte a `Cell` carries must not arrive there as a live escape sequence.
-    */
-  def plainRows(buffer: Buffer): Seq[String] =
-    val rows = Seq.newBuilder[String]
-    var y    = buffer.area.y
-    while y < buffer.area.bottom do
-      val row = StringBuilder()
-      var x   = buffer.area.x
-      while x < buffer.area.right do
-        if !buffer.isContinuation(x, y) then row ++= FrameEncoder.guarded(buffer.get(x, y).symbol)
-        x += 1
-      rows += trimRightBlanks(row.result())
-      y += 1
-    rows.result()
-
-  /** `text` without its trailing blanks. */
-  private def trimRightBlanks(text: String): String =
-    text.reverse.dropWhile(_ == ' ').reverse
-
   /** The answer both scroll-region defaults give: this backend has no scroll region to offer.
     *
     * A failure rather than a silent success, because the caller's fallback is to repaint the rows itself. A no-op that
@@ -598,67 +567,3 @@ private[terminal] object Backend:
   private def scrollUnsupported(region: RowRange, lines: Int): Either[BackendError, Unit] =
     val _ = (region, lines)
     Left(BackendError.UnsupportedTerminal("this backend has no scroll region"))
-
-/** An inclusive, zero-based band of terminal rows — the unit [[Backend.scrollRegionUp]] operates on.
-  *
-  * Rows only, and deliberately not a [[io.worxbend.tui.core.Rect]]: a `Rect` carries columns, and the terminal's own
-  * scroll region has no column margins on the emulators this library targets. Handing one over would promise a
-  * horizontal bound that the sequence then quietly ignores, moving the full width of every row inside the band.
-  *
-  * `bottom` is inclusive because that is how DECSTBM reads and how every reference for it is written; an exclusive
-  * bound here would put an off-by-one between this type and the specification it exists to express.
-  */
-final case class RowRange(top: Int, bottom: Int):
-  require(top >= 0, s"a row range starts at or after row 0, got $top")
-  require(bottom >= top, s"a row range ends at or after it starts, got $top..$bottom")
-
-  /** How many rows the band covers — at least one, since `bottom` is inclusive. */
-  def height: Int = bottom - top + 1
-
-/** Which part of the screen [[Backend.clearRegion]] erases.
-  *
-  * Everything except `All` is relative to where the cursor currently is, which is what makes the partial forms useful
-  * to a viewport that owns only some of the screen: it positions the cursor at the start of its own region and erases
-  * from there, leaving the user's scrollback above it intact.
-  */
-enum ClearType:
-
-  /** The whole display (`CSI 2J`). */
-  case All
-
-  /** From the cursor to the end of the display (`CSI 0J`). */
-  case AfterCursor
-
-  /** From the start of the display up to and including the cursor (`CSI 1J`). */
-  case BeforeCursor
-
-  /** The whole line the cursor is on (`CSI 2K`). */
-  case CurrentLine
-
-  /** From the cursor to the end of its line (`CSI 0K`). */
-  case UntilNewLine
-
-/** Why a [[Backend]] operation could not be carried out. */
-enum BackendError:
-
-  /** The terminal's underlying I/O failed — a closed stream, a disconnected TTY, a write that could not complete. */
-  case Io(cause: Throwable)
-
-  /** The terminal lacks a capability the operation needs (no alternate screen, no TTY at all). */
-  case UnsupportedTerminal(reason: String)
-
-  /** Raw mode was asked to be left when it had never been entered. */
-  case NotInRawMode
-
-  /** One human-readable line describing the failure, for an app that reports it to the user.
-    *
-    * The generated `toString` of an enum case is a constructor call — `Io(java.io.IOException: Stream closed)` — which
-    * is a fine debugging string and a poor thing to print at someone. This is the sentence to print instead.
-    */
-  def message: String =
-    this match
-      case Io(cause)                   =>
-        val detail = Option(cause.getMessage).getOrElse(cause.getClass.getName)
-        s"terminal I/O failed: $detail"
-      case UnsupportedTerminal(reason) => s"terminal not supported: $reason"
-      case NotInRawMode                => "the terminal is not in raw mode"

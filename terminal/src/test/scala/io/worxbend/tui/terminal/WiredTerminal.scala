@@ -17,9 +17,17 @@ import java.nio.charset.StandardCharsets.UTF_8
   *   - a `LineDisciplineTerminal` writes through synchronously and emits nothing of its own, so a byte in the sink is a
   *     byte this backend wrote.
   *
+  * `env` is the environment the backend reads its `GLYPHORA_*` and multiplexer variables from — empty unless a test
+  * names one, so the developer's own shell cannot change what a suite asserts. `knownCapabilities` skips the capability
+  * probe, as [[JLine3Backend.create]]'s parameter of the same name does.
+  *
   * Single-threaded: one test owns one harness.
   */
-private[terminal] final class WiredTerminal(termType: String):
+private[terminal] final class WiredTerminal(
+    termType: String,
+    env: Map[String, String],
+    knownCapabilities: Option[TerminalCapabilities],
+):
 
   private val sink = ByteArrayOutputStream()
 
@@ -28,7 +36,7 @@ private[terminal] final class WiredTerminal(termType: String):
     LineDisciplineTerminal("glyphora-contract", termType, sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
 
   /** The backend under test. */
-  val backend: JLine3Backend = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor)
+  val backend: JLine3Backend = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor, env, knownCapabilities)
 
   /** Everything written to the terminal since the last [[forget]], decoded the way the terminal encoded it. */
   def written: String = sink.toString(UTF_8)
@@ -43,8 +51,12 @@ private[terminal] object WiredTerminal:
     * Closing twice is part of the backend's contract — the shutdown hook races the runner's teardown — so a test that
     * has already closed the backend itself is not disturbed by this.
     */
-  def using[A](termType: String)(body: WiredTerminal => A): A =
-    val harness = WiredTerminal(termType)
+  def using[A](
+      termType: String,
+      env: Map[String, String] = Map.empty,
+      knownCapabilities: Option[TerminalCapabilities] = None,
+  )(body: WiredTerminal => A): A =
+    val harness = WiredTerminal(termType, env, knownCapabilities)
     try body(harness)
     finally
       val _ = harness.backend.close()

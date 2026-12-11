@@ -1,11 +1,7 @@
 package io.worxbend.tui.terminal
 
-import org.jline.terminal.{Size, Sized, Terminal}
-import org.jline.terminal.impl.LineDisciplineTerminal
+import org.jline.terminal.Size
 import org.scalatest.funsuite.AnyFunSuite
-
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets.UTF_8
 
 /** Kitty maintains two independent stacks: a push on main cannot dress alternate. */
 final class KeyboardScreenSpec extends AnyFunSuite:
@@ -27,17 +23,13 @@ final class KeyboardScreenSpec extends AnyFunSuite:
 
   for fullscreen <- Seq(false, true); enhanced <- Seq(false, true) do
     test(s"fullscreen=$fullscreen enhanced=$enhanced owns only the current screen's kitty stack"):
-      val sink           = ByteArrayOutputStream()
-      val terminal       =
-        LineDisciplineTerminal("keyboard-screen", "xterm-256color", sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
-      terminal.setSize(Size.of(20, 4): Sized)
-      val backend        =
-        JLine3Backend.wrapping(terminal, ColorDepth.TrueColor, knownCapabilities = Some(TerminalCapabilities.unknown))
-      val model          = Screens()
-      def replay(): Unit =
-        model.replay(sink.toString(UTF_8))
-        sink.reset()
-      try
+      WiredTerminal.using("xterm-256color", knownCapabilities = Some(TerminalCapabilities.unknown)) { harness =>
+        harness.terminal.setSize(Size.of(20, 4))
+        val backend        = harness.backend
+        val model          = Screens()
+        def replay(): Unit =
+          model.replay(harness.written)
+          harness.forget()
         assert(backend.enableRawMode().isRight)
         if fullscreen then assert(backend.enterAlternateScreen().isRight)
         if enhanced then assert(backend.enableKeyEventTypes().isRight)
@@ -62,7 +54,7 @@ final class KeyboardScreenSpec extends AnyFunSuite:
         replay()
         assert(!model.alternate)
         assert(model.main.isEmpty && model.alt.isEmpty)
-      finally backend.close()
+      }
 
   test("blind RestoreAll leaves inherited keyboard stacks alone while resetting the screen"):
     val model = Screens()
@@ -74,14 +66,11 @@ final class KeyboardScreenSpec extends AnyFunSuite:
 
   test("pointer reset uses the empty OSC22 form on release and emergency restoration"):
     assert(AnsiSequences.ResetPointerShape == "\u001b]22;\u001b\\")
-    val sink     = ByteArrayOutputStream()
-    val terminal =
-      LineDisciplineTerminal("pointer-reset", "xterm-256color", sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
-    val backend  = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor)
-    try
+    WiredTerminal.using("xterm-256color") { harness =>
+      val backend = harness.backend
       assert(backend.setPointerShape(PointerShape.Text).isRight)
-      sink.reset()
+      harness.forget()
       assert(backend.suspend(()).isRight)
-      assert(sink.toString(UTF_8).contains("\u001b]22;\u001b\\"))
+      assert(harness.written.contains("\u001b]22;\u001b\\"))
       assert(AnsiSequences.RestoreAll.contains("\u001b]22;\u001b\\"))
-    finally backend.close()
+    }

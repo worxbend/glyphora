@@ -102,74 +102,16 @@ private[terminal] final class InputDecoder(
   /** In-flight paste progress belongs to the decoder, not a decode call: a wake only suspends its read. */
   private var paste: Option[PasteProgress] = None
 
-  /** Events decoded while a reply round trip was waiting for its reply, waiting their turn.
-    *
-    * A cursor-position query is a round trip: the reply travels back on the same stream the user's keystrokes do, and a
-    * key pressed while it is in flight arrives first. Dropping those keys would make an inline app lose input every
-    * time it anchored itself, so they are held here and handed to the next [[decode]] in the order they arrived.
-    *
-    * Bounded: a query can be armed with `Duration.Inf` — see [[awaitReply]] — and on a terminal that never answers it
-    * waits forever, so input that keeps arriving in the meantime must not grow this queue without limit. Past
-    * [[InputDecoder.DeferredQueueLimit]] the *oldest* is dropped, and [[deferredDrops]] counts how many were: the same
-    * bounded-queue policy the runtime's render loop documents for work nobody is draining.
+  /** The reply round trips' half of the decoder's state: answers awaited, answers received, and the events deferred
+    * while waiting. See [[ReplyCapture]].
     */
-  private val deferred = scala.collection.mutable.Queue.empty[Event]
+  private val replies = ReplyCapture()
 
-  /** How many events have been dropped because [[deferred]] was full, since this decoder was constructed. */
-  private var deferredDropped = 0L
+  /** How many deferred events have been dropped because the queue was full. See [[ReplyCapture.deferredDrops]]. */
+  private[terminal] def deferredDrops: Long = replies.deferredDrops
 
-  /** The count a test can assert on: a queue that silently drops work needs one number that says it did. */
-  private[terminal] def deferredDrops: Long = deferredDropped
-
-  /** Queues `event` for a later [[decode]], dropping the oldest deferred event once the queue is full.
-    *
-    * The oldest rather than the newest, for the reason the render loop gives for the same choice: the events describe
-    * arriving state, and if only some can be kept, the most recent ones are the ones worth keeping. The drop is counted
-    * in [[deferredDrops]] rather than swallowed.
-    */
-  private def defer(event: Event): Unit =
-    if deferred.length >= InputDecoder.DeferredQueueLimit then
-      val _ = deferred.dequeue()
-      deferredDropped += 1
-    deferred.enqueue(event)
-
-  /** Whether a `CSI … R` currently means a cursor-position report rather than the F3 key. See [[readCursorReport]]. */
-  private var awaitingCursorReport = false
-
-  /** Where the report that [[readCursorReport]] is waiting for said the cursor was, once one arrives. */
-  private var reportedCursor: Option[Position] = None
-
-  /** What the terminal has said about itself so far, while [[readCapabilityReport]] is listening, and whether the DA1
-    * fence that ends the listening has arrived.
-    *
-    * Only meaningful during a probe. Outside one a private-parameter reply is still dropped, unread, exactly as it was
-    * before — a stray device-attributes answer that arrives mid-session must not rewrite what was established at
-    * start-up.
-    */
-  private var probing           = false
-  private var probed            = TerminalCapabilities.unknown
-  private var probeFenceReached = false
-
-  /** How large the terminal said its text area was in pixels, once a `CSI 4 ; h ; w t` reply arrives.
-    *
-    * No companion flag, unlike [[awaitingCursorReport]]: a `t` final byte encodes no key, so this reply is unambiguous
-    * whether or not a query is outstanding and can be recognised at any moment.
-    */
-  private var reportedTextArea: Option[Size] = None
-
-  /** The pixel fields of the last mode 2048 in-band resize report, until [[takeInBandPixels]] collects them. A report
-    * whose pixel fields are absent or zero leaves this unset: it measured nothing, and the pixel query stays the
-    * source.
-    */
-  private var inBandPixels: Option[Size] = None
-
-  /** The pixel size the last in-band resize report carried, once — the backend folds it into its pixel cache right
-    * after the read that decoded the report. Render-thread-confined, like every other decoder state.
-    */
-  private[terminal] def takeInBandPixels(): Option[Size] =
-    val taken = inBandPixels
-    inBandPixels = None
-    taken
+  /** The pixel size the last in-band resize report carried, once. See [[ReplyCapture.takeInBandPixels]]. */
+  private[terminal] def takeInBandPixels(): Option[Size] = replies.takeInBandPixels()
 
   /** Decodes the next event, blocking up to `timeoutMillis` for the first character.
     *
@@ -179,8 +121,7 @@ private[terminal] final class InputDecoder(
     * that round trip reaches the application in the order it was typed.
     */
   def decode(timeoutMillis: Long): Option[Event] =
-    if deferred.nonEmpty then Some(deferred.dequeue())
-    else decodeOnce(timeoutMillis)
+    replies.takeDeferred().orElse(decodeOnce(timeoutMillis))
 
   /** [[decode]] without the deferred queue: one read, one decode. */
   private def decodeOnce(timeoutMillis: Long): Option[Event] =
@@ -209,18 +150,17 @@ private[terminal] final class InputDecoder(
     * [[isFunctionKey3]] explains why the two cannot be told apart on their contents alone.
     *
     * Anything else that decodes while the reply is awaited is a real event the user produced, so it is queued rather
-    * than dropped and comes back out of the next [[decode]] calls in order — in order up to [[deferred]]'s bound, past
-    * which the oldest waiters are dropped and counted in [[deferredDrops]]. `None` means the terminal did not answer in
-    * time — which is the ordinary outcome on a terminal that does not implement the report, not a failure.
+    * than dropped and comes back out of the next [[decode]] calls in order — in order up to the deferred queue's bound,
+    * past which the oldest waiters are dropped and counted in [[deferredDrops]]. `None` means the terminal did not
+    * answer in time — which is the ordinary outcome on a terminal that does not implement the report, not a failure.
     *
     * Subject to the same one-reader rule as [[decode]], and for a sharper reason: a second thread decoding concurrently
     * would take the reply out of this one's hands and drop it as an unrecognised sequence.
     */
   private[terminal] def readCursorReport(timeout: Duration): Option[Position] =
-    awaitingCursorReport = true
-    reportedCursor = None
-    try awaitReply(timeout, () => reportedCursor)
-    finally awaitingCursorReport = false
+    replies.armCursorReport()
+    try awaitReply(timeout, () => replies.cursorReport)
+    finally replies.disarmCursorReport()
 
   /** Reads the terminal's reply to [[AnsiSequences.RequestTextAreaPixels]], giving up after `timeout`.
     *
@@ -230,8 +170,8 @@ private[terminal] final class InputDecoder(
     * ordinary outcome on the many terminals that do not implement the report.
     */
   private[terminal] def readTextAreaSize(timeout: Duration): Option[Size] =
-    reportedTextArea = None
-    awaitReply(timeout, () => reportedTextArea)
+    replies.armTextAreaReport()
+    awaitReply(timeout, () => replies.textAreaReport)
 
   /** Reads the terminal's answers to the capability queries, giving up after `timeout`.
     *
@@ -240,25 +180,23 @@ private[terminal] final class InputDecoder(
     * to be answered has been.
     *
     * Subject to the same rules as the other two reply round trips: render thread only, and a key typed while the
-    * answers are in flight is queued rather than dropped, both bounded as [[deferred]] documents. A terminal that
+    * answers are in flight is queued rather than dropped, both bounded as [[ReplyCapture]] documents. A terminal that
     * answers nothing at all — including one that does not implement DA1 — costs the full timeout once, at start-up, and
     * yields [[TerminalCapabilities.unknown]], which every caller reads as "use the features anyway".
     */
   private[terminal] def readCapabilityReport(timeout: Duration): TerminalCapabilities =
-    probing = true
-    probed = TerminalCapabilities.unknown
-    probeFenceReached = false
+    replies.armProbe()
     try
-      val _ = awaitReply(timeout, () => Option.when(probeFenceReached)(()))
-      probed
-    finally probing = false
+      val _ = awaitReply(timeout, () => Option.when(replies.isProbeFenceReached)(()))
+      replies.probeResult
+    finally replies.disarmProbe()
 
   /** Pumps the decoder until `arrived` answers or `timeout` runs out, queueing every real event it meets.
     *
     * Shared by the two reply round trips so there is one loop, and therefore one place where the ordering guarantee
     * they both make — nothing the user typed is lost, it is only deferred — is actually implemented. The "nothing is
-    * lost" half holds up to [[deferred]]'s bound: past it the oldest deferred events are dropped and counted, which is
-    * what keeps an unbounded wait on a chatty terminal from growing the queue without end.
+    * lost" half holds up to the deferred queue's bound: past it the oldest deferred events are dropped and counted,
+    * which is what keeps an unbounded wait on a chatty terminal from growing the queue without end.
     *
     * `Duration.Inf` means "wait until the reply arrives", and so does any finite wait too large to express in
     * nanoseconds. That second case is not pedantry: `Long.MaxValue * 1_000_000` does not fit in a `Long`, it wraps
@@ -276,7 +214,7 @@ private[terminal] final class InputDecoder(
       val remaining =
         if unbounded then InputDecoder.UnboundedPollMillis
         else math.max(1L, (deadline - nanoTime()) / NanosPerMilli)
-      decodeOnce(remaining).foreach(defer)
+      decodeOnce(remaining).foreach(replies.defer)
     arrived()
 
   private def decodeFirst(first: Int): Option[Event] =
@@ -393,7 +331,7 @@ private[terminal] final class InputDecoder(
     * terminator gets here: a truncated one has no trustworthy payload and is dropped whole.
     */
   private def captureControlString(skip: ControlStringSkip): Unit =
-    if probing then probed = CapabilityReplies.foldControlString(probed, skip.payload.result())
+    replies.captureControlString(skip.payload.result())
 
   /** Continues `skip` until the terminator, the length cap, a timeout, or the next wake — see [[skipControlString]]. */
   private def resumeControlString(skip: ControlStringSkip): Option[Event] =
@@ -551,21 +489,25 @@ private[terminal] final class InputDecoder(
     * XTVERSION, a colour-scheme report), a cursor-position report, or an XTWINOPS answer.
     */
   private def isTerminalReply(params: String, finalByte: Int): Boolean =
-    isPrivateReply(params) || (awaitingCursorReport && finalByte == 'R') || finalByte == 't'
+    isPrivateReply(params) || (replies.isAwaitingCursorReport && finalByte == 'R') || finalByte == 't'
 
   /** The terminal replies, in the order they have to be tried. Every branch reports no event: a reply is captured,
     * never delivered.
     */
   private def decodeTerminalReply(params: String, finalByte: Int): Option[Event] =
     if isPrivateReply(params) && finalByte == 'n' then decodeColorSchemeReport(params)
-    else if isPrivateReply(params) then captureProbeReply(params, finalByte)
+    else if isPrivateReply(params) then
+      replies.captureProbeReply(params, finalByte)
+      None
     // A cursor-position report is caught here rather than down in `decodeCsiKey`, because its second parameter is a
     // *column*, and the modifier extraction below rejects any second parameter above 16 — so a report from anywhere
     // right of column 16 would never have reached a case at all.
-    else if awaitingCursorReport && finalByte == 'R' then captureCursorReport(parameterNumbers(params))
+    else if replies.isAwaitingCursorReport && finalByte == 'R' then
+      replies.captureCursorReport(parameterNumbers(params))
+      None
     // XTWINOPS answers `CSI 4 ; height ; width t`. Caught here, before the key path, because `t` is not a key on any
     // terminal and a reply must never be dispatched into whatever has focus.
-    else captureTextAreaReport(parameterNumbers(params))
+    else replies.captureTextAreaReport(parameterNumbers(params))
 
   /** A CSI key sequence: the modifier, when the sequence carries one, is the second parameter. */
   private def decodeCsiModifiedKey(params: String, finalByte: Int): Option[Event] =
@@ -648,18 +590,6 @@ private[terminal] final class InputDecoder(
       case '~'                                            => decodeTilde(numbers, modifiers)
       case _                                              => None
 
-  /** Folds a DA/DECRPM/kitty-query reply into the capability set being probed, and reports no event for it.
-    *
-    * These replies are never input and never a key. During a capability probe they are also the answers being waited
-    * for, so they are read on the way past instead of only being dropped; outside a probe the read is skipped and the
-    * reply is dropped exactly as before.
-    */
-  private def captureProbeReply(params: String, finalByte: Int): Option[Event] =
-    if probing then
-      probed = CapabilityReplies.fold(probed, params, finalByte)
-      if CapabilityReplies.endsProbe(finalByte) then probeFenceReached = true
-    None
-
   /** A `CSI ? 997 ; state n` colour-scheme report: folded into the probe while one is listening, and an event
     * otherwise.
     *
@@ -671,52 +601,11 @@ private[terminal] final class InputDecoder(
     */
   private def decodeColorSchemeReport(params: String): Option[Event] =
     CapabilityReplies.colorSchemeReport(params) match
-      case Some(scheme) if probing =>
-        probed = probed.copy(reportedColorScheme = Some(scheme))
+      case Some(scheme) if replies.isProbing =>
+        replies.captureColorScheme(scheme)
         None
-      case Some(scheme)            => Some(Event.ColorSchemeChanged(scheme))
-      case None                    => None
-
-  /** Records a cursor-position report and reports no event for it.
-    *
-    * Deliberately not an [[Event]]. A cursor report is a reply to something this library asked, not something the user
-    * did, and adding a case for it to the event ADT would put a branch no application ever writes into every exhaustive
-    * `match` over `Event` in every application.
-    *
-    * The wire format is one-based row then column; [[Position]] is zero-based column then row, which is the coordinate
-    * space every other part of glyphora uses. Both conversions happen here, once.
-    */
-  private def captureCursorReport(numbers: Seq[Int]): Option[Event] =
-    numbers match
-      case Seq(row, column) if row >= 1 && column >= 1 =>
-        reportedCursor = Some(Position(column - 1, row - 1))
-        None
-      case _                                           => None
-
-  /** Records the terminal's text-area size in pixels and reports no event for it — or, for a mode 2048 in-band resize
-    * report, reports the resize.
-    *
-    * The pixel answer is deliberately not an [[Event]], for the reason [[captureCursorReport]] gives: a reply to
-    * something this library asked is not something the user did, and a case for it in the event ADT would put a branch
-    * no application ever writes into every exhaustive `match` over `Event`. The in-band resize report *is* one, because
-    * it is the same fact `SIGWINCH` carries — the window changed — arriving on the input stream instead, which is what
-    * makes it reliable over a multiplexer or an SSH hop that loses the signal.
-    *
-    * The wire order is `4 ; height ; width` for pixels and `48 ; rows ; columns ; height-px ; width-px` for a resize,
-    * rows first in both; [[Size]] is width first. The swap happens here, once. A reply with a different leading
-    * parameter is some other XTWINOPS answer and is dropped rather than misread.
-    */
-  private def captureTextAreaReport(numbers: Seq[Int]): Option[Event] =
-    numbers match
-      case Seq(TextAreaReport, height, width) if height >= 0 && width >= 0            =>
-        reportedTextArea = Some(Size(width, height))
-        None
-      case InBandResizeReport +: rows +: columns +: pixels if rows > 0 && columns > 0 =>
-        inBandPixels = pixels match
-          case height +: width +: _ if height > 0 && width > 0 => Some(Size(width, height))
-          case _                                               => None
-        Some(Event.Resize(Size(columns, rows)))
-      case _                                                                          => None
+      case Some(scheme)                      => Some(Event.ColorSchemeChanged(scheme))
+      case None                              => None
 
   /** Whether a `CSI … R` is F3 rather than a cursor-position report.
     *
@@ -1111,15 +1000,6 @@ private[terminal] object InputDecoder:
   private val PasteEnd           = "\u001b[201~"
   private val MaxParamLength     = 64
 
-  /** The leading parameter of the XTWINOPS reply that carries the text area's pixel size (`CSI 4 ; h ; w t`). Every
-    * other leading value is a different XTWINOPS answer — `8` is the size in characters, `9` the screen size — and is
-    * dropped rather than misread as pixels.
-    */
-  private val TextAreaReport = 4
-
-  /** The leading parameter of a mode 2048 in-band resize report (`CSI 48 ; rows ; columns ; h ; w t`). */
-  private val InBandResizeReport = 48
-
   /** The kitty keyboard protocol's event-type sub-parameter values. Only the release is acted on: a repeat is reported
     * as an ordinary press, which is what every legacy terminal already produces for a held key.
     */
@@ -1159,15 +1039,10 @@ private[terminal] object InputDecoder:
     */
   private val PendingCapacity = MaxParamLength + 8
 
-  /** How many events may wait in the `deferred` queue before the oldest start being dropped.
-    *
-    * The render loop's bounded queues use the same number for the same reason. A reply round trip that waits on a
-    * silent terminal — a `Duration.Inf` cursor query is documented as legal — defers every key typed while it waits;
-    * without a cap, an unattended terminal with something still writing to it grows the queue without end. A quarter
-    * thousand is far past anything a real round trip defers: the queries that use the queue otherwise time out within a
-    * tenth of a second.
+  /** How many events may wait in the deferred queue before the oldest start being dropped. See
+    * [[ReplyCapture.DeferredQueueLimit]].
     */
-  private[terminal] val DeferredQueueLimit: Int = 256
+  private[terminal] val DeferredQueueLimit: Int = ReplyCapture.DeferredQueueLimit
 
   /** The largest xterm modifier parameter: `1 + shift|alt|ctrl|meta`. Used only to tell a modified F3 from a
     * cursor-position report, which are otherwise the same shape.

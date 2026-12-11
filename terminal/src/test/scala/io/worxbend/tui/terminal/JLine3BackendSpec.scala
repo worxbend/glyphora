@@ -2,12 +2,7 @@ package io.worxbend.tui.terminal
 
 import io.worxbend.tui.core.Position
 
-import org.jline.terminal.Terminal
-import org.jline.terminal.impl.LineDisciplineTerminal
 import org.scalatest.funsuite.AnyFunSuite
-
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets.UTF_8
 
 import scala.concurrent.duration.{Duration, DurationInt}
 
@@ -33,12 +28,7 @@ final class JLine3BackendSpec extends AnyFunSuite:
     assert(JLine3Backend.readTimeoutMillis(1.nanos) == 1L)
 
   test("a negative caret position goes out as a well-formed CUP clamped to the first row and column"):
-    val sink     = ByteArrayOutputStream()
-    val terminal =
-      LineDisciplineTerminal("negative-caret", "xterm-256color", sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
-    val backend  = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor, Map("TERM" -> "xterm-256color"))
-    try
-      assert(backend.setCursorPosition(Position(-3, 2)).isRight)
-      assert(sink.toString(UTF_8).endsWith("\u001b[3;1H"))
-    finally
-      val _ = backend.close()
+    WiredTerminal.using("xterm-256color", env = Map("TERM" -> "xterm-256color")) { harness =>
+      assert(harness.backend.setCursorPosition(Position(-3, 2)).isRight)
+      assert(harness.written.endsWith("\u001b[3;1H"))
+    }

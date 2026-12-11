@@ -349,7 +349,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
       // a throwing widget is a Left, as on JLine3Backend, so a Pilot test sees what production sees
       Backend.attempt(Backend.renderBlock(terminalSize.width, height, widget)).map { buffer =>
         insertedBlocks.synchronized { val _ = insertedBlocks += buffer }
-        printedLines.synchronized { printedLines ++= Backend.plainRows(buffer) }
+        printedLines.synchronized { printedLines ++= FrameEncoder.plainLines(buffer) }
       }
 
   /** Adds `n` to the running total a test asserts on. There is no simulated scrollback to move rows into, so the count

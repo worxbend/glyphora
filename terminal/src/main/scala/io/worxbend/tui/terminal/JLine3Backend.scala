@@ -825,11 +825,15 @@ object JLine3Backend:
     *
     * [[create]] is the production entry point; this exists so tests can drive a real backend over a pair of streams,
     * because `create` needs the controlling TTY that CI does not have.
+    *
+    * `env` defaults to empty rather than to `sys.env`, so a test reads only the variables it names: a developer's own
+    * `GLYPHORA_KEYBOARD`, `GLYPHORA_MOUSE` or `TMUX` must not change what a suite asserts. [[create]] passes the
+    * process environment explicitly.
     */
   private[terminal] def wrapping(
       terminal: Terminal,
       colorDepth: ColorDepth,
-      env: Map[String, String] = sys.env,
+      env: Map[String, String] = Map.empty,
       knownCapabilities: Option[TerminalCapabilities] = None,
   ): JLine3Backend =
     JLine3Backend(terminal, colorDepth, env, knownCapabilities)
@@ -903,7 +907,7 @@ object JLine3Backend:
       if terminal.getType == Terminal.TYPE_DUMB || terminal.getType == Terminal.TYPE_DUMB_COLOR then
         terminal.close()
         Left(BackendError.UnsupportedTerminal("dumb terminal (no TTY attached)"))
-      else Right(wrapping(terminal, colorDepth, knownCapabilities = knownCapabilities))
+      else Right(wrapping(terminal, colorDepth, sys.env, knownCapabilities))
     catch case NonFatal(error) => Left(BackendError.Io(error))
 
   /** Stops this process the way the shell expects, after the TSTP handler has handed the terminal back.

@@ -230,10 +230,36 @@ object FrameEncoder:
   def encodeLines(buffer: Buffer, colorDepth: ColorDepth): String = FrameEncoder(colorDepth).encodeLines(buffer)
 
   /** The glyphs of `buffer` and nothing else, one string per row with trailing blanks trimmed — the accessible form of
-    * a frame, for a screen reader, a log, or a `Plain` no-TTY run. Shares [[Backend.plainRows]]'s rules on wide
-    * graphemes.
+    * a frame, for a screen reader, a log, or a `Plain` no-TTY run.
+    *
+    * Also how [[Backend.insertBefore]]'s default implementation flattens a rendered block back down to the plain lines
+    * [[Backend.printAbove]] takes. Styling is dropped — that is the whole point of the fallback — but the glyphs and
+    * their columns are kept.
+    *
+    * Continuation columns are skipped rather than printed. A two-column grapheme (a CJK ideograph, most emoji) occupies
+    * two cells, and the second one is a reserved blank the terminal never draws: writing it out would push everything
+    * after it one column to the right. Trailing blanks go because a row is padded to the terminal's full width, and a
+    * scrollback line that carries that padding is a line whose background bleeds to the edge of the window.
+    *
+    * Every symbol goes through [[guarded]], as in the ANSI encoders: plain rows reach standard output in a `Plain`
+    * no-TTY run, and a control byte a `Cell` carries must not arrive there as a live escape sequence.
     */
-  def plainLines(buffer: Buffer): Seq[String] = Backend.plainRows(buffer)
+  def plainLines(buffer: Buffer): Seq[String] =
+    val rows = Seq.newBuilder[String]
+    var y    = buffer.area.y
+    while y < buffer.area.bottom do
+      val row = StringBuilder()
+      var x   = buffer.area.x
+      while x < buffer.area.right do
+        if !buffer.isContinuation(x, y) then row ++= guarded(buffer.get(x, y).symbol)
+        x += 1
+      rows += trimRightBlanks(row.result())
+      y += 1
+    rows.result()
+
+  /** `text` without its trailing blanks. */
+  private def trimRightBlanks(text: String): String =
+    text.reverse.dropWhile(_ == ' ').reverse
 
   /** `symbol`, or a single blank if it is empty or contains a C0 or C1 control code (`ESC` included).
     *

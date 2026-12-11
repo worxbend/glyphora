@@ -79,22 +79,19 @@ final class GraphicsLayerSpec extends AnyFunSuite:
     assert(backend.rawSequences.size == 2)
 
   test("on the wire the picture follows the frame body inside the same write"):
-    val sink     = ByteArrayOutputStream()
-    val terminal = LineDisciplineTerminal("graphics", "xterm-256color", sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
-    val backend  = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor, Map("TERM" -> "xterm-256color"))
-    try
+    WiredTerminal.using("xterm-256color", env = Map("TERM" -> "xterm-256color")) { harness =>
+      val backend = harness.backend
       backend.capabilitiesOverride(TerminalCapabilities(kittyGraphics = Support.Yes))
-      sink.reset()
+      harness.forget()
       assert(backend.draw(frame()).isRight)
-      val written = sink.toString(UTF_8)
+      val written = harness.written
       assert(written.contains(kittyDisplay(1)))
       // the reserved cells are not flushed as text over the picture
       assert(!written.contains("fal"))
-      sink.reset()
+      harness.forget()
       assert(backend.draw(frame()).isRight)
-      assert(sink.toString(UTF_8).isEmpty)
-    finally
-      val _ = backend.close()
+      assert(harness.written.isEmpty)
+    }
 
   /** Throws before handing a batch to the real writer, without setting PrintWriter's permanent error latch. */
   private final class RecoverableWriter(sink: ByteArrayOutputStream) extends PrintWriter(sink, false, UTF_8):

@@ -87,28 +87,28 @@ final class InsertBeforeSpec extends AnyFunSuite:
   test("trailing padding is trimmed, so an inserted line does not run to the window's edge"):
     val buffer = Buffer(Rect(0, 0, 12, 1))
     buffer.setString(0, 0, "hi", Style.Default)
-    assert(Backend.plainRows(buffer) == Seq("hi"))
+    assert(FrameEncoder.plainLines(buffer) == Seq("hi"))
 
   test("a two-column grapheme is written once, not once per column it occupies"):
     // the continuation column is a reserved blank the terminal never draws; printing it would shift the rest of the
     // line one column to the right
     val buffer = Buffer(Rect(0, 0, 12, 1))
     buffer.setString(0, 0, "漢字ok", Style.Default)
-    assert(Backend.plainRows(buffer) == Seq("漢字ok"))
+    assert(FrameEncoder.plainLines(buffer) == Seq("漢字ok"))
 
   test("combining marks travel with the character they modify"):
     val buffer = Buffer(Rect(0, 0, 12, 1))
     buffer.setString(0, 0, "café", Style.Default)
-    assert(Backend.plainRows(buffer) == Seq("café"))
+    assert(FrameEncoder.plainLines(buffer) == Seq("café"))
 
   test("an emoji built from a zero-width joiner sequence survives as one cell"):
     val family = "👩‍💻" // woman technologist: woman + ZWJ + laptop
     val buffer = Buffer(Rect(0, 0, 12, 1))
     buffer.setString(0, 0, family, Style.Default)
-    assert(Backend.plainRows(buffer) == Seq(family))
+    assert(FrameEncoder.plainLines(buffer) == Seq(family))
 
   test("a blank row flattens to an empty string rather than a row of spaces"):
-    assert(Backend.plainRows(Buffer(Rect(0, 0, 12, 2))) == Seq("", ""))
+    assert(FrameEncoder.plainLines(Buffer(Rect(0, 0, 12, 2))) == Seq("", ""))
 
   // ---------------------------------------------------------------- the headless recording
 
