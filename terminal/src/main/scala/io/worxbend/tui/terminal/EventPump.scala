@@ -41,6 +41,8 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
 
   private val readerOwnership  = Object()
   @volatile private var paused = false
+  // what a paused [[poll]] waits on, so it sleeps out its timeout instead of spinning; notified by `resume` and `wake`
+  private val pauseGate        = Object()
 
   /** Stop admitting reads, interrupt the current decoder read, and wait for that reader to relinquish ownership.
     * Decoder state and posted signals deliberately survive the handover, including an interrupted paste.
@@ -85,7 +87,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     */
   def poll(timeout: Duration): Either[BackendError, Option[Event]] =
     Backend.requirePositiveTimeout(timeout)
-    if paused then Right(None)
+    if paused then awaitResume(timeout)
     else if pendingInterrupt.getAndSet(false) then Right(Some(Event.Interrupt))
     else
       pendingResize.getAndSet(None) match
@@ -100,6 +102,20 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
               case Some(Event.Resize(resized)) => deliverResize(resized).toOption.flatten
               case other                       => other
             }
+
+  /** Waits while input is handed back, up to `timeout`, for a [[resume]] or a [[wake]]; always `Right(None)`.
+    *
+    * Returning at once instead would let the render loop spin at full speed for as long as the terminal belongs to the
+    * shell. A wake is consumed here, as on the reading path, so the caller goes round once to drain the work it
+    * announced and then waits again.
+    */
+  private def awaitResume(timeout: Duration): Either[BackendError, Option[Event]] =
+    try
+      pauseGate.synchronized {
+        if paused && !woken.getAndSet(false) then pauseGate.wait(JLine3Backend.readTimeoutMillis(timeout))
+      }
+    catch case _: InterruptedException => () // a stray interrupt is "nothing arrived", as on the reading path
+    Right(None)
 
   private def deliverResize(size: Size): Either[BackendError, Option[Event]] =
     lastDelivered = Some(size)
@@ -135,6 +151,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     */
   def wake(): Unit =
     woken.set(true)
+    pauseGate.synchronized(pauseGate.notifyAll())
     // a thread never interrupts its own read: the `woken` flag above already sends it back round the loop
     interruptGuard.synchronized {
       pollingThread.get().filter(_ ne Thread.currentThread()).foreach { reader =>

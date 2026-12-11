@@ -70,9 +70,11 @@ final class JLine3Backend private (
   @volatile private[terminal] var inlineKept: Option[Int]    = None
 
   /** The terminal modes [[TerminalDressing]] found active when SIGTSTP handed the terminal back, so SIGCONT can put
-    * them back. Written and read on JLine's signal-dispatch thread alone.
+    * them back; `None` while no stop is pending. Read and written only under `screenOwnership`: the JDK starts a fresh
+    * thread per signal, so two SIGTSTPs and a SIGCONT can run their handlers at once. While it is set, `draw` withholds
+    * every frame, because the screen belongs to the shell.
     */
-  @volatile private var suspendedState: TerminalDressing.TerminalState = TerminalDressing.TerminalState.Undressed
+  private var suspendedState: Option[TerminalDressing.TerminalState] = None
 
   /** What the terminal said about itself when raw mode was entered. Written once per raw-mode session, on the render
     * thread, and read from `draw` and from the probe-free re-dress after a handover — hence `@volatile`.
@@ -95,9 +97,10 @@ final class JLine3Backend private (
     */
   @volatile private var pixelCache: Option[JLine3Backend.PixelEntry] = None
 
-  /** Versions the pixel cache above. Bumped by `onResize` on the signal-dispatch thread (its only writer), captured by
-    * `windowSize` before it queries and compared after the query returns: a reply that measured the pre-resize window
-    * is discarded, not published as geometry of the window that exists now.
+  /** Versions the pixel cache above. Bumped by `onResize` on a signal-handler thread (its only writer; two racing bumps
+    * may coalesce into one, which still outdates any captured value), captured by `windowSize` before it queries and
+    * compared after the query returns: a reply that measured the pre-resize window is discarded, not published as
+    * geometry of the window that exists now.
     */
   @volatile private var pixelsGeneration: Long = 0L
 
@@ -202,17 +205,23 @@ final class JLine3Backend private (
     val erasing = ScreenReset.clearsOnShrink(baseline.area, buffer.area)
     val result  = Backend.attempt {
       screenOwnership.synchronized {
-        val (frame, pictures) = composeFrame(buffer, blank = forced || erasing, erasing)
-        // an unchanged frame writes nothing at all, so a redraw-on-tick app with a static screen stays silent — unless
-        // the erase itself has to go out, which is the one case where "nothing changed" still needs a write
-        if frame.nonEmpty then writeFrameAtomically(frame)
-        pictures.commit()
-        baseline.commit(buffer)
+        // handed back to the shell by SIGTSTP: a frame now would land on its primary screen. SIGCONT repaints in full.
+        if suspendedState.isDefined then requestFullRedraw()
+        else writeComposedFrame(buffer, forced, erasing)
       }
     }
     // A failed batch may have partly reached the terminal: repaint cells and retry all graphics obligations.
     if result.isLeft then requestFullRedraw()
     result
+
+  /** Composes, writes and commits one frame. Runs under `screenOwnership`. */
+  private def writeComposedFrame(buffer: Buffer, forced: Boolean, erasing: Boolean): Unit =
+    val (frame, pictures) = composeFrame(buffer, blank = forced || erasing, erasing)
+    // an unchanged frame writes nothing at all, so a redraw-on-tick app with a static screen stays silent — unless the
+    // erase itself has to go out, which is the one case where "nothing changed" still needs a write
+    if frame.nonEmpty then writeFrameAtomically(frame)
+    pictures.commit()
+    baseline.commit(buffer)
 
   /** Composes the frame to write for `buffer`, diffed against the retained baseline — or "" when the frame is unchanged
     * and no erase is owed, which is the one case [[draw]] writes nothing at all.
@@ -724,10 +733,10 @@ final class JLine3Backend private (
   /** SIGWINCH: outdate the cached pixel geometry and queue a coalesced resize for the next poll. `forced` (SIGCONT)
     * delivers the resize even when the size is unchanged, so the repaint after a suspend still happens.
     *
-    * Runs on JLine's signal-dispatch thread, and so does the `Backend.sizeOf` inside `currentSize`: an uncaught throw
-    * here — `terminal.getSize` on a terminal `close()` is racing — would kill the JDK's one signal-dispatch thread,
-    * after which every Java signal handler in the process is silently dead. Total like `onStop`, at the price of a
-    * missed resize notification on a terminal that is already gone.
+    * Runs on the thread the JDK starts for each delivered signal, and so does the `Backend.sizeOf` inside
+    * `currentSize`: an uncaught throw here — `terminal.getSize` on a terminal `close()` is racing — would escape to the
+    * default uncaught-exception handler and print its trace over the app. Total like `onStop`, at the price of a missed
+    * resize notification on a terminal that is already gone.
     */
   private def onResize(forced: Boolean = false): Unit =
     try
@@ -742,13 +751,27 @@ final class JLine3Backend private (
 
   /** SIGTSTP: undress the terminal, then stop for real by re-raising with the default disposition. */
   private def onStop(): Unit =
-    suspendedState = dressing.releaseTerminal().state
+    releaseForStop()
     JLine3Backend.stopSelf()
 
-  /** SIGCONT: take the terminal back and force a full repaint at whatever size it is now. */
-  private def onContinue(): Unit =
-    dressing.reacquireTerminal(suspendedState)
-    suspendedState = TerminalDressing.TerminalState.Undressed
+  /** The SIGTSTP handler's handover, without the stop itself; `private[terminal]` so a test can drive it.
+    *
+    * A second SIGTSTP landing before the first one's SIGSTOP finds everything already undressed. Only the first release
+    * is recorded, so SIGCONT still restores the modes the app actually had.
+    */
+  private[terminal] def releaseForStop(): Unit = screenOwnership.synchronized {
+    val released = dressing.releaseTerminal().state
+    if suspendedState.isEmpty then suspendedState = Some(released)
+  }
+
+  /** SIGCONT: take the terminal back and force a full repaint at whatever size it is now. Restore and clear happen in
+    * one critical section, so a concurrent SIGTSTP handler sees either the pending stop or none.
+    */
+  private[terminal] def onContinue(): Unit =
+    screenOwnership.synchronized {
+      dressing.reacquireTerminal(suspendedState.getOrElse(TerminalDressing.TerminalState.Undressed))
+      suspendedState = None
+    }
     onResize(forced = true)
 
   private def currentSize: Size = Backend.sizeOf(terminal)
@@ -899,9 +922,9 @@ object JLine3Backend:
     try
       val pid     = ProcessHandle.current().pid()
       val stopped = ProcessBuilder("kill", "-STOP", pid.toString).start()
-      // bounded, not forever: this runs on the signal-dispatch thread, and a wedged `kill` child would otherwise hang
-      // the process's only dispatcher — every signal after it lost. The child is destroyed rather than reaped once it
-      // outlives the wait; the SIGSTOP it was sent either already landed or was never going to.
+      // bounded, not forever: this runs on a signal-handler thread holding no monitor, and a wedged `kill` child would
+      // otherwise park it for good. The child is destroyed rather than reaped once it outlives the wait; the SIGSTOP it
+      // was sent either already landed or was never going to.
       if !stopped.waitFor(1L, TimeUnit.SECONDS) then
         val _ = stopped.destroyForcibly()
     catch case NonFatal(_) => ()
