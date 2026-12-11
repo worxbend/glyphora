@@ -37,20 +37,20 @@ private[dsl] final class TextSelection:
   // cells of that node's own area (0, 0 is its top-left corner). The screen is only where the node was last seen:
   // `origin` is the screen position of the node's (0, 0) and `shown` the part of the node on screen, both as of the last
   // paint — so the selection follows its node through a reshaped tree and travels with it when a scroll view moves.
-  private var regionKey: Option[String]    = None
-  private var origin: Position             = Position(0, 0)
-  private var shown: Rect                  = Rect(0, 0, 0, 0)
-  private var size: Rect                   = Rect(0, 0, 0, 0)
-  private var anchor: Position             = Position(0, 0)
-  private var head: Position               = Position(0, 0)
-  private var pressAt: Position            = Position(0, 0)
-  private var granularity: Int             = 1
-  private var pendingSnap: Boolean         = false
-  private var moved: Boolean               = false
-  private var dragging: Boolean            = false
-  private var grid: Vector[Vector[String]] = Vector.empty
-  private var copyTo: Option[Clipboard]    = None
-  private var paintedThisFrame: Boolean    = false
+  private var regionKey: Option[String]              = None
+  private var origin: Position                       = Position(0, 0)
+  private var shown: Rect                            = Rect(0, 0, 0, 0)
+  private var size: Rect                             = Rect(0, 0, 0, 0)
+  private var anchor: Position                       = Position(0, 0)
+  private var head: Position                         = Position(0, 0)
+  private var pressAt: Position                      = Position(0, 0)
+  private var granularity: TextSelection.Granularity = TextSelection.Granularity.Cell
+  private var pendingSnap: Boolean                   = false
+  private var moved: Boolean                         = false
+  private var dragging: Boolean                      = false
+  private var grid: Vector[Vector[String]]           = Vector.empty
+  private var copyTo: Option[Clipboard]              = None
+  private var paintedThisFrame: Boolean              = false
 
   /** A press a [[TextSelection.selectsOnDrag]] node consumed: the node and where, waiting for the drag that turns it
     * into a selection.
@@ -133,7 +133,7 @@ private[dsl] final class TextSelection:
   def isDragging: Boolean = dragging
 
   /** Whether the selection covers at least one cell the reader can see as selected. */
-  def isVisible: Boolean = regionKey.isDefined && (moved || granularity > 1)
+  def isVisible: Boolean = regionKey.isDefined && (moved || granularity != TextSelection.Granularity.Cell)
 
   /** Anchors a selection at screen position `at` inside the node recorded as `entry`. `clicks` is the press's click
     * count: 2 selects the word under `at`, 3 or more the whole row; the boundaries are worked out on the next paint,
@@ -147,8 +147,8 @@ private[dsl] final class TextSelection:
     anchor = toLocal(at)
     head = anchor
     pressAt = at
-    granularity = math.min(math.max(clicks, 1), 3)
-    pendingSnap = granularity > 1
+    granularity = TextSelection.Granularity.ofClicks(clicks)
+    pendingSnap = granularity != TextSelection.Granularity.Cell
     moved = false
     dragging = true
     copyTo = None
@@ -296,20 +296,31 @@ private[dsl] final class TextSelection:
     else if to.y >= shown.bottom then Position(shown.right - 1, shown.bottom - 1)
     else Position(math.min(math.max(to.x, shown.x), shown.right - 1), to.y)
 
-  /** Widens anchor..head to the word (granularity 2) or the row (3) under the anchor, from the snapshot. */
+  /** Widens anchor..head to the word or the row under the anchor, from the snapshot. */
   private def snapToGranularity(): Unit =
     val row = grid.lift(anchor.y - shown.y).getOrElse(Vector.empty)
     if row.nonEmpty then
-      if granularity >= 3 then
-        anchor = Position(shown.x, anchor.y)
-        head = Position(shown.right - 1, anchor.y)
-      else
-        TextSelection.wordColumns(row, anchor.x - shown.x).foreach { (from, to) =>
-          anchor = Position(shown.x + from, anchor.y)
-          head = Position(shown.x + to, anchor.y)
-        }
+      granularity match
+        case TextSelection.Granularity.Row  =>
+          anchor = Position(shown.x, anchor.y)
+          head = Position(shown.right - 1, anchor.y)
+        case TextSelection.Granularity.Word =>
+          TextSelection.wordColumns(row, anchor.x - shown.x).foreach { (from, to) =>
+            anchor = Position(shown.x + from, anchor.y)
+            head = Position(shown.x + to, anchor.y)
+          }
+        case TextSelection.Granularity.Cell => ()
 
 private[dsl] object TextSelection:
+
+  /** What a press selects before any drag: nothing but its cell, the word under it, or its whole row. */
+  private enum Granularity:
+    case Cell, Word, Row
+
+  private object Granularity:
+    /** A single click (or a nonsensical count below one) is cell-wise, a double click a word, three or more a row. */
+    def ofClicks(clicks: Int): Granularity =
+      if clicks >= 3 then Row else if clicks == 2 then Word else Cell
 
   /** The identity a selection holds a node by across frames: its key when it has one, else its path of child positions
     * from the root (`trail`, innermost first, as the focus pass keeps it). Neither moves when nodes are added elsewhere

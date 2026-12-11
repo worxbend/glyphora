@@ -2260,6 +2260,12 @@ would be an invisible bar.
 `.period(duration)` sets how long one full traverse takes, so several bars can be made
 to move in step regardless of their widths.
 
+`.fg(...)` and the other style builders recolour a bar's track and fill together. To
+change one part alone, `progressBar` and `indeterminateBar` both take
+`.fillStyle(transform)` and `.trackStyle(transform)`. Each is a function of the style
+the theme resolved, so `.fillStyle(_.withFg(Color.Green))` keeps the themed track and
+`.fillStyle(_ => someStyle)` replaces the fill outright.
+
 ### Captions
 
 A bar's caption is a `ProgressLabel`, not a nullable string:

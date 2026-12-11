@@ -94,6 +94,35 @@ final class LoadingThemeSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.cellAt(23, 1).style.fg == pilot.cellAt(23, 0).style.fg, "the gauge's empty half must match")
     close(pilot)
 
+  /** `.fg(...)` patches both parts of a bar, so the fill needs a builder of its own to change colour on its own. */
+  test("progressBar fillStyle recolours the fill and leaves the themed track alone"):
+    val pilot = renderWith(Theme.Dark)(progressBar(0.5).bare.fillStyle(_.withFg(Color.Magenta)))
+    assert(pilot.cellAt(0, 0).style.fg.contains(Color.Magenta))
+    assert(pilot.cellAt(23, 0).style.fg == Theme.Dark.loading.track.fg)
+    close(pilot)
+
+  test("progressBar trackStyle recolours the track and leaves the themed fill alone"):
+    val pilot = renderWith(Theme.Dark)(progressBar(0.5).bare.trackStyle(_.withFg(Color.Magenta)))
+    assert(pilot.cellAt(0, 0).style.fg == Theme.Dark.loading.fill.fg)
+    assert(pilot.cellAt(23, 0).style.fg.contains(Color.Magenta))
+    close(pilot)
+
+  test("indeterminateBar fillStyle recolours the moving segment and leaves the themed track alone"):
+    val pilot = renderWith(Theme.Dark)(indeterminateBarAt(0.millis).fillStyle(_.withFg(Color.Magenta)))
+    val fgs   = (0 until 24).map(x => pilot.cellAt(x, 0).style.fg)
+    assert(fgs.contains(Some(Color.Magenta)), "the segment takes the transformed fill")
+    assert(fgs.filterNot(_.contains(Color.Magenta)).forall(_ == Theme.Dark.loading.track.fg))
+    assert(!fgs.contains(Theme.Dark.loading.fill.fg), "no cell keeps the untransformed fill")
+    close(pilot)
+
+  test("indeterminateBar trackStyle recolours the track and leaves the themed segment alone"):
+    val pilot = renderWith(Theme.Dark)(indeterminateBarAt(0.millis).trackStyle(_.withFg(Color.Magenta)))
+    val fgs   = (0 until 24).map(x => pilot.cellAt(x, 0).style.fg)
+    assert(fgs.contains(Some(Color.Magenta)), "the track takes the transformed style")
+    assert(fgs.filterNot(_.contains(Color.Magenta)).forall(_ == Theme.Dark.loading.fill.fg))
+    assert(fgs.contains(Theme.Dark.loading.fill.fg), "the segment keeps the themed fill")
+    close(pilot)
+
   test("progressBar accepts a fraction or a pair of counts"):
     val pilot = renderWith(Theme.Dark)(column(progressBar(0.3), progressBar(3, 10), progressBar(1, 0)))
     assert(pilot.screenLines.head.startsWith("30%"))

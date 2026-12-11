@@ -74,6 +74,20 @@ final case class ProgressBarElement(
   /** Swaps the glyph vocabulary — see [[io.worxbend.tui.widgets.ProgressPreset]] for the catalogue. */
   def preset(chosen: w.ProgressPreset): ProgressBarElement = copy(preset = chosen)
 
+  /** Styles the filled part independently of the track, deriving from whatever the [[Theme]] resolved at construction.
+    *
+    * `.fg(...)` and the other props builders patch both parts; this one reaches only the filled part, and takes a
+    * transform for the reason [[SpinnerElement.labelStyle]] does — it keeps the themed base.
+    */
+  def fillStyle(transform: Style => Style): ProgressBarElement = copy(fillStyle = transform(fillStyle))
+
+  /** Styles the track independently of the filled part, deriving from whatever the [[Theme]] resolved at construction.
+    *
+    * `.fg(...)` and the other props builders patch both parts; this one reaches only the track, and takes a transform
+    * for the reason [[SpinnerElement.labelStyle]] does — it keeps the themed base.
+    */
+  def trackStyle(transform: Style => Style): ProgressBarElement = copy(trackStyle = transform(trackStyle))
+
   protected def progressLabel: w.ProgressLabel                                                      = label
   protected def progressRamp: Option[w.ColorRamp]                                                   = ramp
   protected def withProgress(label: w.ProgressLabel, ramp: Option[w.ColorRamp]): ProgressBarElement =
@@ -112,6 +126,22 @@ final case class IndeterminateElement(
 
   /** Swaps the glyph vocabulary. */
   def preset(chosen: w.ProgressPreset): IndeterminateElement = copy(preset = chosen)
+
+  /** Styles the moving segment independently of the track, deriving from whatever the [[Theme]] resolved at
+    * construction.
+    *
+    * `.fg(...)` and the other props builders patch both parts; this one reaches only the moving segment, and takes a
+    * transform for the reason [[SpinnerElement.labelStyle]] does — it keeps the themed base.
+    */
+  def fillStyle(transform: Style => Style): IndeterminateElement = copy(fillStyle = transform(fillStyle))
+
+  /** Styles the track independently of the moving segment, deriving from whatever the [[Theme]] resolved at
+    * construction.
+    *
+    * `.fg(...)` and the other props builders patch both parts; this one reaches only the track, and takes a transform
+    * for the reason [[SpinnerElement.labelStyle]] does — it keeps the themed base.
+    */
+  def trackStyle(transform: Style => Style): IndeterminateElement = copy(trackStyle = transform(trackStyle))
 
   private[dsl] def withProps(props: ElementProps): IndeterminateElement = copy(props = props)
   private[dsl] override def claim: SizeClaim                            = SizeClaim.OneRow
