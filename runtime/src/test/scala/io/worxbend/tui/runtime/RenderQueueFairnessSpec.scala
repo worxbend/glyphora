@@ -20,7 +20,6 @@ final class RenderQueueFairnessSpec extends AnyFunSuite:
       assert(seen.take(3).toList == List(1, -1, 2))
       while seen.size < 10001 do loop.drain()
       assert(seen.toList == 1 :: -1 :: (2 to 10000).toList)
-      assert(loop.dropCount == 0)
     finally
       loop.close()
       RenderThread.unregister()

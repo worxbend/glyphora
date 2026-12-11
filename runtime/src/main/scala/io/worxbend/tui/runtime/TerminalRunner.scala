@@ -44,7 +44,7 @@ final class TerminalRunner(
     // Installing it early costs nothing: every sequence the hook writes is an idempotent DEC private-mode reset, so it
     // is harmless against a terminal on which nothing was ever enabled.
     val restoreOnShutdown = installRestoreHook()
-    try runRegistered(onStart, handleEvent, render)
+    try runRegistered(AppCallbacks(onStart, handleEvent, render))
     finally removeRestoreHook(restoreOnShutdown)
 
   /** Runs the loop with this thread registered as the render thread, and tears that registration down around it.
@@ -52,11 +52,7 @@ final class TerminalRunner(
     * Split out of [[run]] so the teardown that must happen (unregister, close the work queue, restore the terminal) is
     * not tangled with the shutdown hook's own lifetime, which spans the setup that happens before any of it exists.
     */
-  private def runRegistered(
-      onStart: RunnerHandle => Unit,
-      handleEvent: (Event, RunnerHandle) => EventOutcome,
-      render: Frame => Unit,
-  ): Either[RunnerError, Unit] =
+  private def runRegistered(app: AppCallbacks): Either[RunnerError, Unit] =
     val failures = new QueuedTaskFailureRecorder
     val loop     = RenderThread.register(
       Thread.currentThread(),
@@ -65,17 +61,11 @@ final class TerminalRunner(
     )
 
     val installed = installCapture(loop)
-    val capture   = installed.map(_.capture)
-    val batch     = installed.flatMap(_.batch)
+    val scope     = RunScope(loop, failures, installed.map(_.capture), installed.flatMap(_.batch), new RunOutcome)
+    val outcome   = scope.outcome
 
-    val outcome                             = new RunOutcome
     var setupIncomplete                     = true
     var recorder: Option[AsciicastRecorder] = None
-
-    def release(body: => Unit): Unit =
-      val cleanup = new Cleanup
-      cleanup.attempt(body)
-      cleanup.collected.foreach(outcome.recordCleanup)
 
     def execute(): Unit =
       try
@@ -91,44 +81,57 @@ final class TerminalRunner(
                 outcome.recordResult(Left(RunnerError.Backend(error)))
               case Right(())   =>
                 setupIncomplete = false
-                val loopOutcome =
-                  runLoop(
-                    onStart,
-                    handleEvent,
-                    render,
-                    loop,
-                    configWith(opened),
-                    capture,
-                    () => { opened.foreach(_.flush()); batch.foreach(_.flush()) },
-                  )
-                outcome.recordResult(report(loopOutcome, failures.collected))
-                // One final bounded batch per queue, not a drain-until-empty: self-requeueing producers cannot postpone
-                // onStop and backend restoration forever. Remaining owned work is discarded by close after onStop.
-                RenderThread.drainPending(loop, RenderThread.FinalDrainBudget)
-                outcome.recordResult(report(loopOutcome, failures.collected))
+                runDressed(app, opened, scope)
       catch
         // Keep this boundary around exactly the same execution and final-drain work: the outcome owns only how
         // escaping failures are recorded, not which callbacks the runner guards.
         case error: Throwable => outcome.recordEscaping(error)
-      finally
-        // Confined resources are disposed while their owner remains registered. Each release is attempted independently.
-        // The recording is closed first, so the last frame is on disk whatever `onStop` does.
-        recorder.foreach(opened => release(opened.close()))
-        release(onStop())
-        release(loop.close())
-        release(RenderThread.unregister())
-        release(outcome.recordBackendClose(backend.close()))
-        if setupIncomplete then release(backend.emergencyRestore())
-        // last, once the terminal is the shell's again: the partial line this flushes belongs under the restored prompt,
-        // not on an alternate screen that is about to be discarded
-        // a batch whose flush the closed loop discarded: its lines belong under the prompt too, before the partial line
-        release(batch.foreach(_.drainToFallback()))
-        release(capture.foreach(_.restore()))
+      finally releaseRun(scope, recorder, setupIncomplete)
 
-    capture match
+    // Scala's `Console` streams are bound to the capturing ones for the duration, when capturing: the `System.setOut`
+    // half of the swap misses every Scala `println`, which reads a dynamic variable initialised once from the original
+    // `System.out` — see [[StdioCapture]].
+    scope.capture match
       case Some(active) => Console.withOut(active.outStream)(Console.withErr(active.errStream)(execute()))
       case None         => execute()
     outcome.finalResult
+
+  /** Runs the loop on a dressed terminal, reports its outcome, then gives queued work one final bounded batch and
+    * reports again — so a task failing in that batch is reported too.
+    */
+  private def runDressed(app: AppCallbacks, opened: Option[AsciicastRecorder], scope: RunScope): Unit =
+    val beforeSuspend = () => { opened.foreach(_.flush()); scope.batch.foreach(_.flush()) }
+    val loopOutcome   =
+      LoopBody(backend, configWith(opened), nanoTime, redrawRequested, app, scope.loop, scope.capture, beforeSuspend)
+        .run()
+    scope.outcome.recordResult(report(loopOutcome, scope.failures.collected))
+    // One final bounded batch per queue, not a drain-until-empty: self-requeueing producers cannot postpone
+    // onStop and backend restoration forever. Remaining owned work is discarded by close after onStop.
+    RenderThread.drainPending(scope.loop, RenderThread.FinalDrainBudget)
+    scope.outcome.recordResult(report(loopOutcome, scope.failures.collected))
+
+  /** Releases one run's resources in order. Each release is attempted independently, and its failure is recorded on the
+    * run's outcome rather than stopping the ones after it.
+    */
+  private def releaseRun(scope: RunScope, recorder: Option[AsciicastRecorder], setupIncomplete: Boolean): Unit =
+    def release(body: => Unit): Unit =
+      val cleanup = new Cleanup
+      cleanup.attempt(body)
+      cleanup.collected.foreach(scope.outcome.recordCleanup)
+
+    // Confined resources are disposed while their owner remains registered.
+    // The recording is closed first, so the last frame is on disk whatever `onStop` does.
+    recorder.foreach(opened => release(opened.close()))
+    release(onStop())
+    release(scope.loop.close())
+    release(RenderThread.unregister())
+    release(scope.outcome.recordBackendClose(backend.close()))
+    if setupIncomplete then release(backend.emergencyRestore())
+    // last, once the terminal is the shell's again: the partial line this flushes belongs under the restored prompt,
+    // not on an alternate screen that is about to be discarded
+    // a batch whose flush the closed loop discarded: its lines belong under the prompt too, before the partial line
+    release(scope.batch.foreach(_.drainToFallback()))
+    release(scope.capture.foreach(_.restore()))
 
   /** Combines the loop's own outcome with the queued-task failures it absorbed into what [[run]] returns.
     *
@@ -196,34 +199,6 @@ final class TerminalRunner(
       _ <- if config.keyEventTypes then backend.enableKeyEventTypes() else Right(())
     yield ()
 
-  /** Runs the loop with Scala's `Console` streams bound to the capturing ones for the duration, when capturing: the
-    * `System.setOut` half of the swap misses every Scala `println`, which reads a dynamic variable initialised once
-    * from the original `System.out` — see [[StdioCapture]].
-    */
-  private def runLoop(
-      onStart: RunnerHandle => Unit,
-      handleEvent: (Event, RunnerHandle) => EventOutcome,
-      render: Frame => Unit,
-      loop: RenderThread.RenderLoop,
-      effective: RunnerConfig,
-      capture: Option[StdioCapture],
-      beforeSuspend: () => Unit,
-  ): Option[LoopFailure] =
-    val body =
-      LoopBody(
-        backend,
-        effective,
-        nanoTime,
-        redrawRequested,
-        onStart,
-        handleEvent,
-        render,
-        loop,
-        capture,
-        beforeSuspend,
-      )
-    body.run()
-
   /** Opens the asciicast recorder the configuration — or, failing that, `-Dglyphora.record` — asks for. `Success(None)`
     * when neither names a file; `Failure` when the file cannot be opened.
     */
@@ -277,6 +252,18 @@ final class TerminalRunner(
     * the original stream.
     */
   private final case class InstalledCapture(capture: StdioCapture, batch: Option[PrintAboveBatch])
+
+  /** The per-run state one registered run threads from setup through teardown: its render loop, the recorder of
+    * queued-task failures, the swapped-in streams and `PrintAbove` batch if any, and the outcome bookkeeping. Confined
+    * to the run's owner thread.
+    */
+  private final case class RunScope(
+      loop: RenderThread.RenderLoop,
+      failures: QueuedTaskFailureRecorder,
+      capture: Option[StdioCapture],
+      batch: Option[PrintAboveBatch],
+      outcome: RunOutcome,
+  )
 
 object TerminalRunner:
   /** Releases an already-owned backend when application preparation failed before a runner existed. No terminal modes
@@ -356,8 +343,17 @@ private final class RunOutcome:
     thrown.foreach(error => throw error)
     result
 
+/** The three callbacks an app hands to [[TerminalRunner.run]], carried together from `run` to the [[LoopBody]] that
+  * invokes them on the render thread.
+  */
+private final case class AppCallbacks(
+    onStart: RunnerHandle => Unit,
+    handleEvent: (Event, RunnerHandle) => EventOutcome,
+    render: Frame => Unit,
+)
+
 /** The event loop of one [[TerminalRunner.run]]: the per-iteration phases (redraw, guarded callback, dispatch,
-  * frame-owed check) and the loop itself, gathered out of `runLoop` so each phase is one named method on the state it
+  * frame-owed check) and the loop itself, gathered into one class so each phase is one named method on the state it
   * closes over rather than one of four nested closures sharing locals.
   *
   * Everything here runs on the render thread, like the [[LoopState]] it owns.
@@ -367,9 +363,7 @@ private final class LoopBody(
     config: RunnerConfig,
     nanoTime: () => Long,
     redrawRequested: () => Boolean,
-    onStart: RunnerHandle => Unit,
-    handleEvent: (Event, RunnerHandle) => EventOutcome,
-    render: Frame => Unit,
+    app: AppCallbacks,
     loop: RenderThread.RenderLoop,
     capture: Option[StdioCapture],
     beforeSuspend: () => Unit,
@@ -378,7 +372,8 @@ private final class LoopBody(
   private val state    = LoopState()
   private val ticks    = TickSchedule(config.tickRate, nanoTime)
   private val handle   = BackendHandle(backend, state, capture, beforeSuspend)
-  private val composer = FrameComposer(backend, render, config.onFrame, config.viewport, config.onFrameTiming, nanoTime)
+  private val composer =
+    FrameComposer(backend, app.render, config.onFrame, config.viewport, config.onFrameTiming, nanoTime)
 
   private def isLive: Boolean = state.isLive && !loop.stopRequested
 
@@ -413,7 +408,7 @@ private final class LoopBody(
     event match
       case Event.Interrupt  =>
         // an app that does not consume Ctrl+C quits cleanly, so teardown runs on the normal path
-        if guarded(handleEvent(event, handle)) == EventOutcome.Redraw then DispatchOutcome.Repaint
+        if guarded(app.handleEvent(event, handle)) == EventOutcome.Redraw then DispatchOutcome.Repaint
         else
           handle.quit()
           DispatchOutcome.NoRepaint
@@ -422,16 +417,16 @@ private final class LoopBody(
         // left to read and a loop that kept polling it would spin at 100% CPU. The handler still runs, and runs
         // first, so an app can save its work; whatever it answers, the loop quits. No repaint either — the frame
         // that would be drawn is one nobody will look at, and drawing it only delays the terminal restore.
-        val _ = guarded(handleEvent(event, handle))
+        val _ = guarded(app.handleEvent(event, handle))
         handle.quit()
         DispatchOutcome.NoRepaint
       case _: Event.Resize  =>
         // a resize always repaints, whatever the handler answers, because the composed frame no longer fits the
         // terminal. The handler still runs, and runs first, so an app that tracks its own dimensions sees the event.
-        val _ = guarded(handleEvent(event, handle))
+        val _ = guarded(app.handleEvent(event, handle))
         DispatchOutcome.Repaint
       case _                =>
-        if guarded(handleEvent(event, handle)) == EventOutcome.Redraw then DispatchOutcome.Repaint
+        if guarded(app.handleEvent(event, handle)) == EventOutcome.Redraw then DispatchOutcome.Repaint
         else DispatchOutcome.NoRepaint
 
   /** Whether a frame is owed for a reason no event asked for: caller-owned state mutated through
@@ -449,7 +444,7 @@ private final class LoopBody(
   def run(): Option[LoopFailure] =
     // Before the first frame and after the terminal is dressed: the earliest point at which this is certainly the
     // render thread, so background work armed here captures this loop. A `quit()` from it exits without rendering.
-    val _ = guarded { onStart(handle); EventOutcome.Ignored }
+    val _ = guarded { app.onStart(handle); EventOutcome.Ignored }
     if isLive then redraw()
     while isLive do
       RenderThread.drainPending(loop)
@@ -473,7 +468,7 @@ private final class LoopBody(
       if isLive then
         // when no tick is due the handler is not invoked at all
         val tickDue     = ticks.takeDue()
-        val tickOutcome = if tickDue then guarded(handleEvent(Event.Tick, handle)) else EventOutcome.Ignored
+        val tickOutcome = if tickDue then guarded(app.handleEvent(Event.Tick, handle)) else EventOutcome.Ignored
         if tickDue && tickOutcome == EventOutcome.Redraw && isLive then redraw()
     state.outcome
 

@@ -126,7 +126,6 @@ final class RenderThreadSpec extends AnyFunSuite:
       assertThrows[java.util.concurrent.RejectedExecutionException](RenderThread.runLater(fail("rejected work ran")))
     finally RenderThread.drainPending()
     assert(ran.toList == (1 to cap).toList)
-    assert(RenderThread.detachedDrops == 0)
 
   test("registered runners cannot mutate a signal bound to another runner"):
     val signal = Signal(1)

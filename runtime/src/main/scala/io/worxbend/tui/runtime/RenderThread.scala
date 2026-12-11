@@ -1,6 +1,5 @@
 package io.worxbend.tui.runtime
 
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{ConcurrentHashMap, ConcurrentLinkedQueue, RejectedExecutionException}
 import scala.util.control.NonFatal
 
@@ -55,9 +54,6 @@ object RenderThread:
     private[runtime] def detach(scope: TaskScope): Unit =
       val _ = taskScopes.remove(scope)
 
-    // `ConcurrentLinkedQueue.size` walks the whole queue, so the depth is counted alongside it instead: `enqueue` is on
-    // the hot path of every Async continuation and timer tick
-    private val queued   = AtomicInteger(0)
     private var admitted = 0
 
     /** Reserves one continuation slot before background work starts. Reservations count against active-owner capacity
@@ -100,7 +96,6 @@ object RenderThread:
             }
             callback = Some(task)
             val _    = pending.add(task)
-            val _    = queued.incrementAndGet()
             true
           else false
         }
@@ -115,7 +110,7 @@ object RenderThread:
           active = false
           admitted -= 1
           callback.foreach { task =>
-            if pending.remove(task) then { val _ = queued.decrementAndGet() }
+            val _ = pending.remove(task)
           }
           callback = None
       }
@@ -166,7 +161,6 @@ object RenderThread:
             body()
           }
           val _    = pending.add(task)
-          val _    = queued.incrementAndGet()
           true
       }
       if accepted then wake()
@@ -184,13 +178,9 @@ object RenderThread:
       monitor.synchronized {
         closed = true
         pending.clear()
-        queued.set(0)
       }
       taskScopes.forEach(scope => scope.close())
       taskScopes.clear()
-
-    /** Compatibility observation: overload now rejects instead of evicting, so this is always zero. */
-    private[runtime] def dropCount: Long = 0L
 
     /** Runs at most `budget` queued bodies in FIFO order, including successors queued during this turn. Remaining work
       * stays queued. A `NonFatal` throwable goes to `handler` and consumes one slot just like successful work; fatal
@@ -209,7 +199,7 @@ object RenderThread:
           try task()
           catch case NonFatal(error) => handler.handle(error)
 
-    /** A queue observation, not the approximate depth counter: concurrent enqueue also wakes the backend. */
+    /** A queue observation only: a concurrent enqueue also wakes the backend. */
     private[runtime] def hasPending: Boolean = !pending.isEmpty
 
     /** Nothing queued and nothing reserved: no callback waiting to run here, and no `Async` work, delayed or repeating
@@ -217,12 +207,8 @@ object RenderThread:
       */
     private[tui] def isIdle: Boolean = monitor.synchronized(admitted == 0) && pending.isEmpty
 
-    /** Takes the next waiting body, or `null` when there is none, keeping the depth count in step. */
-    private def take(): () => Unit = monitor.synchronized {
-      val task = pending.poll()
-      val _    = if task != null then queued.decrementAndGet() else 0 // scalafix:ok DisableSyntax; queue interop
-      task
-    }
+    /** Takes the next waiting body, or `null` when there is none. */
+    private def take(): () => Unit = monitor.synchronized(pending.poll())
 
   // Several runners may live in one JVM and must not race on a single registration slot. Each thread maps to a stack
   // (innermost registration first) so a runner started from inside another runner's loop restores its host on exit
@@ -250,9 +236,6 @@ object RenderThread:
     * silently replacing required continuations. Start repeating work on the owning runner, not in constructors.
     */
   private val detached = RenderLoop(() => (), RenderTaskErrorHandler.rethrow, Some(DetachedQueueLimit))
-
-  /** Compatibility observation: detached overload rejects; accepted bodies are not evicted. */
-  private[runtime] def detachedDrops: Long = detached.dropCount
 
   /** Whether the calling thread may mutate UI state.
     *
