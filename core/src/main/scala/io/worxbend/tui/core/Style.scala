@@ -278,6 +278,9 @@ object Style:
     * `NoSuchMethodError` on the next field until it recompiles; at that growth the previous arity is kept as a plain
     * default-free overload so compiled callers keep working. Code that must survive a new field without recompiling
     * starts from [[Default]], [[Reset]] or one of the factories below and builds with the `with*` methods.
+    *
+    * A flag named in both `modifiers` and `clearedModifiers` stays set and is dropped from the cleared set, the rule
+    * [[Style.withModifiers withModifiers]] follows, so the two bitsets are disjoint however the style was built.
     */
   def apply(
       fg: Option[Color] = None,
@@ -287,7 +290,7 @@ object Style:
       underlineColor: Option[Color] = None,
       underlineStyle: UnderlineStyle = UnderlineStyle.None,
       clearedModifiers: Modifiers = Modifiers.None,
-  ): Style = new Style(fg, bg, modifiers, link, underlineColor, underlineStyle, clearedModifiers)
+  ): Style = new Style(fg, bg, modifiers, link, underlineColor, underlineStyle, clearedModifiers.without(modifiers))
 
   /** The style that states nothing: every field silent, so patching anything with it changes nothing. */
   val Default: Style = Style()

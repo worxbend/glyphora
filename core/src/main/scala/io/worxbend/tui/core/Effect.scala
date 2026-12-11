@@ -21,6 +21,7 @@ trait Effect:
   /** Total running time; `Duration.Inf` for effects that never finish (pulse, marquee). */
   def duration: Duration
 
+  /** Whether `elapsed` has reached the end of a finite run; always false for an endless (`Duration.Inf`) effect. */
   final def isDone(elapsed: FiniteDuration): Boolean =
     duration match
       case finite: FiniteDuration => elapsed >= finite

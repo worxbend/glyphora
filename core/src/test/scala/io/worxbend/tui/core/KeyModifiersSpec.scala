@@ -20,3 +20,11 @@ final class KeyModifiersSpec extends AnyFunSuite:
   test("without every held modifier empties the set"):
     val held = KeyModifiers.Ctrl | KeyModifiers.Alt
     assert(held.without(KeyModifiers.Ctrl | KeyModifiers.Alt).isEmpty)
+
+  test("& keeps only the modifiers held in both sets"):
+    val both = (KeyModifiers.Ctrl | KeyModifiers.Alt) & (KeyModifiers.Alt | KeyModifiers.Shift)
+    assert(both == KeyModifiers.Alt)
+
+  test("All holds every defined modifier"):
+    assert(KeyModifiers.All.hasAll(KeyModifiers.Shift | KeyModifiers.Ctrl | KeyModifiers.Alt))
+    assert(KeyModifiers.All.show == "Shift|Ctrl|Alt")

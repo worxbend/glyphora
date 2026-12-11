@@ -38,6 +38,7 @@ object KeyEvent:
     */
   def charAt(codePoint: Int): KeyEvent = KeyEvent(KeyCode.Char(codePoint), KeyModifiers.None)
 
+  /** A named key (or any [[KeyCode]]) with no modifiers held. */
   def of(code: KeyCode): KeyEvent = KeyEvent(code, KeyModifiers.None)
 
   /** Parses `"ctrl+shift+x"`-style specs: any of `ctrl`/`alt`/`shift` prefixes plus a key name.

@@ -82,6 +82,7 @@ enum Constraint:
         math.max(floor, math.min(math.max(floor, max), base.sizeIn(available)))
 
 object Constraint:
+  /** [[Fill]] at weight 1, the lower-case value beside [[auto]]. */
   def fill: Constraint = Fill(1)
 
   /** [[Auto]] as a value, for call sites that read better with a lower-case name beside [[fill]]. */

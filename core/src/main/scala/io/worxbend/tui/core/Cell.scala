@@ -11,6 +11,7 @@ package io.worxbend.tui.core
   * grapheme next door" in another.
   */
 final case class Cell(symbol: String, style: Style):
+  /** Whether the cell shows no glyph: an empty symbol or a single space, whatever its style. */
   def isBlank: Boolean = symbol.isEmpty || symbol == " "
 
 object Cell:

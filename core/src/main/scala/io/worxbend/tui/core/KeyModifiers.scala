@@ -12,7 +12,11 @@ object KeyModifiers:
   val Alt: KeyModifiers   = 1 << 2
 
   extension (m: KeyModifiers)
+    /** The modifiers held in either set: set union. */
     def |(other: KeyModifiers): KeyModifiers = FlagBits.union(m, other)
+
+    /** The modifiers held in both sets: set intersection. Binds tighter than `|`, as on [[Modifiers]]. */
+    def &(other: KeyModifiers): KeyModifiers = FlagBits.intersect(m, other)
 
     /** Whether *any* modifier of `flag` is held. With a single modifier — the overwhelmingly common call — that reads
       * exactly as it looks; with several ORed together it is an any-of test. Use [[hasAll]] for every-of.
@@ -22,6 +26,7 @@ object KeyModifiers:
     /** Whether *every* modifier of `flags` is held, e.g. a Ctrl+Shift chord. */
     def hasAll(flags: KeyModifiers): Boolean = FlagBits.hasAll(m, flags)
 
+    /** Whether no modifier is held. */
     def isEmpty: Boolean = FlagBits.isEmpty(m)
 
     /** This set with every modifier in `flags` cleared — the mirror of [[Modifiers.without]] on the other bitset.
@@ -46,3 +51,8 @@ object KeyModifiers:
     Ctrl  -> "Ctrl",
     Alt   -> "Alt",
   )
+
+  /** Every modifier this type defines, derived from [[Named]] so a modifier added there joins it. Declared after
+    * [[Named]] because object initialisation runs top to bottom.
+    */
+  val All: KeyModifiers = Named.foldLeft(None) { case (accumulated, (flag, _)) => accumulated | flag }

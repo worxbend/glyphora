@@ -1,5 +1,7 @@
 package io.worxbend.tui.core
 
+import scala.annotation.tailrec
+
 /** Turns a list of [[Constraint]]s into one integer size per segment.
   *
   * This is the "how many cells does each segment get" half of [[Layout]]; where those cells sit on the axis (spacing,
@@ -139,24 +141,25 @@ object LayoutSolver:
     * to violate, so each round retires at least one and the loop ends within `demands.size` rounds.
     */
   private def solveBounded(demands: IndexedSeq[Demand], available: Int): IndexedSeq[Int] =
-    var current = demands
-    var sizes   = solveDemands(current, available)
-    var frozen  = true
-    while frozen do
-      frozen = false
-      current = current.indices.map { index =>
-        val demand = current(index)
-        demand.bounds match
-          case Some(Demand.Bounds(floor, _)) if sizes(index) < floor     =>
-            frozen = true
-            Demand.fixedCells(floor)
-          case Some(Demand.Bounds(_, ceiling)) if sizes(index) > ceiling =>
-            frozen = true
-            Demand.fixedCells(ceiling)
-          case _                                                         => demand
-      }
-      if frozen then sizes = solveDemands(current, available)
-    sizes
+    settleBounds(demands, solveDemands(demands, available), available)
+
+  /** One round of [[solveBounded]]: freezes every segment `sizes` put outside its bounds and solves again, or returns
+    * `sizes` once none is.
+    */
+  @tailrec
+  private def settleBounds(demands: IndexedSeq[Demand], sizes: IndexedSeq[Int], available: Int): IndexedSeq[Int] =
+    val frozen = demands.indices.map(index => frozenAt(demands(index), sizes(index)))
+    if frozen.forall(_.isEmpty) then sizes
+    else
+      val next = demands.indices.map(index => frozen(index).getOrElse(demands(index)))
+      settleBounds(next, solveDemands(next, available), available)
+
+  /** `demand` fixed at the bound `size` violates, or `None` when it has no bounds or `size` sits inside them. */
+  private def frozenAt(demand: Demand, size: Int): Option[Demand] =
+    demand.bounds.collect {
+      case Demand.Bounds(floor, _) if size < floor     => Demand.fixedCells(floor)
+      case Demand.Bounds(_, ceiling) if size > ceiling => Demand.fixedCells(ceiling)
+    }
 
   /** The three-step solve over already-classified demands — see the class documentation. */
   private def solveDemands(classified: IndexedSeq[Demand], available: Int): IndexedSeq[Int] =

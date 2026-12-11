@@ -109,3 +109,11 @@ final class StyleBuildersSpec extends AnyFunSuite:
   test("toString is stable"):
     assert(Style.Default.toString == "Style.Default")
     assert(Style(fg = Some(Color.Cyan), modifiers = Modifiers.Bold).toString == "Style(fg=Cyan, modifiers=Bold)")
+
+  test("apply keeps the modifier sets disjoint: a flag both set and cleared stays set"):
+    val overlapping = Style(modifiers = Modifiers.Bold, clearedModifiers = Modifiers.Bold | Modifiers.Italic)
+    assert(overlapping == Style(modifiers = Modifiers.Bold, clearedModifiers = Modifiers.Italic))
+
+  test("a style built with overlapping modifier sets survives render then parse"):
+    val overlapping = Style(modifiers = Modifiers.Bold, clearedModifiers = Modifiers.Bold)
+    assert(Style.parse(Style.render(overlapping)) == Right(overlapping))

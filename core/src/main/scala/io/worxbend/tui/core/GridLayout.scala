@@ -1,36 +1,5 @@
 package io.worxbend.tui.core
 
-/** Where one child sits in a [[GridLayout]]: the top-left track it starts in and how many tracks it covers each way.
-  *
-  * Rows and columns count from zero. A span below one is read as one, so a placement always names at least one cell.
-  */
-final case class GridPlacement(row: Int, col: Int, rowSpan: Int = 1, colSpan: Int = 1):
-
-  /** The spans as the grid spends them: never below one. */
-  def rows: Int = math.max(1, rowSpan)
-
-  /** @see [[rows]] */
-  def cols: Int = math.max(1, colSpan)
-
-/** One child's request to [[GridLayout.autoFlow]]: a fixed position, or none and let the flow choose, plus its spans.
-  */
-final case class GridItem(position: Option[GridCell], rowSpan: Int, colSpan: Int)
-
-/** A zero-based row and column in a grid. Immutable geometry, safe to share between threads. */
-final case class GridCell(row: Int, col: Int)
-
-object GridItem:
-
-  /** The next free cell in reading order, one track each way. */
-  val auto: GridItem = GridItem(None, 1, 1)
-
-  /** The next free run of cells that fits `rowSpan` x `colSpan`. */
-  def span(rowSpan: Int, colSpan: Int): GridItem = GridItem(None, rowSpan, colSpan)
-
-  /** Exactly at `(row, col)`, covering `rowSpan` x `colSpan` tracks. */
-  def at(row: Int, col: Int, rowSpan: Int = 1, colSpan: Int = 1): GridItem =
-    GridItem(Some(GridCell(row, col)), rowSpan, colSpan)
-
 /** The column and row tracks one [[GridLayout]] solved for one area — see [[GridLayout.tracks]]. */
 final case class GridTracks(columns: Seq[Rect], rows: Seq[Rect])
 
@@ -166,36 +135,3 @@ object GridLayout:
         row = next
         from = 0
     (row, col)
-
-/** Named grid areas from a text template, the way CSS `grid-template-areas` spells them.
-  *
-  * Each string is one row; whitespace separates its cells; a name repeated across neighbouring cells makes that name's
-  * area span them, and a `.` leaves a cell unnamed. `GridAreas.parse("top top", "main side")` names a two-column top
-  * bar over two single cells.
-  */
-object GridAreas:
-
-  /** The placement each name covers, or why the template is not a grid: rows of different lengths, or a name whose
-    * cells do not form one filled rectangle.
-    */
-  def parse(rows: String*): Either[String, Map[String, GridPlacement]] =
-    val cells = rows.map(_.trim.split("\\s+").toVector.filter(_.nonEmpty)).toVector
-    val width = cells.headOption.map(_.size).getOrElse(0)
-    if cells.exists(_.size != width) then Left(s"every template row must have $width cells: ${rows.mkString(" / ")}")
-    else
-      val named   = for
-        (row, r)  <- cells.zipWithIndex
-        (name, c) <- row.zipWithIndex
-        if name != "."
-      yield (name, (r, c))
-      val grouped = named.groupMap(_._1)(_._2)
-      val areas   = grouped.map { (name, positions) =>
-        val top    = positions.map(_._1).min
-        val left   = positions.map(_._2).min
-        val height = positions.map(_._1).max - top + 1
-        val width  = positions.map(_._2).max - left + 1
-        name -> (GridPlacement(top, left, height, width), positions.size == height * width)
-      }
-      areas.collectFirst { case (name, (_, false)) => name } match
-        case Some(name) => Left(s"grid area '$name' is not a rectangle")
-        case None       => Right(areas.map((name, area) => name -> area._1))

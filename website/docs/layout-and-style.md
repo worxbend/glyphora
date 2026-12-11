@@ -656,6 +656,9 @@ The `not*` builders and the plain ones are last-call-wins in both directions:
 The bitset operators are `a | b` (the flags set in either), `a.without(b)` (the flags in
 `a` that are not in `b`), and `a & b` (the flags set in both — for asking what two styles
 agree on).
+`KeyModifiers`, the bitset every key and mouse event carries, has the same three operators
+and its own `KeyModifiers.All`, so `mods & (KeyModifiers.Ctrl | KeyModifiers.Alt)` is which of
+those two a chord holds.
 
 To drop *everything* an inherited style said, patch `Style.Reset` on top of it, or call
 `.reset` on the style, which is the same thing:
