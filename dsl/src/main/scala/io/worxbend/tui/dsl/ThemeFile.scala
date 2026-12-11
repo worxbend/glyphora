@@ -169,46 +169,44 @@ private[dsl] object ThemeFile:
   private def isVariantKey(key: String): Boolean = key.startsWith("dark.") || key.startsWith("light.")
 
   def parse(text: String): Either[LineError, Theme] =
-    KeyValueLines.read(text, "key = value").flatMap { lines =>
-      val settings = lines.map(line => (line.number, line.key, line.value))
-      val adaptive = settings.find(_._2 == "adaptive")
-      val plain    = settings
-        .filterNot(entry => entry._2 == "adaptive" || isVariantKey(entry._2))
-      def read(entries: Seq[(Int, String, String)]): Either[LineError, Theme] =
+    KeyValueLines.read(text, "key = value").flatMap { settings =>
+      val adaptive = settings.find(_.key == "adaptive")
+      val plain    = settings.filterNot(line => line.key == "adaptive" || isVariantKey(line.key))
+      def read(entries: Seq[KeyValueLine]): Either[LineError, Theme] =
         base(entries).flatMap(start => entries.foldLeft[Either[LineError, Theme]](Right(start))(apply))
-      def variant(prefix: String): Either[LineError, Theme]                   =
+      def variant(prefix: String): Either[LineError, Theme]          =
         read(settings.collect {
-          case (line, key, value) if key.startsWith(prefix) => (line, key.drop(prefix.length), value)
+          case line if line.key.startsWith(prefix) => line.copy(key = line.key.drop(prefix.length))
         })
       for
         theme  <- read(plain)
         result <- adaptive match
-          case Some((_, _, "true"))                                                        =>
+          case Some(KeyValueLine(_, _, "true"))                                                        =>
             for
               dark  <- variant("dark.")
               light <- variant("light.")
             yield theme.withVariants(Some(Theme.Variants(dark, light)))
-          case Some((_, _, "false")) | None if settings.size == plain.size + adaptive.size => Right(theme)
-          case Some((line, _, _)) => Left(LineError(line, "adaptive: expected true or false; variants require true"))
-          case None               =>
-            val firstVariant = settings.find(entry => isVariantKey(entry._2)).fold(1)(_._1)
+          case Some(KeyValueLine(_, _, "false")) | None if settings.size == plain.size + adaptive.size => Right(theme)
+          case Some(line) => Left(LineError(line.number, "adaptive: expected true or false; variants require true"))
+          case None       =>
+            val firstVariant = settings.find(line => isVariantKey(line.key)).fold(1)(_.number)
             Left(LineError(firstVariant, "dark/light variants require adaptive = true"))
       yield result
     }
 
   /** The theme a file starts from: the `extends` preset, or `Dark` without its components. */
-  private def base(settings: Seq[(Int, String, String)]): Either[LineError, Theme] =
-    settings.find(_._2 == "extends") match
-      case None                     => Right(Theme.Dark.withoutComponents)
-      case Some((number, _, value)) =>
+  private def base(settings: Seq[KeyValueLine]): Either[LineError, Theme] =
+    settings.find(_.key == "extends") match
+      case None                                 => Right(Theme.Dark.withoutComponents)
+      case Some(KeyValueLine(number, _, value)) =>
         preset(value).toRight(
           LineError(number, s"'$value' is not a preset; one of ${Theme.presets.map(_.name).mkString(", ")}")
         )
 
-  private def apply(result: Either[LineError, Theme], entry: (Int, String, String)): Either[LineError, Theme] =
+  private def apply(result: Either[LineError, Theme], entry: KeyValueLine): Either[LineError, Theme] =
     result.flatMap { theme =>
-      val (number, key, value)            = entry
-      def style: Either[LineError, Style] =
+      val KeyValueLine(number, key, value) = entry
+      def style: Either[LineError, Style]  =
         Style.parse(value).left.map(message => LineError(number, s"$key: $message"))
       key match
         case "extends"   => Right(theme)

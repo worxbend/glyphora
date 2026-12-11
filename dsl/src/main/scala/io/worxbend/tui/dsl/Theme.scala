@@ -99,6 +99,7 @@ final class Theme private (
       glyphs: GlyphSupport = glyphs,
       components: Map[StyleName, StateStyles] = components,
       disabledRole: Option[Style] = disabledRole,
+      adaptiveVariants: Option[Theme.Variants] = None,
   ): Theme =
     new Theme(
       name,
@@ -117,6 +118,7 @@ final class Theme private (
       glyphs,
       components,
       disabledRole,
+      adaptiveVariants,
     )
 
   /** Applies a builder's change: to this theme, and — for an adaptive theme such as [[Theme.auto]] — to both of the
@@ -131,25 +133,7 @@ final class Theme private (
 
   /** This theme's fields with `variants` as its adaptive pair. */
   private[dsl] def withVariants(variants: Option[Theme.Variants]): Theme =
-    new Theme(
-      name,
-      primary,
-      accent,
-      muted,
-      error,
-      warning,
-      success,
-      surface,
-      border,
-      focus,
-      loading,
-      markdown,
-      syntax,
-      glyphs,
-      components,
-      disabledRole,
-      variants,
-    )
+    updated(adaptiveVariants = variants)
 
   /** Whether this theme is resolved against the terminal's colour scheme: [[Theme.auto]] and every theme built from it
     * with a `with*` method. A flag carried through the builders, not an identity check, so a customised auto theme
@@ -256,41 +240,38 @@ final class Theme private (
   /** The resting style `name` resolves to — the `base` of [[component]], for a lookup that has no states. */
   def style(name: StyleName): Style = component(name).base
 
-  /** Structural equality over every field, reference equality tried first; the two cheap fields are compared before the
-    * twelve styles and palettes.
-    */
+  /** Every field [[equals]] and [[hashCode]] compare, listed once so a new role cannot be left out of one of them. */
+  private def fields: Product =
+    (
+      name,
+      glyphs,
+      primary,
+      accent,
+      muted,
+      error,
+      warning,
+      success,
+      surface,
+      border,
+      focus,
+      loading,
+      markdown,
+      syntax,
+      components,
+      disabledRole,
+      adaptiveVariants,
+    )
+
+  /** Structural equality over every field in [[fields]], reference equality tried first. */
   override def equals(other: Any): Boolean =
     other match
-      case that: Theme =>
-        (this eq that) ||
-        (name == that.name && glyphs == that.glyphs && primary == that.primary && accent == that.accent &&
-          muted == that.muted && error == that.error && warning == that.warning && success == that.success &&
-          surface == that.surface && border == that.border && focus == that.focus && loading == that.loading &&
-          markdown == that.markdown && syntax == that.syntax && components == that.components &&
-          disabledRole == that.disabledRole && adaptiveVariants == that.adaptiveVariants)
+      case that: Theme => (this eq that) || fields == that.fields
       case _           => false
 
   /** Hashes every field [[equals]] compares, so a `Set[Theme]` or a memo keyed by theme cannot conflate two that differ
     * in one role.
     */
-  override def hashCode(): Int =
-    var hash = name.hashCode
-    hash = 31 * hash + primary.hashCode
-    hash = 31 * hash + accent.hashCode
-    hash = 31 * hash + muted.hashCode
-    hash = 31 * hash + error.hashCode
-    hash = 31 * hash + warning.hashCode
-    hash = 31 * hash + success.hashCode
-    hash = 31 * hash + surface.hashCode
-    hash = 31 * hash + border.hashCode
-    hash = 31 * hash + focus.hashCode
-    hash = 31 * hash + loading.hashCode
-    hash = 31 * hash + markdown.hashCode
-    hash = 31 * hash + syntax.hashCode
-    hash = 31 * hash + glyphs.hashCode
-    hash = 31 * hash + components.hashCode
-    hash = 31 * hash + disabledRole.hashCode
-    31 * hash + adaptiveVariants.hashCode
+  override def hashCode(): Int = fields.hashCode
 
   /** `Theme(dark)` — the name alone. Fourteen styles and palettes printed in full were unreadable in exactly the place
     * a theme is printed most, a failed assertion, and the name is what distinguishes one theme from another to a
