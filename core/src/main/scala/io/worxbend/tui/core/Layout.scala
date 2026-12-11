@@ -144,14 +144,8 @@ final class Layout private (
   /** [[split]]'s result as exactly `count` rectangles — grown with empty ones when short — so the tuple helpers index
     * safely.
     */
-  private def splitInto(area: Rect, count: Int): Array[Rect] =
-    val result = Array.fill(count)(Rect(0, 0, 0, 0))
-    val parts  = split(area).iterator
-    var index  = 0
-    while index < count && parts.hasNext do
-      result(index) = parts.next()
-      index += 1
-    result
+  private def splitInto(area: Rect, count: Int): IndexedSeq[Rect] =
+    split(area).toIndexedSeq.padTo(count, Rect.Zero)
 
   /** How many cells `area` offers along [[direction]] — its width when horizontal, its height when vertical. The four
     * axis helpers are the only place in this file that knows which `Rect` fields the direction selects.
@@ -221,12 +215,12 @@ final class Layout private (
           else (0, addSpacing(evenSplit(free, segmentCount - 1)))
         case Flex.SpaceEvenly  =>
           val slots = evenSplit(free, segmentCount + 1)
-          (slots(0), addSpacing((1 until segmentCount).map(i => slots(i)).toIndexedSeq))
+          (slots(0), addSpacing(slots.slice(1, segmentCount)))
         case Flex.SpaceAround  =>
           // Same remainder rule as the other flex modes: the earliest half-slots take the spare cells. The recorded
           // solver matrix locks that split; alternating the spare cells from both ends moves segments.
           val halves = evenSplit(free, 2 * segmentCount)
-          val gaps   = (1 until segmentCount).map(i => halves(2 * i - 1) + halves(2 * i)).toIndexedSeq
+          val gaps   = (1 until segmentCount).map(i => halves(2 * i - 1) + halves(2 * i))
           (halves(0), addSpacing(gaps))
 
   /** Splits `total` cells into `parts` as evenly as possible, giving the remainder to the earliest slots. */

@@ -37,12 +37,23 @@ final case class Shades(
     * and quietly painting the nearest colour would hide it until someone noticed the wrong shade on screen.
     */
   def shade(step: Int): Option[Color] =
-    val index = Shades.Steps.indexOf(step)
-    if index < 0 then None else Some(all(index))
+    step match
+      case 50  => Some(c50)
+      case 100 => Some(c100)
+      case 200 => Some(c200)
+      case 300 => Some(c300)
+      case 400 => Some(c400)
+      case 500 => Some(c500)
+      case 600 => Some(c600)
+      case 700 => Some(c700)
+      case 800 => Some(c800)
+      case 900 => Some(c900)
+      case 950 => Some(c950)
+      case _   => None
 
 object Shades:
 
-  /** The eleven Tailwind step names, in ramp order — the lookup table [[Shades.shade]] reads. */
+  /** The eleven Tailwind step names, in ramp order — the steps [[Shades.shade]] answers. */
   val Steps: Seq[Int] = Seq(50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950)
 
 /** The Tailwind CSS default colour palette: 22 hue ramps of eleven shades each, plus a pure [[Black]] and [[White]].

@@ -273,17 +273,14 @@ object LayoutSolver:
     */
   private[core] def distributeRemainder[A: Ordering](amount: Int, keys: IndexedSeq[A]): IndexedSeq[Int] =
     if keys.isEmpty then IndexedSeq.empty
+    else if amount <= 0 then IndexedSeq.fill(keys.size)(0)
     else
-      val ordering = summon[Ordering[A]]
-      val order    = keys.indices.sortWith { (left, right) =>
-        val compared = ordering.compare(keys(left), keys(right))
-        compared > 0 || (compared == 0 && left < right)
-      }
-      val granted  = Array.fill(keys.size)(0)
-      var pending  = amount
-      var turn     = 0
-      while pending > 0 do
-        granted(order(turn % order.length)) += 1
-        pending -= 1
-        turn += 1
+      // sortBy is stable, so equal keys keep index order: ties go to the earlier claimant
+      val order   = keys.indices.sortBy(keys)(using summon[Ordering[A]].reverse)
+      // closed form of the wrap-around: every claimant gets `base`, the first `extra` in order one more
+      val granted = Array.fill(keys.size)(amount / keys.size)
+      var rank    = 0
+      while rank < amount % keys.size do
+        granted(order(rank)) += 1
+        rank += 1
       granted.toIndexedSeq
