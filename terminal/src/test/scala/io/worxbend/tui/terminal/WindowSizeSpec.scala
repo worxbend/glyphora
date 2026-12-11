@@ -75,6 +75,15 @@ final class WindowSizeSpec extends AnyFunSuite:
     backend.resizeTo(Size(40, 24))
     assert(backend.windowSize == Right(WindowSize(Size(40, 24), Some(Size(800, 480)))))
 
+  /** The fake has to fail where the trait default and the JLine backend fail, or a caller's windowSize error path is
+    * unreachable through a `Pilot`. The arming is consumed once, as it is for `size`.
+    */
+  test("a headless backend armed to fail its size fails windowSize once, then recovers"):
+    val backend = HeadlessBackend(Size(80, 24))
+    backend.failNext(HeadlessBackend.Op.Size, BackendError.NotInRawMode)
+    assert(backend.windowSize == Left(BackendError.NotInRawMode))
+    assert(backend.windowSize == Right(WindowSize(Size(80, 24), None)))
+
   // ------------------------------------------------------------------ the reply
 
   test("a text-area report is captured and never surfaces as a keypress"):

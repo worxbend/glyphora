@@ -26,10 +26,10 @@ final class HeadlessBackendWakeSpec extends AnyFunSuite:
       timeout: Duration,
       wait: Duration,
   )(during: => Unit): Option[Either[BackendError, Option[Event]]] =
-    val started = CountDownLatch(1)
-    val done    = CountDownLatch(1)
-    val result  = AtomicReference[Option[Either[BackendError, Option[Event]]]](None)
-    val reader  = Thread(
+    val started  = CountDownLatch(1)
+    val done     = CountDownLatch(1)
+    val result   = AtomicReference[Option[Either[BackendError, Option[Event]]]](None)
+    val reader   = Thread(
       () =>
         started.countDown()
         result.set(Some(backend.readEvent(timeout)))
@@ -40,11 +40,21 @@ final class HeadlessBackendWakeSpec extends AnyFunSuite:
     reader.setDaemon(true)
     reader.start()
     assert(started.await(2, TimeUnit.SECONDS))
-    Thread.sleep(50) // let the reader park inside the queue poll before acting on it
+    awaitParked(reader)
     during
     val finished = done.await(wait.toMillis, TimeUnit.MILLISECONDS)
     if !finished then backend.postEvent(key('!')) // release a reader that ignored the wake, so the JVM can exit
     if finished then result.get() else None
+
+  /** Spins until `reader` is parked inside the queue poll, so `during` acts on an in-flight read rather than racing the
+    * reader to it: a wake that lands first still leaves a token, and the test would pass without exercising the
+    * interrupt it is named for. Bounded, so a reader that never parks fails the test instead of hanging it.
+    */
+  private def awaitParked(reader: Thread): Unit =
+    val parked   = Set(Thread.State.WAITING, Thread.State.TIMED_WAITING)
+    val deadline = System.nanoTime() + 2_000_000_000L
+    while !parked(reader.getState) && System.nanoTime() < deadline do Thread.onSpinWait()
+    assert(parked(reader.getState), s"reader never parked; last state ${reader.getState}")
 
   test("wake() from another thread returns an in-flight readEvent(Duration.Inf) as Right(None)"):
     // the infinite path has no poll slice to fall back on: only the wake can end it
@@ -59,8 +69,7 @@ final class HeadlessBackendWakeSpec extends AnyFunSuite:
     val got     = readOnThread(backend, 3.seconds, 2.seconds)(backend.wake())
     val elapsed = (System.nanoTime() - begun) / 1_000_000L
     assert(got == Some(Right(None)), s"readEvent answered $got")
-    // 50 ms of that is the park above; the bound excludes the 3 s poll a counter-only wake left in place, with headroom
-    // for a loaded CI runner
+    // the bound excludes the 3 s poll a counter-only wake left in place, with headroom for a loaded CI runner
     assert(elapsed < 1000L, s"readEvent took $elapsed ms after the wake")
 
   test("an idle readEvent(3.seconds) advances idleReads before the timeout expires"):

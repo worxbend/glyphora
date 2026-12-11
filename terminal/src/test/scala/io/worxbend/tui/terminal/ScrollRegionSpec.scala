@@ -104,6 +104,22 @@ final class ScrollRegionSpec extends AnyFunSuite:
     // does, so naming rows outside the frame is ignored rather than rejected
     assert(rowText(ScrollDirection.shifted(frame, RowRange(7, 9), 1, ScrollDirection.Up), 0) == "00")
 
+  test("a band that runs past the frame's bottom edge is clipped to the rows the frame covers"):
+    val moved = ScrollDirection.shifted(numbered(2, 4), RowRange(2, 9), 1, ScrollDirection.Up)
+    assert(rowText(moved, 0) == "00")
+    assert(rowText(moved, 1) == "11")
+    assert(rowText(moved, 2) == "33")
+    assert(rowText(moved, 3) == "  ")
+
+  test("a frame that starts below row zero shifts in the screen's absolute rows"):
+    // the inline viewport's case: its frame sits a few rows down the screen, and the band names screen rows
+    val frame = Buffer(Rect(0, 4, 2, 3))
+    Seq("44", "55", "66").zipWithIndex.foreach((text, i) => frame.setString(0, 4 + i, text, Style.Default))
+    val moved = ScrollDirection.shifted(frame, RowRange(4, 6), 1, ScrollDirection.Down)
+    assert(rowText(moved, 4) == "  ")
+    assert(rowText(moved, 5) == "44")
+    assert(rowText(moved, 6) == "55")
+
   test("the source frame is never modified"):
     val frame = numbered(2, 3)
     val _     = ScrollDirection.shifted(frame, RowRange(0, 2), 1, ScrollDirection.Up)

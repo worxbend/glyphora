@@ -106,9 +106,10 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   override def capabilities: TerminalCapabilities = reported
 
   /** The cell size, plus whatever [[pixelsTo]] was last told. `pixels` is empty until a test sets one, which is what a
-    * real terminal that does not answer `CSI 14 t` also reports.
+    * real terminal that does not answer `CSI 14 t` also reports. Fails as [[size]] does, so a [[failNext]] armed for
+    * [[HeadlessBackend.Op.Size]] reaches a caller that only ever asks for the window size.
     */
-  override def windowSize: Either[BackendError, WindowSize] = Right(WindowSize(terminalSize, pixelSize))
+  override def windowSize: Either[BackendError, WindowSize] = size.map(cells => WindowSize(cells, pixelSize))
 
   def draw(buffer: Buffer): Either[BackendError, Unit] =
     attempt(Op.Draw) {
@@ -632,7 +633,9 @@ object HeadlessBackend:
     */
   enum Op:
 
-    /** `size`, which a frame asks for before it composes: fails the frame before the app's render function runs. */
+    /** `size`, which a frame asks for before it composes: fails the frame before the app's render function runs.
+      * `windowSize` reads through `size`, so whichever of the two runs first consumes the arming.
+      */
     case Size
 
     /** `draw`: the frame was composed and could not be flushed. */
