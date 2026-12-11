@@ -37,7 +37,8 @@ final case class QrCode(
   /** The encoded symbol, or why there is none. */
   val encoded: Either[String, QrMatrix] = QrEncoder.encode(text, ecc)
 
-  private val margin = math.max(0, quietZone)
+  // capped so `side + 1` still fits an Int: a wider zone could never be drawn, but it would wrap the measurements negative
+  private val margin = math.max(0, math.min(quietZone, (Int.MaxValue - 1 - QrEncoder.MaxSide) / 2))
   private val side   = encoded.fold(_ => 0, _.size + 2 * margin)
 
   override def widthAt(height: Int): Option[Int] = Some(encoded.fold(_ => CharWidth.of(QrCode.TooLong), _ => side))

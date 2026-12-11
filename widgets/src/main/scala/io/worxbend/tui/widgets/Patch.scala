@@ -127,40 +127,47 @@ object Patch:
       else if line.startsWith("@@") then
         line match
           case HunkHeader(oldStart, oldCount, newStart, newCount, section) =>
-            val expectedOld = Option(oldCount).fold(1)(_.toInt)
-            val expectedNew = Option(newCount).fold(1)(_.toInt)
-            val body        = Vector.newBuilder[DiffLine]
-            var seenOld     = 0
-            var seenNew     = 0
-            index += 1
-            while error.isEmpty && (seenOld < expectedOld || seenNew < expectedNew) do
-              if index >= input.size then error = Some(PatchError(index + 1, "the hunk ends before its header said"))
-              else
-                val bodyLine = input(index).stripSuffix("\r")
-                // the marker is one ASCII character of the wire format, so dropping one char is exact
-                bodyLine.headOption match
-                  case None | Some(' ') =>
-                    body += DiffLine.Context(bodyLine.drop(1))
-                    seenOld += 1
-                    seenNew += 1
-                  case Some('+')        =>
-                    body += DiffLine.Added(bodyLine.drop(1))
-                    seenNew += 1
-                  case Some('-')        =>
-                    body += DiffLine.Removed(bodyLine.drop(1))
-                    seenOld += 1
-                  case Some('\\')       => ()
-                  case Some(_) => error = Some(PatchError(index + 1, s"expected a hunk line, found \"$bodyLine\""))
+            hunkRange(oldStart, oldCount).zip(hunkRange(newStart, newCount)) match
+              case None                                                   =>
+                error = Some(PatchError(index + 1, s"hunk header number out of range \"$line\""))
+              case Some(((oldFrom, expectedOld), (newFrom, expectedNew))) =>
+                val body    = Vector.newBuilder[DiffLine]
+                var seenOld = 0
+                var seenNew = 0
                 index += 1
-            if error.isEmpty && (seenOld > expectedOld || seenNew > expectedNew) then
-              error = Some(PatchError(index, "the hunk holds more lines than its header said"))
-            hunks :+= Hunk(oldStart.toInt, newStart.toInt, body.result(), section)
-            open = true
+                while error.isEmpty && (seenOld < expectedOld || seenNew < expectedNew) do
+                  if index >= input.size then
+                    error = Some(PatchError(index + 1, "the hunk ends before its header said"))
+                  else
+                    val bodyLine = input(index).stripSuffix("\r")
+                    // the marker is one ASCII character of the wire format, so dropping one char is exact
+                    bodyLine.headOption match
+                      case None | Some(' ') =>
+                        body += DiffLine.Context(bodyLine.drop(1))
+                        seenOld += 1
+                        seenNew += 1
+                      case Some('+')        =>
+                        body += DiffLine.Added(bodyLine.drop(1))
+                        seenNew += 1
+                      case Some('-')        =>
+                        body += DiffLine.Removed(bodyLine.drop(1))
+                        seenOld += 1
+                      case Some('\\')       => ()
+                      case Some(_) => error = Some(PatchError(index + 1, s"expected a hunk line, found \"$bodyLine\""))
+                    index += 1
+                if error.isEmpty && (seenOld > expectedOld || seenNew > expectedNew) then
+                  error = Some(PatchError(index, "the hunk holds more lines than its header said"))
+                hunks :+= Hunk(oldFrom, newFrom, body.result(), section)
+                open = true
           case _                                                           =>
             error = Some(PatchError(index + 1, s"malformed hunk header \"$line\""))
       else index += 1
     closeFile()
     error.toLeft(Patch(files.result()))
+
+  /** A header's `start,count` pair, the count read as 1 when omitted; `None` when a number does not fit an `Int`. */
+  private def hunkRange(start: String, count: String): Option[(Int, Int)] =
+    start.toIntOption.zip(Option(count).fold(Option(1))(_.toIntOption))
 
   private def path(header: String): Option[String] =
     val raw  = header.drop(4).takeWhile(_ != '\t')

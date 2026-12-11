@@ -68,7 +68,7 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
 
   def scrollUp(count: Int = 1): Unit =
     follow = false
-    offset = math.max(0, offset - count)
+    offset = math.min(Int.MaxValue.toLong, math.max(0L, offset.toLong - count)).toInt
 
   /** Scrolls `count` lines towards the newest ones, against the viewport of the last render; scrolling down past the
     * end re-enables follow. The mirror of [[scrollUp]].
@@ -79,7 +79,7 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
     */
   def scrollDown(count: Int = 1): Unit =
     val maxOffset = math.max(0, ring.size - lastViewportHeight)
-    offset = math.min(maxOffset, offset + count)
+    offset = math.max(0L, math.min(maxOffset.toLong, offset.toLong + count)).toInt
     if offset >= maxOffset then follow = true
 
   /** Scrolls as little as possible to show line `row`, detaching follow when that moves the window off the tail — how a

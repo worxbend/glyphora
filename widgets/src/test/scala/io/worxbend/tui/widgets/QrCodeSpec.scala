@@ -102,6 +102,11 @@ final class QrCodeSpec extends AnyFunSuite:
     assert(buffer.get(5, 5).style.fg.contains(Color.Black))
     assert(buffer.get(5, 5).style.bg.contains(Color.White))
 
+  test("a quiet zone too wide for Int still measures a non-negative size"):
+    val code = QrCode("HELLO WORLD", QrEcc.Medium, quietZone = 1 << 30)
+    assert(code.widthAt(0).forall(_ >= 0))
+    assert(code.heightAt(0).forall(_ >= 0))
+
   test("text too long for version 10 draws a short notice instead of a code"):
     assert(lines(rendered(QrCode("x" * 400), 12, 1)) == Seq("QR: too long"))
 

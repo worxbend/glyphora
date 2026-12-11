@@ -14,8 +14,9 @@ import io.worxbend.tui.core.{Buffer, CharWidth, Measured, Rect, StatefulWidget, 
   */
 final class InspectState extends VersionedState:
 
-  private var collapsedPaths: Set[Vector[Int]]  = Set.empty
-  private var selectedPath: Option[Vector[Int]] = None
+  private var collapsedPaths: Set[Vector[Int]]     = Set.empty
+  private var selectedPath: Option[Vector[Int]]    = None
+  private var cachedLayout: Option[Inspect.Layout] = None
 
   /** The selected row's path; `None` until something is selected, which the inspector draws as the root. */
   def selected: Option[Vector[Int]] = selectedPath
@@ -42,6 +43,20 @@ final class InspectState extends VersionedState:
 
   /** Folds the node at `path` when it is open and unfolds it when it is folded. */
   def toggle(path: Vector[Int]): Unit = if isCollapsed(path) then expand(path) else collapse(path)
+
+  /** The rows of `value` laid out at `inlineWidth` under this state's folds, recomputed by `compute` only when one of
+    * the three changed since the last call. Identity is the key: `value` is immutable and `collapsedPaths` is replaced
+    * on every fold, so `eq` is exact and needs no traversal. Render thread only.
+    */
+  private[widgets] def layoutFor(value: PrettyValue, inlineWidth: Int)(
+      compute: => Vector[Inspect.Row]
+  ): Vector[Inspect.Row] =
+    cachedLayout match
+      case Some(cached) if cached.matches(value, inlineWidth, collapsedPaths) => cached.rows
+      case _                                                                  =>
+        val fresh = compute
+        cachedLayout = Some(Inspect.Layout(value, inlineWidth, collapsedPaths, fresh))
+        fresh
 
 /** A tree view of any value, for debugging: the [[PrettyValue]] description of it drawn with `├─`/`└─` guides, one row
   * per node, field names and indices as labels.
@@ -114,10 +129,14 @@ final case class Inspect(
   def isExpandable(path: Vector[Int]): Boolean = expandable.contains(path)
 
   /** The paths of the rows `state` leaves showing, top to bottom. */
-  def visiblePaths(state: InspectState): Vector[Vector[Int]] = layout(state.isCollapsed).map(_.path)
+  def visiblePaths(state: InspectState): Vector[Vector[Int]] = rowsFor(state).map(_.path)
 
   /** Rows the tree takes with `state`'s nodes folded. */
-  def heightFor(state: InspectState): Int = layout(state.isCollapsed).size
+  def heightFor(state: InspectState): Int = rowsFor(state).size
+
+  /** The rows `state` leaves showing, laid out again only when the value, the width or the folds changed. */
+  private def rowsFor(state: InspectState): Vector[Inspect.Row] =
+    state.layoutFor(value, inlineWidth)(layout(state.isCollapsed))
 
   /** The node's one-row form, when it has one that fits: always for an atom, for a node of atoms within the width. */
   private def inlineForm(node: PrettyValue): Option[String] =
@@ -137,7 +156,7 @@ final case class Inspect(
   def render(area: Rect, buffer: Buffer): Unit = draw(area, buffer, rows, None)
 
   def render(area: Rect, buffer: Buffer, state: InspectState): Unit =
-    draw(area, buffer, layout(state.isCollapsed), Some(state.selected.getOrElse(Vector.empty)))
+    draw(area, buffer, rowsFor(state), Some(state.selected.getOrElse(Vector.empty)))
 
   private def draw(area: Rect, buffer: Buffer, shown: Vector[Inspect.Row], selected: Option[Vector[Int]]): Unit =
     if !area.isEmpty then
@@ -156,6 +175,16 @@ final case class Inspect(
       }
 
 object Inspect:
+
+  /** One memoized layout and the inputs it was computed from. */
+  private[widgets] final case class Layout(
+      value: PrettyValue,
+      inlineWidth: Int,
+      collapsed: Set[Vector[Int]],
+      rows: Vector[Inspect.Row],
+  ):
+    def matches(otherValue: PrettyValue, otherWidth: Int, otherCollapsed: Set[Vector[Int]]): Boolean =
+      (value eq otherValue) && inlineWidth == otherWidth && (collapsed eq otherCollapsed)
 
   private[widgets] final case class Row(
       guide: String,

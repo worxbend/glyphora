@@ -64,6 +64,13 @@ final class ScrollViewSpec extends AnyFunSuite:
     state.scrollBy(-99)
     assert(state.offset == 0)
 
+  test("scrollBy(Int.MaxValue) from a positive offset lands on the last row instead of wrapping to the top"):
+    val state = ScrollViewState()
+    val _     = rendered(view, state, 10, 3)
+    state.scrollTo(2)
+    state.scrollBy(Int.MaxValue)
+    assert(state.offset == 5)
+
   test("the moves are no-ops on a state that has never been rendered"):
     // the content and viewport heights are recorded during render, so before the first frame there is nothing to
     // measure a move against and every move must leave the offset alone rather than guess

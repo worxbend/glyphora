@@ -119,6 +119,37 @@ final class InspectSpec extends AnyFunSuite:
     state.collapse(Vector())
     assert(inspect.visiblePaths(state) == Vector(Vector()))
 
+  test("one state shared by inspectors of different inlineWidth lays each out at its own width"):
+    val state = InspectState()
+    assert(Inspect(config, inlineWidth = 40).heightFor(state) == 10)
+    assert(Inspect(config, inlineWidth = 0).heightFor(state) == 16)
+    assert(Inspect(config, inlineWidth = 40).heightFor(state) == 10)
+
+  test("one state shared by inspectors of different values lays each value out"):
+    val state = InspectState()
+    assert(Inspect(config, inlineWidth = 40).heightFor(state) == 10)
+    assert(Inspect(PV.Atom("1")).heightFor(state) == 1)
+
+  test("the state lays a tree out again only when the value, the width or the folds change"):
+    val state                                         = InspectState()
+    var layouts                                       = 0
+    def laidOut(value: PrettyValue, width: Int): Unit =
+      val _ = state.layoutFor(value, width) { layouts += 1; Vector.empty }
+    laidOut(config, 40)
+    laidOut(config, 40)
+    assert(layouts == 1)
+    laidOut(config, 10)
+    state.collapse(Vector(3))
+    laidOut(config, 10)
+    assert(layouts == 3)
+
+  test("folding after a render shows on the next render of the same inspector"):
+    val inspect = Inspect(config, inlineWidth = 40)
+    val state   = InspectState()
+    val _       = rendered(inspect, state, 30, 12)
+    state.collapse(Vector())
+    assert(trimmedLines(rendered(inspect, state, 30, 12)) == "Config …" +: Seq.fill(11)(""))
+
   test("the selected row is drawn in the highlight style; with no selection the root is selected"):
     val inspect = Inspect(config, inlineWidth = 40)
     val state   = InspectState()

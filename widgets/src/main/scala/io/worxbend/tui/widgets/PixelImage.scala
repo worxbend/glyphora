@@ -74,11 +74,17 @@ final case class PixelImage(image: RgbaImage, options: PixelImageOptions = Pixel
 
   /** The rows that keep the picture's shape at `columns` wide, at least one. */
   private def rowsFor(columns: Int): Int =
-    math.max(1, math.round(columns.toDouble * image.height / image.width / aspect).toInt)
+    saturatedCells(columns.toDouble * image.height / image.width / aspect)
 
   /** The columns that keep the picture's shape at `rows` tall, at least one. */
   private def columnsFor(rows: Int): Int =
-    math.max(1, math.round(rows.toDouble * aspect * image.width / image.height).toInt)
+    saturatedCells(rows.toDouble * aspect * image.width / image.height)
+
+  /** `cells` rounded into `1..Int.MaxValue`: an extreme aspect can ask for more cells than an `Int` holds, and a
+    * narrowing `toInt` would wrap that to a negative count that the floor then turned into one cell.
+    */
+  private def saturatedCells(cells: Double): Int =
+    math.max(1L, math.min(Int.MaxValue.toLong, math.round(cells))).toInt
 
   /** The cell aspect actually used: a non-positive or non-finite option would divide by nothing, so it reads as 2. */
   private def aspect: Double =

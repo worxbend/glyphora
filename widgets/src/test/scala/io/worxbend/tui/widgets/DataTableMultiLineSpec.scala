@@ -41,3 +41,17 @@ final class DataTableMultiLineSpec extends AnyFunSuite:
     assert(
       (0 to 6).map(y => table.rowAt(area, y, state)) == Seq(None, Some(0), Some(0), Some(1), Some(2), Some(2), Some(2))
     )
+
+  test("a List-backed table is viewed through an indexed sequence, so a frame does not walk the list per row read"):
+    val listed = DataTable(columns, rows.toList, widths, DataTableOptions(multiLine = true))
+    listed.filteredRows(DataTableState()) match
+      case _: IndexedSeq[?] => succeed
+      case linear           => fail(s"the view is a ${linear.getClass.getSimpleName}, read in O(index) per row")
+
+  test("a List-backed multiLine table scrolled near its end draws the same frame as a Vector-backed one"):
+    val many = (1 to 200).map(n => KeyedRow(n, Seq(s"$n", if n % 3 == 0 then "p\nq" else "r")))
+    def frame(source: Seq[KeyedRow[Int]]): Seq[String] =
+      val state = DataTableState()
+      state.selected = Some(195)
+      trimmedLines(rendered(DataTable(columns, source, widths, DataTableOptions(multiLine = true)), state, 7, 6))
+    assert(frame(many.toList) == frame(many.toVector))

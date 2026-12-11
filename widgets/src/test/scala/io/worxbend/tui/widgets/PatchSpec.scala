@@ -138,6 +138,12 @@ final class PatchSpec extends AnyFunSuite:
   test("Patch.parse rejects a malformed hunk header"):
     assert(Patch.parse("@@ -x +1 @@\n+a\n").left.map(_.line) == Left(1))
 
+  test("Patch.parse rejects a hunk count past Int as an error rather than throwing"):
+    assert(Patch.parse("@@ -1,99999999999 +1 @@\n").left.map(_.line) == Left(1))
+
+  test("Patch.parse rejects a hunk start past Int as an error rather than throwing"):
+    assert(Patch.parse("@@ -99999999999 +1 @@\n+a\n").left.map(_.line) == Left(1))
+
   test("past maxEditDistance the middle of the texts is one replacement, and the patch says it is approximate"):
     val before = "s\na\nb\nm\nc\nd\ne"
     val after  = "s\nx\nb\nm\ny\nd\ne"

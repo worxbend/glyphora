@@ -33,6 +33,9 @@ private[widgets] object QrEncoder:
 
   val MaxVersion = 10
 
+  /** The side in modules of the largest symbol this encoder makes, version [[MaxVersion]]. */
+  val MaxSide: Int = 17 + 4 * MaxVersion
+
   /** `text` encoded, or why it cannot be: more UTF-8 bytes than version 10 holds at `ecc`. */
   def encode(text: String, ecc: QrEcc, forcedMask: Option[Int] = None): Either[String, QrMatrix] =
     val data = text.getBytes(StandardCharsets.UTF_8)

@@ -69,3 +69,9 @@ final class PixelImageSpec extends AnyFunSuite:
     assert(PixelImage(quadrants).heightAt(8) == Some(4))
     assert(PixelImage(quadrants).widthAt(3) == Some(6))
     assert(PixelImage(quadrants, PixelImageOptions(fit = ImageFit.Stretch)).heightAt(8).isEmpty)
+
+  test("a measurement past Int saturates rather than wrapping to one cell"):
+    val tiny = PixelImage(quadrants, PixelImageOptions(cellAspect = 1e-9))
+    assert(tiny.heightAt(80) == Some(Int.MaxValue))
+    val huge = PixelImage(quadrants, PixelImageOptions(cellAspect = 1e9))
+    assert(huge.widthAt(80) == Some(Int.MaxValue))

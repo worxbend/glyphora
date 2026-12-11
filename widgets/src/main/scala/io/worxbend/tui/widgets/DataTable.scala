@@ -457,7 +457,9 @@ final case class DataTable[K](
         case provider: TableRows[K @unchecked] if state.sort.isDefined || state.filter.nonEmpty =>
           provider.view(state.sort, state.filter)
         case _                                                                                  => None
-      sourced.getOrElse(sortedAndFiltered(state))
+      // every frame indexes into the view; a List would make each read O(index). An IndexedSeq (a Vector, a
+      // TableRows provider) comes back as itself, so only a linear Seq pays one copy per (rows, sort, filter) key.
+      sourced.getOrElse(sortedAndFiltered(state)).toIndexedSeq
     }
 
   /** The table's own sort and filter over every row — what a source that answers no [[TableRows.view]] gets. */

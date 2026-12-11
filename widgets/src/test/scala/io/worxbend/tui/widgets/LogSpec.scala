@@ -33,6 +33,23 @@ final class LogSpec extends AnyFunSuite:
     state.scrollDown(9)
     assert(state.follow)
 
+  test("scrollDown(Int.MaxValue) from a positive offset lands on the tail and re-attaches follow"):
+    val state  = filled(100)
+    val buffer = Buffer(Rect(0, 0, 10, 10))
+    Log().render(buffer.area, buffer, state)
+    state.scrollUp(85)
+    state.scrollDown(Int.MaxValue)
+    assert(state.follow)
+    assert(state.offset == 90)
+
+  test("scrollUp(Int.MinValue) does not wrap the offset negative"):
+    val state  = filled(100)
+    val buffer = Buffer(Rect(0, 0, 10, 10))
+    Log().render(buffer.area, buffer, state)
+    state.scrollUp(85)
+    state.scrollUp(Int.MinValue)
+    assert(state.windowTop(10) == 90)
+
   test("the ring drops the oldest lines past the cap"):
     val state  = LogState(maxLines = 3)
     (1 to 5).foreach(n => state.append(s"line $n"))

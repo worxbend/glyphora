@@ -37,7 +37,7 @@ final class ScrollViewState extends VersionedState:
     * move on this class goes through here, so there is one owner of the clamp.
     */
   def scrollBy(delta: Int): Unit =
-    offset = math.max(0, math.min(maxOffset, offset + delta))
+    offset = math.max(0L, math.min(maxOffset.toLong, offset.toLong + delta)).toInt
 
   /** Scrolls so that content row `row` is the first one visible, clamped into the scrollable range. */
   def scrollTo(row: Int): Unit =
