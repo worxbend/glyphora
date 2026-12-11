@@ -14,6 +14,9 @@ enum NumberFormat:
 /** Single-line editors preserve pasted words without retaining terminal control line breaks. */
 private def singleLineText(text: String): String = w.PasteText.singleLine(text)
 
+/** The paste sink of a one-row field: pasted lines join with a space rather than running together. */
+private def pasteSingleLine(state: w.EditBuffer)(text: String): Unit = state.insert(singleLineText(text))
+
 /** The single-line widget a text node draws with: the painted cursor shows only while the node is focused *and* its
   * caret style paints — the one place that rule is spelled, so every input node agrees with [[reportCaret]].
   */
@@ -54,9 +57,14 @@ private[dsl] val TextEntryAltChords: Set[Char] = Set('b', 'd', 'f', 'y')
   *     caret, `Alt+D` the word after it; `Ctrl+Y` yanks the newest kill and `Alt+Y` cycles it through the ring
   *   - `Ctrl+Z` undoes, `Ctrl+Shift+Z` redoes
   *
+  * `Ctrl+V` hands the clipboard text to `insertPaste` — the same sink the node's bracketed paste uses, so a one-row
+  * field keeps the word boundary between pasted lines and a composer folds a long paste — as one undo step.
+  *
   * Answers whether the event was one of them.
   */
-private def editingChords(state: w.EditBuffer, secret: Boolean = false)(event: KeyEvent): Boolean =
+private def editingChords(state: w.EditBuffer, insertPaste: String => Unit, secret: Boolean = false)(
+    event: KeyEvent
+): Boolean =
   val mods                                = event.modifiers
   val select                              = mods.hasAny(KeyModifiers.Shift)
   val ctrl                                = mods.hasAny(KeyModifiers.Ctrl)
@@ -64,6 +72,11 @@ private def editingChords(state: w.EditBuffer, secret: Boolean = false)(event: K
   def did(body: => Unit): Boolean         =
     body
     true
+  def paste(): Unit                       = AppClipboard.current.paste().foreach { text =>
+    state.breakUndoGroup()
+    insertPaste(text)
+    state.breakUndoGroup()
+  }
   def wordLeft(): Unit                    = if secret then state.moveHome(select) else state.moveWordLeft(select)
   def wordRight(): Unit                   = if secret then state.moveEnd(select) else state.moveWordRight(select)
   def killSecret(backward: Boolean): Unit =
@@ -91,7 +104,7 @@ private def editingChords(state: w.EditBuffer, secret: Boolean = false)(event: K
         case 'a'           => did(state.selectAll())
         case 'c'           => state.selection.isDefined && did(if !secret then state.copy(AppClipboard.current))
         case 'x'           => state.selection.isDefined && did(if !secret then state.cut(AppClipboard.current))
-        case 'v'           => did(state.paste(AppClipboard.current))
+        case 'v'           => did(paste())
         case 'k'           => did(kill(backward = false, word = false))
         case 'u'           => did(kill(backward = true, word = false))
         case 'w'           => did(kill(backward = true, word = true))
@@ -155,7 +168,7 @@ final case class InputElement(
         true
       case _                                       =>
         val secret = mask.isDefined || componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
-        editingChords(state, secret)(event) || cursorKeys(state)(event)
+        editingChords(state, pasteSingleLine(state), secret)(event) || cursorKeys(state)(event)
 
 /** The query input of a search: a one-row text field over the caller-owned [[io.worxbend.tui.widgets.SearchState]]'s
   * own [[io.worxbend.tui.widgets.SearchState.input]], so every keystroke changes the query the searched view
@@ -213,7 +226,7 @@ final case class SearchBarElement(
       case KeyCode.Char(c) if isPlainTyping(event) =>
         state.input.insert(Character.toString(c))
         true
-      case _ => editingChords(state.input)(event) || cursorKeys(state.input)(event)
+      case _ => editingChords(state.input, pasteSingleLine(state.input))(event) || cursorKeys(state.input)(event)
 
 /** A text input with a live suggestion dropdown: typing filters `suggestions` (subsequence match), Up/Down move the
   * highlight, Enter accepts it into the input and fires `onAccept`.
@@ -278,7 +291,8 @@ final case class AutocompleteElement(
     state.highlighted = 0
 
   private def handleKey(event: KeyEvent): Boolean =
-    val edited = editingChords(state.input)(event) || cursorKeys(state.input)(event)
+    val edited =
+      editingChords(state.input, text => insertText(singleLineText(text)))(event) || cursorKeys(state.input)(event)
     if edited then
       state.highlighted = 0
       true
@@ -569,7 +583,7 @@ final case class TextAreaElement(
   private def editKey(event: KeyEvent): Boolean =
     if !editable && !isNonEditing(event) then false
     else
-      editingChords(state)(event) || keys {
+      editingChords(state, text => state.insert(w.PasteText.multiline(text)))(event) || keys {
         case event @ KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
           state.insert(Character.toString(c))
         case KeyEvent(KeyCode.Enter, _)                                   =>
@@ -649,7 +663,7 @@ final case class TagInputElement(
       case KeyCode.Char(c) if isPlainTyping(event)                                      =>
         state.input.insert(Character.toString(c))
         true
-      case _ => editingChords(state.input)(event) || cursorKeys(state.input)(event)
+      case _ => editingChords(state.input, pasteSingleLine(state.input))(event) || cursorKeys(state.input)(event)
 
   private def clusters: Int = CharWidth.clusterCount(state.input.value)
 
@@ -786,7 +800,10 @@ final case class PromptComposerElement(
         editor.backspace()
         true
       case _                                                                                 =>
-        editingChords(editor)(event) || cursorMotion(editor, event)
+        editingChords(editor, text => state.paste(text, Messages.active.pastedLines))(event) || cursorMotion(
+          editor,
+          event,
+        )
     if handled then state.refreshCompletion()
     handled
 

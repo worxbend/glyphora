@@ -67,3 +67,33 @@ final class EditingChordsSpec extends AnyFunSuite with PilotFixture:
     pilot.waitForIdle()
     pilot.pressKey(KeyCode.Char('c'), Ctrl)
     assert(pilot.awaitTermination())
+
+  test("Ctrl+V into a one-row input keeps the word boundary between copied lines, as a bracketed paste does"):
+    val backend = HeadlessBackend(Size(30, 8))
+    val source  = TextAreaState("a\nb")
+    val target  = TextInputState()
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element = column(textArea(source), input(target))
+    val pilot   = startPilot(backend) { app.runWith(backend) }
+    pilot.waitForIdle()
+    pilot.pressKey(KeyCode.Char('a'), Ctrl).pressKey(KeyCode.Char('c'), Ctrl).waitForIdle()
+    pilot.pressKey(KeyCode.Tab).pressKey(KeyCode.Char('v'), Ctrl).waitForIdle()
+    assert(target.value == "a b")
+    pilot.pressKey(KeyCode.Char('q'), Ctrl)
+    assert(pilot.awaitTermination())
+
+  test("Ctrl+V into a promptComposer folds a long clipboard into the placeholder a bracketed paste produces"):
+    val backend  = HeadlessBackend(Size(40, 10))
+    val source   = TextAreaState("one\ntwo\nthree")
+    val composer = PromptComposerState(pasteLines = 3)
+    val app      = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element = column(textArea(source), promptComposer(composer)(_ => ()))
+    val pilot    = startPilot(backend) { app.runWith(backend) }
+    pilot.waitForIdle()
+    pilot.pressKey(KeyCode.Char('a'), Ctrl).pressKey(KeyCode.Char('c'), Ctrl).waitForIdle()
+    pilot.pressKey(KeyCode.Tab).pressKey(KeyCode.Char('v'), Ctrl).waitForIdle()
+    assert(composer.value == "[Pasted 3 lines]")
+    pilot.pressKey(KeyCode.Char('q'), Ctrl)
+    assert(pilot.awaitTermination())

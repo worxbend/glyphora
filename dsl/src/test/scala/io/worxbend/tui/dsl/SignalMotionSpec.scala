@@ -1,7 +1,7 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.Size
-import io.worxbend.tui.runtime.Signal
+import io.worxbend.tui.runtime.{RenderThread, Signal}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{ManualClock, Pilot}
 
@@ -172,3 +172,25 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines.head.trim == "-6.3", "a cancelled animation must not move the signal again")
     pilot.interrupt()
     val _ = pilot.awaitTermination()
+
+  /** Steps one motion on the test thread's own loop under a hand-driven clock, past its duration, and returns the
+    * signal's final value — no runner, so the finishing tick is observed without any `%.2f` rounding in between.
+    */
+  private def landedValue(from: Double, to: Double): Double =
+    val value = Signal(from)
+    var nanos = 0L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = value.animateTo(to, 400.millis, Easing.Linear)
+      nanos = 500.millis.toNanos
+      SignalMotion.step()
+      assert(!SignalMotion.isActive, "the motion must be finished after its duration")
+      value.peek
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("a Double motion lands exactly on its target, even where from + (to - from) * 1 rounds off it"):
+    // 0.7 + (0.1 - 0.7) * 1.0 is 0.09999999999999998 in IEEE-754
+    assert(landedValue(0.7, 0.1) == 0.1)
+
+  test("a Double motion that starts from NaN still lands on its target"):
+    assert(landedValue(Double.NaN, 1.0) == 1.0)

@@ -104,8 +104,13 @@ private[dsl] object SignalMotion:
           if motion.cancelled then false
           else
             val elapsed = (now - motion.startNanos).nanos
-            motion.apply(motion.tween.at(elapsed))
-            !motion.tween.isDone(elapsed)
+            // the finishing tick writes `to` itself: `from + (to - from) * 1` can round off it, and stays NaN from NaN
+            if motion.tween.isDone(elapsed) then
+              motion.apply(motion.tween.to)
+              false
+            else
+              motion.apply(motion.tween.at(elapsed))
+              true
         }
     }
 
