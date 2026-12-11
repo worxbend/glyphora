@@ -48,3 +48,9 @@ final class StyleSyntaxSpec extends AnyFunSuite:
     assert(Style.parse("link file:///a\"b") == Right(Style.Default.withLink("file:///a\"b")))
     assert(Style.parse("link \"unterminated").isLeft)
     assert(Style.parse("link \"bad\\escape\"").isLeft)
+
+  test("an unknown escape in a quoted word is a Left naming the escape"):
+    assert(Style.parse("\"a\\qb\"") == Left("invalid quoted style escape \\q"))
+
+  test("an unknown escape stops the scan before a later unterminated quote is reached"):
+    assert(Style.parse("link \"a\\q b \"c") == Left("invalid quoted style escape \\q"))

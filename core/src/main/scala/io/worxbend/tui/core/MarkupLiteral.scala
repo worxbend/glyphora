@@ -1,5 +1,6 @@
 package io.worxbend.tui.core
 
+import scala.collection.immutable.ListMap
 import scala.collection.mutable.ArrayBuffer
 import scala.quoted.{Expr, Quotes, Varargs}
 
@@ -75,11 +76,16 @@ object MarkupLiteral:
     case Hole(index: Int, steps: List[Attribute])
 
   /** The `[name=` keys whose value may be a hole, with the attribute that carries it. */
-  private val HoleKeys: Map[String, Int => Attribute] = Map(
+  private val HoleKeys: ListMap[String, Int => Attribute] = ListMap(
     "link" -> Attribute.LinkHole.apply,
     "fg"   -> Attribute.FgHole.apply,
     "bg"   -> Attribute.BgHole.apply,
   )
+
+  /** The [[HoleKeys]] written as `link=, fg= or bg=`, joined by `conjunction`, so the messages follow the map. */
+  private def holeKeyList(conjunction: String): String =
+    val spelled = HoleKeys.keys.map(_ + "=").toSeq
+    s"${spelled.init.mkString(", ")} $conjunction ${spelled.last}"
 
   private val Vocabulary: String =
     s"an attribute (${StyleSyntax.attributeWords.mkString(", ")} or strike, " +
@@ -182,14 +188,14 @@ object MarkupLiteral:
           case None    =>
             Left(
               s"a tag cannot be built from an interpolated value ([$body$$…]): an interpolated value is text, " +
-                "never markup, except as the whole value of link=, fg= or bg="
+                s"never markup, except as the whole value of ${holeKeyList("or")}"
             )
           case Some(k) =>
             val name = k.dropRight(1)
             HoleKeys.get(name.toLowerCase(java.util.Locale.ROOT)) match
               case None       =>
                 Left(
-                  s"'$name=' cannot take an interpolated value: only link=, fg= and bg= can, and anywhere else " +
+                  s"'$name=' cannot take an interpolated value: only ${holeKeyList("and")} can, and anywhere else " +
                     "a value is text, not markup"
                 )
               case Some(hole) =>
@@ -286,28 +292,28 @@ object MarkupLiteral:
     val lower = word.toLowerCase(java.util.Locale.ROOT)
     StyleSyntax.attribute(AttributeAliases.getOrElse(lower, lower)) match
       case Some(flags) => Right(Attribute.Literal(Style.mods(flags)))
-      case None        => keyedAttribute(word, lower)
+      case None        => keyedAttribute(word)
 
   /** A tag word that is not a bare attribute: a styled underline, `fg=`/`bg=`/`link=`, or a foreground colour. */
-  private def keyedAttribute(word: String, lower: String): Either[String, Attribute] =
-    lower match
-      case _ if lower.startsWith("underline=") =>
-        // `straight` stays out of the markup vocabulary: a plain underline is already the bare `underline` word
-        StyleSyntax
-          .underline(s"${lower.drop(10)}-underline")
-          .filter(_ != UnderlineStyle.Straight)
-          .map(u => Attribute.Literal(Style.Default.withUnderlineStyle(u)))
-          .toRight(s"'$word' is not a style: expected $Vocabulary")
-      case _ if lower.startsWith("fg=")        =>
-        parseColor(word.drop(3)).map(c => Attribute.Literal(Style.fg(c)))
-      case _ if lower.startsWith("bg=")        =>
-        parseColor(word.drop(3)).map(c => Attribute.Literal(Style.bg(c)))
-      case _ if lower.startsWith("link=")      =>
-        val url = word.drop(5)
-        if url.isEmpty then Left("link= needs a URL, as in [link=https://example.com] or [link=$url]")
-        else Right(Attribute.Literal(Style.Default.withLink(url)))
-      case _                                   =>
-        parseColor(word).map(c => Attribute.Literal(Style.fg(c)))
+  private def keyedAttribute(word: String): Either[String, Attribute] =
+    val (key, rest) = word.span(_ != '=')
+    val value       = rest.drop(1)
+    if rest.isEmpty then parseColor(word).map(c => Attribute.Literal(Style.fg(c)))
+    else
+      key.toLowerCase(java.util.Locale.ROOT) match
+        case "underline" =>
+          // `straight` stays out of the markup vocabulary: a plain underline is already the bare `underline` word
+          StyleSyntax
+            .underline(s"${value.toLowerCase(java.util.Locale.ROOT)}-underline")
+            .filter(_ != UnderlineStyle.Straight)
+            .map(u => Attribute.Literal(Style.Default.withUnderlineStyle(u)))
+            .toRight(s"'$word' is not a style: expected $Vocabulary")
+        case "fg"        => parseColor(value).map(c => Attribute.Literal(Style.fg(c)))
+        case "bg"        => parseColor(value).map(c => Attribute.Literal(Style.bg(c)))
+        case "link"      =>
+          if value.isEmpty then Left("link= needs a URL, as in [link=https://example.com] or [link=$url]")
+          else Right(Attribute.Literal(Style.Default.withLink(value)))
+        case _           => parseColor(word).map(c => Attribute.Literal(Style.fg(c)))
 
   /** A colour word: `ansi(n)` for a palette index, or anything [[Color.parse]] reads. */
   private def parseColor(word: String): Either[String, Color] =

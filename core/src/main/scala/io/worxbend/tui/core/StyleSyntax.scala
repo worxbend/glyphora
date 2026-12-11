@@ -43,39 +43,60 @@ private[core] object StyleSyntax:
       case words                                                         => read(words, Style.Default)
     }
 
+  /** Where [[scan]] stands: between words, inside a bare word, or inside a double-quoted word. */
+  private enum TokenMode:
+    case Between, Bare, Quoted
+
+  private val Unterminated: String = "unterminated quoted style word"
+
   private def tokens(text: String): Either[String, List[String]] =
-    val words   = List.newBuilder[String]
-    val word    = StringBuilder()
-    var quoted  = false
-    var escaped = false
-    var started = false
-    var error   = Option.empty[String]
-    text.foreach { char =>
-      if escaped then
-        char match
-          case 'n'        => word += '\n'
-          case 'r'        => word += '\r'
-          case 't'        => word += '\t'
-          case '\\' | '"' => word += char
-          case _          => error = Some("invalid quoted style escape")
-        escaped = false
-      else if quoted && char == '\\' then escaped = true
-      else if char == '"' && (quoted || !started) then
-        quoted = !quoted
-        started = true
-      else if !quoted && char.isWhitespace then
-        if started then
-          words += word.result()
-          word.clear()
-          started = false
-      else
-        word += char
-        started = true
-    }
-    if quoted || escaped then Left("unterminated quoted style word")
+    scan(text, 0, TokenMode.Between, Nil, StringBuilder())
+
+  /** Splits `text` from `index` on into words, `words` holding the finished ones in reverse and `word` the one being
+    * read. A quote opens a quoted word only at the start of a word; inside one, whitespace is kept and a backslash
+    * escapes the next character. The first bad escape stops the scan.
+    */
+  @scala.annotation.tailrec
+  private def scan(
+      text: String,
+      index: Int,
+      mode: TokenMode,
+      words: List[String],
+      word: StringBuilder,
+  ): Either[String, List[String]] =
+    if index == text.length then finish(mode, words, word)
     else
-      if started then words += word.result()
-      error.toLeft(words.result())
+      val char = text.charAt(index)
+      mode match
+        case TokenMode.Quoted if char == '\\'       =>
+          if index + 1 == text.length then Left(Unterminated)
+          else
+            unescape(text.charAt(index + 1)) match
+              case Left(error)      => Left(error)
+              case Right(unescaped) => scan(text, index + 2, mode, words, word += unescaped)
+        case TokenMode.Quoted if char == '"'        => scan(text, index + 1, TokenMode.Bare, words, word)
+        case TokenMode.Quoted                       => scan(text, index + 1, mode, words, word += char)
+        case TokenMode.Between if char == '"'       => scan(text, index + 1, TokenMode.Quoted, words, word)
+        case TokenMode.Between if char.isWhitespace => scan(text, index + 1, mode, words, word)
+        case TokenMode.Bare if char.isWhitespace    =>
+          scan(text, index + 1, TokenMode.Between, word.result() :: words, StringBuilder())
+        case TokenMode.Between | TokenMode.Bare     => scan(text, index + 1, TokenMode.Bare, words, word += char)
+
+  /** The words read once the input ends in `mode`, or why the input is incomplete. */
+  private def finish(mode: TokenMode, words: List[String], word: StringBuilder): Either[String, List[String]] =
+    mode match
+      case TokenMode.Quoted  => Left(Unterminated)
+      case TokenMode.Bare    => Right((word.result() :: words).reverse)
+      case TokenMode.Between => Right(words.reverse)
+
+  /** The character a backslash before `char` stands for inside a quoted word — the inverse of [[quote]]. */
+  private def unescape(char: Char): Either[String, Char] =
+    char match
+      case 'n'        => Right('\n')
+      case 'r'        => Right('\r')
+      case 't'        => Right('\t')
+      case '\\' | '"' => Right(char)
+      case _          => Left(s"invalid quoted style escape \\$char")
 
   /** `text` as a double-quoted literal that both [[Style.parse]] and Scala read back as `text`: backslash, quote and
     * the line-breaking controls are escaped, so a link holding any of them survives `render` and `Style.asSource`.

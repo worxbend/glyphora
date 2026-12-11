@@ -203,8 +203,8 @@ object LayoutSolver:
     * The spare cells go to the segments whose exact demand lost the most to integer division, so the solved sizes stay
     * as close as integers allow to the ratio the constraints asked for.
     *
-    * Preconditions, guaranteed by the only caller: `remainder` is positive and `demands` is non-empty (`Layout.split`
-    * rejects an empty constraint list). [[claimsWholeAxis]] is the one condition still tested at runtime.
+    * Precondition, guaranteed by the only caller: `remainder` is positive. An empty `demands` needs no guard: it makes
+    * [[claimsWholeAxis]] false, so the sizes come back unchanged.
     */
   private def absorbProportionalRemainder(
       demands: IndexedSeq[Demand],
@@ -268,10 +268,10 @@ object LayoutSolver:
     * of its whole-cell share. Wrapping keeps `amount` larger than the number of claimants meaningful; any two claimants
     * then differ by at most one cell.
     *
-    * Internal to the layout implementation — [[Layout]] shares it so the even splits behind [[Flex]] round the same way
-    * the constraints do — rather than part of what `tui-core` publishes.
+    * The even splits behind [[Flex]] in [[Layout]] follow the same earliest-first rule in closed form rather than
+    * calling this.
     */
-  private[core] def distributeRemainder[A: Ordering](amount: Int, keys: IndexedSeq[A]): IndexedSeq[Int] =
+  private def distributeRemainder[A: Ordering](amount: Int, keys: IndexedSeq[A]): IndexedSeq[Int] =
     if keys.isEmpty then IndexedSeq.empty
     else if amount <= 0 then IndexedSeq.fill(keys.size)(0)
     else

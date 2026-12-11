@@ -39,7 +39,7 @@ object Symbols:
 
     /** `█`, the whole cell. The same character as [[Block.Full]], named here too because it is the top of this ramp.
       */
-    val Full: String = "█"
+    val Full: String = Block.Full
 
     /** The five shades from empty to full, in increasing order — the ramp a heat map or an intensity scale steps
       * through. Index `n` of `Ramp` is darker than index `n - 1`, so a normalised value maps onto it by multiplying by

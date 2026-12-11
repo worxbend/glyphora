@@ -23,3 +23,6 @@ final class LineSpec extends AnyFunSuite:
   test("width is measured in display columns and is unaffected by alignment"):
     val line = Line.raw("你好").centered
     assert(line.width == 4)
+
+  test("inheritAlignment hands the placement back to the widget"):
+    assert(Line("x").centered.inheritAlignment.alignment.isEmpty)

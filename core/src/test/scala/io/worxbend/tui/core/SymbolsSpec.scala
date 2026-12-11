@@ -53,3 +53,6 @@ final class SymbolsSpec extends AnyFunSuite:
         Symbols.Block.HorizontalEighths ++
         Seq(Symbols.Block.UpperHalf, Symbols.Block.LowerHalf, Symbols.Block.LeftHalf, Symbols.Block.RightHalf)
     for glyph <- everyGlyph do assert(CharWidth.of(glyph) == 1, s"$glyph is not one column wide")
+
+  test("the top of the shade ramp is the full block itself, not a second copy of it"):
+    assert(Symbols.Shade.Full eq Symbols.Block.Full)

@@ -39,6 +39,9 @@ final case class Line(spans: Seq[Span], alignment: Option[Alignment] = None, sty
   /** This line placed the given way, overriding the widget that draws it. The spans are untouched. */
   def aligned(alignment: Alignment): Line = copy(alignment = Some(alignment))
 
+  /** Hands the placement decision back to the widget drawing this line — the state a line starts in. */
+  def inheritAlignment: Line = copy(alignment = None)
+
   /** Pins this row to the left edge even inside a centred or right-aligned widget. */
   def leftAligned: Line = aligned(Alignment.Left)
 

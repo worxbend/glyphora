@@ -39,7 +39,7 @@ object LineBreaks:
     * object documentation are never one either.
     */
   def isBreakingSpace(cluster: String): Boolean =
-    singleCodePoint(cluster).exists(cp => Character.isWhitespace(cp) && cp != ZeroWidthSpace.toInt)
+    singleCodePoint(cluster).exists(Character.isWhitespace)
 
   /** True when a break is allowed *before* `cluster` without anything being discarded — U+200B ZERO WIDTH SPACE only.
     *
