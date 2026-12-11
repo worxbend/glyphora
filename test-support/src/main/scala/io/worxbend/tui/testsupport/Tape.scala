@@ -168,67 +168,106 @@ object Tape:
       app: HeadlessBackend => Either[RunnerError, Unit]
   ): TapeResult =
     Files.createDirectories(directory)
-    val leading                     = tape.commands.takeWhile {
+    val leading  = tape.commands.takeWhile {
       case _: TapeCommand.SetWidth | _: TapeCommand.SetHeight => true
       case _                                                  => false
     }
-    val size                        = leading.foldLeft(DefaultSize) {
+    val size     = initialSize(leading)
+    val castPath = directory.resolve(s"$name.cast")
+    val clock    = VirtualClock()
+    // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
+    val session  = Using.resource(
+      AsciicastRecorder(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8), () => clock.nanos, () => 0L)
+    ) { recorder =>
+      Pilot.using(size)(app) { pilot =>
+        val session = Session(pilot, recorder, clock, directory, waitTimeout, size)
+        session.record()
+        tape.commands.drop(leading.length).foreach(session.perform)
+        session
+      }
+    }
+    TapeResult(castPath, session.screenshots, session.frames)
+
+  /** The terminal size the leading `Set Width`/`Set Height` lines give, [[DefaultSize]] for any they leave out. */
+  private def initialSize(leading: Seq[TapeCommand]): Size =
+    leading.foldLeft(DefaultSize) {
       case (size, TapeCommand.SetWidth(columns)) => size.copy(width = columns)
       case (size, TapeCommand.SetHeight(rows))   => size.copy(height = rows)
       case (size, _)                             => size
     }
-    val castPath                    = directory.resolve(s"$name.cast")
-    var clock                       = 0L
-    val screenshots                 = Seq.newBuilder[Path]
-    var frames: Map[String, Buffer] = Map.empty
-    var recordedFrames              = 0L
-    // the terminal, not the last frame: an inline viewport draws a frame shorter than the terminal it sits in
-    var terminal                    = size
+
+  /** The recording's virtual time. Only `Sleep` and typing advance it. Touched only on the calling (test) thread. */
+  private final class VirtualClock:
+    private var elapsedNanos: Long = 0L
+
+    def nanos: Long = elapsedNanos
+
     // saturates: several near-maximal sleeps, or typing after one, must not wrap the cast's timestamps negative
-    def advance(nanos: Long): Unit  = clock = if nanos > Long.MaxValue - clock then Long.MaxValue else clock + nanos
-    // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
-    Using.resource(
-      AsciicastRecorder(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8), () => clock, () => 0L)
-    ) { recorder =>
-      Pilot.using(size)(app) { pilot =>
-        def resize(next: Size): Unit =
-          terminal = next
-          pilot.resize(next.width, next.height)
-          record()
-        def record(): Unit           =
-          pilot.waitForIdle(waitTimeout)
-          if pilot.backend.drawCount > 0 then
-            val frame = pilot.lastFrame
-            recorder(CompletedFrame(frame, frame.area, recordedFrames))
-            recordedFrames += 1
+    def advance(by: Long): Unit =
+      elapsedNanos = if by > Long.MaxValue - elapsedNanos then Long.MaxValue else elapsedNanos + by
+
+  /** One run's mutable state: frames recorded so far, the current terminal size and the screenshots written. Owned by
+    * [[run]] and touched only on the calling (test) thread.
+    */
+  private final class Session(
+      pilot: Pilot,
+      recorder: AsciicastRecorder,
+      clock: VirtualClock,
+      directory: Path,
+      waitTimeout: FiniteDuration,
+      start: Size,
+  ):
+    private var recordedFrames                        = 0L
+    // the terminal, not the last frame: an inline viewport draws a frame shorter than the terminal it sits in
+    private var terminal                              = start
+    private val written                               = Seq.newBuilder[Path]
+    private var screenshotFrames: Map[String, Buffer] = Map.empty
+
+    def screenshots: Seq[Path] = written.result()
+
+    def frames: Map[String, Buffer] = screenshotFrames
+
+    def record(): Unit =
+      pilot.waitForIdle(waitTimeout)
+      if pilot.backend.drawCount > 0 then
+        val frame = pilot.lastFrame
+        recorder(CompletedFrame(frame, frame.area, recordedFrames))
+        recordedFrames += 1
+
+    def perform(command: TapeCommand): Unit = command match
+      case TapeCommand.Type(text)        => typeText(text)
+      case TapeCommand.Key(spec)         =>
+        pilot.press(spec)
         record()
-        tape.commands.drop(leading.length).foreach {
-          case TapeCommand.Type(text)        =>
-            text.codePoints().forEach { codePoint =>
-              pilot.typeText(Character.toString(codePoint))
-              advance(TypingDelay.toNanos)
-              record()
-            }
-          case TapeCommand.Key(spec)         =>
-            pilot.press(spec)
-            record()
-          case TapeCommand.Sleep(duration)   => advance(duration.toNanos)
-          case TapeCommand.Wait(regex)       =>
-            val pattern = Pattern.compile(regex)
-            pilot.waitUntil(s"the screen to match /$regex/", waitTimeout)(pattern.matcher(pilot.screenText).find())
-            record()
-          case TapeCommand.Screenshot(label) =>
-            record()
-            val frame = pilot.lastFrame
-            val text  = directory.resolve(s"$label.txt")
-            val svg   = directory.resolve(s"$label.svg")
-            Files.write(text, BufferAssertions.text(frame).getBytes(StandardCharsets.UTF_8))
-            Files.write(svg, BufferExport.svg(frame).getBytes(StandardCharsets.UTF_8))
-            screenshots += text += svg
-            frames = frames.updated(label, frame)
-          case TapeCommand.SetWidth(columns) => resize(terminal.copy(width = columns))
-          case TapeCommand.SetHeight(rows)   => resize(terminal.copy(height = rows))
-        }
+      case TapeCommand.Sleep(duration)   => clock.advance(duration.toNanos)
+      case TapeCommand.Wait(regex)       => await(regex)
+      case TapeCommand.Screenshot(label) => screenshot(label)
+      case TapeCommand.SetWidth(columns) => resize(terminal.copy(width = columns))
+      case TapeCommand.SetHeight(rows)   => resize(terminal.copy(height = rows))
+
+    private def typeText(text: String): Unit =
+      text.codePoints().forEach { codePoint =>
+        pilot.typeText(Character.toString(codePoint))
+        clock.advance(TypingDelay.toNanos)
+        record()
       }
-    }
-    TapeResult(castPath, screenshots.result(), frames)
+
+    private def await(regex: String): Unit =
+      val pattern = Pattern.compile(regex)
+      pilot.waitUntil(s"the screen to match /$regex/", waitTimeout)(pattern.matcher(pilot.screenText).find())
+      record()
+
+    private def screenshot(label: String): Unit =
+      record()
+      val frame = pilot.lastFrame
+      val text  = directory.resolve(s"$label.txt")
+      val svg   = directory.resolve(s"$label.svg")
+      Files.write(text, BufferAssertions.text(frame).getBytes(StandardCharsets.UTF_8))
+      Files.write(svg, BufferExport.svg(frame).getBytes(StandardCharsets.UTF_8))
+      written += text += svg
+      screenshotFrames = screenshotFrames.updated(label, frame)
+
+    private def resize(next: Size): Unit =
+      terminal = next
+      pilot.resize(next.width, next.height)
+      record()
