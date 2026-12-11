@@ -286,8 +286,8 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     * The trait's default is a failure — "this backend has no scroll region" — so that a caller knows to repaint the
     * rows itself. This backend answers `Right` instead, because it *can* model the operation exactly: there is no
     * device to refuse, and a test driving an app that scrolls this way needs to see the app's own frames rather than
-    * its fallback path. A region past the bottom of the terminal is refused with the same error the JLine backend
-    * gives ([[ScrollRegions.fits]]), so a test reaches the repaint fallback exactly where a real terminal would send it.
+    * its fallback path. A region past the bottom of the terminal is refused with the same error the JLine backend gives
+    * ([[ScrollRegions.fits]]), so a test reaches the repaint fallback exactly where a real terminal would send it.
     */
   override def scrollRegionUp(region: RowRange, lines: Int): Either[BackendError, Unit] =
     recordScroll(region, lines, ScrollDirection.Up)
