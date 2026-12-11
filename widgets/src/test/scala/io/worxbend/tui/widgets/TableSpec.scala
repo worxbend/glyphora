@@ -291,3 +291,17 @@ final class TableSpec extends AnyFunSuite:
   test("a columnSpan of Int.MaxValue in the equal-columns fallback renders instead of exhausting memory"):
     val table = Table(rows = Seq(Seq(TableCell(Line.raw("a"), Int.MaxValue))), widths = Seq.empty)
     val _     = rendered(table, 10, 2) // must return rather than throw or attempt a multi-gigabyte allocation
+
+  test("a row's total height saturates instead of wrapping on a huge margin"):
+    assert(TableRow(Seq(Line.raw("a")), topMargin = Int.MaxValue).totalHeight == Int.MaxValue)
+
+  /** A wrapped total used to read as negative, so the fitting loop kept pulling rows until the source ran dry. */
+  test("a row with a huge margin stops the body walk instead of reading the whole source"):
+    var pulled = 0
+    val rows   = LazyList.tabulate(10000) { index =>
+      pulled += 1
+      TableRow(Seq(Line.raw(index.toString)), topMargin = if index == 0 then Int.MaxValue else 0): TableRow.Source
+    }
+    val buffer = rendered(Table(rows, Seq(Constraint.Fill(1))), 4, 3)
+    assert(trimmedLines(buffer) == Seq("", "", ""))
+    assert(pulled == 1)

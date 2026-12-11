@@ -43,8 +43,11 @@ final case class TableRow(
   /** The row's height as the renderer spends it: at least one line for the content. */
   def contentHeight: Int = math.max(1, height)
 
-  /** Every line the row occupies, margins included — what the render loop advances `y` by. */
-  def totalHeight: Int = math.max(0, topMargin) + contentHeight + math.max(0, bottomMargin)
+  /** Every line the row occupies, margins included — what the render loop advances `y` by. Saturates at `Int.MaxValue`
+    * rather than wrapping, so a huge margin reads as "fills everything", never as a negative height.
+    */
+  def totalHeight: Int =
+    math.min(Int.MaxValue.toLong, math.max(0, topMargin).toLong + contentHeight + math.max(0, bottomMargin)).toInt
 
   /** How far below the row's first line its cells are drawn. */
   private[widgets] def contentOffset: Int = math.max(0, topMargin)

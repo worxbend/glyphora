@@ -75,9 +75,10 @@ final case class Table(
       }
       body.foreach { row =>
         // the cells sit on the first line of the row's height; the rest of it, and both margins, stay blank
-        val line = y + row.contentOffset
-        if line < bodyBottom then renderRow(buffer, columns, row.cells, line, row.style.fold(style)(style.patch))
-        y += row.totalHeight
+        // in Long and saturated at the body's bottom, so a huge margin cannot wrap `y` back above the area
+        val line = y.toLong + row.contentOffset
+        if line < bodyBottom then renderRow(buffer, columns, row.cells, line.toInt, row.style.fold(style)(style.patch))
+        y = math.min(bodyBottom.toLong, y.toLong + row.totalHeight).toInt
       }
       if footerRows == 1 then footer.foreach(cells => renderRow(buffer, columns, cells, area.bottom - 1, footerStyle))
 

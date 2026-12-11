@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Cell, Modifiers, Rect, Style}
+import io.worxbend.tui.core.{Buffer, Cell, Color, Modifiers, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 import io.worxbend.tui.testsupport.GoldenFrames
 
@@ -125,6 +125,14 @@ final class DatePickerSpec extends AnyFunSuite:
     assert(!buffer.get(12, 3).style.modifiers.hasAny(Modifiers.Dim))
     // the 21st: second slot of the fourth week row
     assert(buffer.get(3, 5).style.modifiers.hasAny(Modifiers.Dim))
+
+  test("a borrowed day before the minimum is drawn in the disabled style when surrounding days are shown"):
+    val picker = DatePickerState(LocalDate.of(2026, 7, 15), () => today, min = Some(LocalDate.of(2026, 7, 1)))
+    val widget =
+      DatePicker(CalendarOptions(showSurroundingDays = true), disabledStyle = Style.Default.withFg(Color.Red))
+    val buffer = rendered(widget, picker, 20, 8)
+    // 1 July 2026 is a Wednesday, so 30 June is the second slot of the first week row (x = 3, y = 2)
+    assert(buffer.get(3, 2).style.fg.contains(Color.Red))
 
   test("dateAt maps a cell of the grid back to its date, and nothing else to one"):
     val picker = state(LocalDate.of(2026, 7, 14))

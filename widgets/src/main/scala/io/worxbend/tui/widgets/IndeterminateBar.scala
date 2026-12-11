@@ -55,11 +55,15 @@ final case class IndeterminateBar(
         case IndeterminateMotion.Comet  => renderComet(area, buffer, segment)
         case IndeterminateMotion.Pulse  => renderPulse(area, buffer)
 
-  /** A segment sliding to the far edge and turning back; one `period` covers the round trip. */
+  /** A segment sliding to the far edge and turning back; one `period` covers the round trip. A segment as wide as the
+    * track has nowhere to go, so it stays at the left edge rather than stepping off it every other half-period.
+    */
   private def bounceStart(width: Int, segment: Int): Int =
-    val travel = math.max(1, width - segment)
-    val cycle  = Animation.step(elapsed, period, 2 * travel)
-    if cycle < travel then cycle else 2 * travel - cycle
+    if width <= segment then 0
+    else
+      val travel = width - segment
+      val cycle  = Animation.step(elapsed, period, 2 * travel)
+      if cycle < travel then cycle else 2 * travel - cycle
 
   /** A segment sliding off one edge and reappearing at the other; the start may be negative, which the wrap handles. */
   private def sweepStart(width: Int, segment: Int): Int =

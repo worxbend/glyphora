@@ -282,7 +282,7 @@ object OrbitSpinner:
   def sizeFor(radius: Int, resolution: CanvasResolution): Size =
     val (across, down) = SubCell.dotsPerCell(resolution)
     val aspect         = SubCell.columnAspect(resolution)
-    val dots           = math.max(0, radius)
+    val dots           = clampedRadius(radius)
     Size(ceilDiv(2 * dots * aspect + 1, across), ceilDiv(2 * dots + 1, down))
 
   /** The largest radius that fits, leaving both axes inside the grid. Conservative by up to one dot on an even-sized
@@ -301,6 +301,11 @@ object OrbitSpinner:
     * nonsensical radius draws the single centre dot instead of nothing.
     */
   private[widgets] def safeRadius(grid: DotGrid, requested: Option[Int]): Int =
-    math.max(0, math.min(RingWalk.MaxHalfExtent / 2, requested.getOrElse(fittedRadius(grid))))
+    clampedRadius(requested.getOrElse(fittedRadius(grid)))
+
+  /** The one radius clamp, shared by [[safeRadius]] and [[sizeFor]] so the size a figure claims is the size it paints;
+    * the bound also keeps `sizeFor`'s arithmetic inside `Int`.
+    */
+  private def clampedRadius(radius: Int): Int = math.max(0, math.min(RingWalk.MaxHalfExtent / 2, radius))
 
   private def ceilDiv(value: Int, divisor: Int): Int = (value + divisor - 1) / divisor

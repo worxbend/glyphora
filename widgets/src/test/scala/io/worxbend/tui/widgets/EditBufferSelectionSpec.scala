@@ -112,6 +112,22 @@ final class EditBufferSelectionSpec extends AnyFunSuite:
     state.yankPop()
     assert(state.value == "alpha ")
 
+  /** The yanked combining accent joins the `e` before the caret, so the yank's start column no longer sits on a cluster
+    * boundary. Alt+Y must rebuild that cluster from the text that was there, not keep the accent.
+    */
+  test("Alt+Y removes a yank whose first code point merged into the cluster before it"):
+    val state = TextInputState("abc")
+    state.moveHome()
+    state.killToEndOfLine() // kills "abc"
+    state.insert("\u0301x")
+    state.moveHome()
+    state.killToEndOfLine() // kills the accent and "x"
+    state.insert("e")
+    state.yank()
+    assert(state.value == "e\u0301x")
+    state.yankPop()
+    assert(state.value == "eabc")
+
   test("Alt+Y does nothing unless the previous command was a yank"):
     val state = TextInputState("xy")
     state.killToStartOfLine()

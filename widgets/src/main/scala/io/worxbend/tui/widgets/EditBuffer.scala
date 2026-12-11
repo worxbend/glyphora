@@ -168,20 +168,29 @@ abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRin
   /** `Ctrl+Y`: inserts the newest kill at the caret. */
   def yank(): Unit = killRing.newest.foreach { text =>
     val start = selection.fold(head)(_.start)
+    val kept  = lines(start.line).take(start.column)
     history.breakGroup()
     insert(text)
-    last = LastCommand.Yanked(start, 0)
+    last = LastCommand.Yanked(start, kept, 0)
   }
 
   /** `Alt+Y`, straight after a yank: replaces the yanked text with the next older kill, round the ring. */
   def yankPop(): Unit =
     last match
-      case LastCommand.Yanked(start, steps) if killRing.size > 1 =>
+      case LastCommand.Yanked(start, kept, steps) if killRing.size > 1 =>
         killRing.entry(steps + 1).foreach { text =>
-          replaceRange(start, head, text, EditKind.Other)
-          last = LastCommand.Yanked(start, steps + 1)
+          val intact = intactClusters(start.line, kept)
+          replaceRange(TextPosition(start.line, intact), head, kept.drop(intact).mkString + text, EditKind.Other)
+          last = LastCommand.Yanked(start, kept, steps + 1)
         }
-      case _                                                     => ()
+      case _                                                           => ()
+
+  /** How many of the clusters `kept` from before a yank still stand unchanged at the start of `line`. All of them,
+    * unless the yank's first code point (a combining mark, a ZWJ continuation, a second regional indicator) joined the
+    * last one; `yankPop` then rebuilds that merged cluster from the original text instead of keeping half of it.
+    */
+  private def intactClusters(line: Int, kept: Vector[String]): Int =
+    lines(line).iterator.zip(kept.iterator).takeWhile(_ == _).size
 
   // --- motion ----------------------------------------------------------------------------------------------------
 
@@ -367,11 +376,12 @@ object EditBuffer:
   private val UndoLimit = 100
 
 /** What the previous command was, for the two commands that care: a kill straight after a kill accumulates, and
-  * `yankPop` only follows a yank (remembering where the yanked text starts and how far round the ring it is).
+  * `yankPop` only follows a yank (remembering where the yanked text starts, the clusters before it on its line, and how
+  * far round the ring it is).
   */
 private enum LastCommand:
   case Other, Killed
-  case Yanked(start: TextPosition, steps: Int)
+  case Yanked(start: TextPosition, kept: Vector[String], steps: Int)
 
 /** Word spans of one line, in cluster indices, from `java.text.BreakIterator`'s word instance: the segments holding a
   * letter or digit, so punctuation and spaces between words are skipped by word motion.

@@ -1,7 +1,6 @@
 package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{Buffer, CharWidth, Position, Rect, StatefulWidget, Style, Versioned, Widget}
-import scala.collection.mutable
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 /** Caller-owned state of a [[PromptComposer]]: the multi-line draft, the submission history, the open reverse search or
@@ -37,13 +36,11 @@ final class PromptComposerState(
   /** The draft being edited — every [[EditBuffer]] operation is available on it. */
   val editor: TextAreaState = TextAreaState()
 
-  private val entries                      = mutable.ArrayBuffer.from(initialHistory)
-  private var recalled: Option[Int]        = None
-  private var draft: String                = ""
-  private val pastes                       = mutable.LinkedHashMap.empty[String, String]
-  private var reverseOpen: Option[Reverse] = None
-  private var popupOpen: Option[Popup]     = None
-  private var pending: Option[() => Unit]  = None
+  private val recall                                                                = PromptHistory(initialHistory)
+  private val pastes                                                                = PasteStore()
+  private var reverseOpen: Option[Reverse]                                          = None
+  private var popupOpen: Option[Popup]                                              = None
+  private var pending: Option[() => Unit]                                           = None
   private[tui] var scheduleCompletion: (Popup, Seq[String] => Unit) => (() => Unit) = (_, _) => () => ()
   private var writes: Long                                                          = 0L
 
@@ -67,82 +64,52 @@ final class PromptComposerState(
   def value: String = editor.value
 
   /** Submissions so far, oldest first. */
-  def history: Seq[String] = entries.toSeq
+  def history: Seq[String] = recall.all
 
   /** The draft with every paste placeholder replaced by the text it stands for — what a submission hands on. */
-  def expandedValue: String =
-    // Replacement payloads are never re-scanned or expanded recursively.
-    val text   = editor.value
-    val keys   = pastes.keys.toVector.sortBy(key => -key.length)
-    val result = new java.lang.StringBuilder
-    var offset = 0
-    while offset < text.length do
-      keys.find(text.startsWith(_, offset)) match
-        case Some(key) =>
-          result.append(pastes(key))
-          offset += key.length
-        case None      =>
-          val point = text.codePointAt(offset)
-          result.appendCodePoint(point)
-          offset += Character.charCount(point)
-    result.toString
+  def expandedValue: String = pastes.expand(editor.value)
 
   /** Takes the expanded draft, records it in the history and clears the composer; `None` when the draft is blank. */
   def submit(): Option[String] =
     val text = expandedValue
     closePopup()
     reverse = None
-    recalled = None
+    recall.forgetRecall()
     editor.clear()
     pastes.clear()
     touch()
     Option.when(text.trim.nonEmpty) {
-      if !entries.lastOption.contains(text) then entries += text
+      recall.record(text)
       text
     }
 
   // --- history ---------------------------------------------------------------------------------------------------
 
   /** Steps one entry back in the history, keeping the draft to come back to. */
-  def historyPrevious(): Unit =
-    if entries.nonEmpty then
-      val index = recalled.fold(entries.size - 1)(current => math.max(0, current - 1))
-      if recalled.isEmpty then draft = editor.value
-      recalled = Some(index)
-      touch()
-      editor.setValue(entries(index))
+  def historyPrevious(): Unit = recall.previous(editor.value).foreach(load)
 
   /** Steps one entry forward; past the newest, the draft comes back. */
-  def historyNext(): Unit =
-    recalled.foreach { current =>
-      touch()
-      if current + 1 < entries.size then
-        recalled = Some(current + 1)
-        editor.setValue(entries(current + 1))
-      else
-        recalled = None
-        editor.setValue(draft)
-    }
+  def historyNext(): Unit = recall.next().foreach(load)
+
+  private def load(text: String): Unit =
+    touch()
+    editor.setValue(text)
 
   // --- reverse search --------------------------------------------------------------------------------------------
 
   /** `Ctrl+R`: opens the reverse search, or steps to the next older match when it is open. */
   def reverseSearch(): Unit =
-    reverse = Some(reverse.fold(Reverse("", None))(open => open.copy(hit = findOlder(open.query, open.hit))))
+    reverse = Some(reverse.fold(Reverse("", None))(open => open.copy(hit = recall.findOlder(open.query, open.hit))))
 
   private[tui] def updateReverse(query: String): Unit =
-    reverse = Some(Reverse(query, findOlder(query, None)))
+    reverse = Some(Reverse(query, recall.findOlder(query, None)))
 
   /** Loads the match into the draft and closes the search. */
   private[tui] def acceptReverse(): Unit =
-    reverse.flatMap(_.hit).foreach(index => editor.setValue(entries(index)))
+    reverse.flatMap(_.hit).foreach(index => editor.setValue(recall(index)))
     reverse = None
 
-  private def findOlder(query: String, before: Option[Int]): Option[Int] =
-    val from = before.fold(entries.size - 1)(_ - 1)
-    (from to 0 by -1).find(index => entries(index).contains(query)).orElse(before)
-
-  private[tui] def reverseMatch: Option[String] = reverse.flatMap(_.hit).map(entries)
+  private[tui] def reverseMatch: Option[String] = reverse.flatMap(_.hit).map(recall(_))
 
   // --- ghost suggestion ------------------------------------------------------------------------------------------
 
@@ -152,16 +119,7 @@ final class PromptComposerState(
   def ghost: Option[String] =
     val typed = CharWidth.graphemeClusters(editor.value).toVector
     if typed.isEmpty || !editor.isAtEnd || popup.isDefined || reverse.isDefined then None
-    else
-      // a cluster prefix is always a string prefix, so the cheap test skips segmenting entries that cannot match
-      val draft = editor.value
-      entries.reverseIterator
-        .filter(entry => entry.length > draft.length && entry.startsWith(draft))
-        .map(entry => CharWidth.graphemeClusters(entry).toVector)
-        .collectFirst {
-          case clusters if clusters.size > typed.size && clusters.startsWith(typed) =>
-            clusters.drop(typed.size).mkString
-        }
+    else recall.continuationOf(typed)
 
   /** Inserts the [[ghost]] suggestion; answers whether there was one. */
   def acceptGhost(): Boolean =
@@ -235,11 +193,7 @@ final class PromptComposerState(
     if lines >= pasteLines then
       val label       = CharWidth.withoutControls(pastedLines(lines))
       val base        = if label.nonEmpty then label else s"[Pasted $lines lines]"
-      // a repeat is numbered inside the closing bracket when the template has one: `[Pasted 3 lines #2]`
-      val numbered    =
-        if base.endsWith("]") then s"${base.dropRight(1)} #${pastes.size + 1}]" else s"$base #${pastes.size + 1}"
-      val placeholder = if pastes.contains(base) then numbered else base
-      pastes(placeholder) = clean
+      val placeholder = pastes.add(base, clean)
       touch()
       editor.insert(placeholder)
     else editor.insert(clean)

@@ -104,8 +104,7 @@ final case class DatePicker(
 
   private def calendarFor(state: DatePickerState): Calendar =
     val cursor    = state.cursor
-    val first     = cursor.withDayOfMonth(1)
-    val disabled  = (0 until cursor.lengthOfMonth).map(day => first.plusDays(day.toLong)).filterNot(state.isSelectable)
+    val disabled  = DatePicker.drawableDays(cursor).filterNot(state.isSelectable)
     val withLimit = disabled.foldLeft(options.dayStyles) { (styles, date) =>
       styles.updated(date, styles.get(date).fold(disabledStyle)(_.patch(disabledStyle)))
     }
@@ -113,3 +112,19 @@ final case class DatePicker(
       withLimit.updated(chosen, withLimit.get(chosen).fold(selectedStyle)(_.patch(selectedStyle)))
     }
     Calendar(cursor.getYear, cursor.getMonthValue, Some(cursor.getDayOfMonth), options.copy(dayStyles = dayStyles))
+
+object DatePicker:
+
+  /** A week's worth of slots either side of the month: the most a grid with `showSurroundingDays` borrows. */
+  private val SurroundingSlots = 7L
+
+  /** Every date the grid may draw around `cursor`'s month, borrowed surrounding days included, so a borrowed day
+    * outside `min`..`max` is marked disabled like any other. Dates `LocalDate` cannot represent are left out, as the
+    * grid leaves them out; dates the grid does not draw only add unused `dayStyles` entries.
+    */
+  private def drawableDays(cursor: LocalDate): Seq[LocalDate] =
+    val first = cursor.withDayOfMonth(1).toEpochDay
+    (first - SurroundingSlots until first + cursor.lengthOfMonth + SurroundingSlots).iterator
+      .filter(day => day >= LocalDate.MIN.toEpochDay && day <= LocalDate.MAX.toEpochDay)
+      .map(LocalDate.ofEpochDay)
+      .toSeq

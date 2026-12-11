@@ -151,6 +151,14 @@ final class OrbitSpinnerSpec extends AnyFunSuite:
         val buffer  = rendered(spinner, claimed.width, claimed.height)
         assert(buffer.area == Rect(0, 0, claimed.width, claimed.height))
 
+  /** `render` caps the radius it paints at; the size claim must cap at the same value, or a huge radius claims more
+    * room than the ring uses and an `Int`-sized one wraps to a negative width.
+    */
+  test("the size claim caps the radius the same way render does"):
+    val capped = OrbitSpinner.sizeFor(Int.MaxValue, CanvasResolution.Cell)
+    assert(capped == OrbitSpinner.sizeFor(4096, CanvasResolution.Cell))
+    assert(capped.width >= 0 && capped.height >= 0)
+
   test("a fitted orbit claims no size, because it takes whatever it is given"):
     assert(OrbitSpinner(0.millis, OrbitSpinnerOptions(radius = None)).preferredSize.isEmpty)
 
