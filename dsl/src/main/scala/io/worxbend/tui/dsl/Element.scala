@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Constraint, Direction, KeyEvent, Measured, MouseEvent, Position, Rect, Style, Widget}
+import io.worxbend.tui.core.{Constraint, Direction, KeyEvent, MouseEvent, Position, Rect, Style, Widget}
 import io.worxbend.tui.terminal.PointerShape
 import io.worxbend.tui.widgets as w
 
@@ -172,8 +172,8 @@ trait Element:
     *   1. an explicit `.length(n)` the caller put on this node — the caller's own answer always wins, and any other
     *      explicit constraint (`.fill`, a percentage) is by definition the container's decision, so it measures as
     *      unmeasurable (that first step is [[constrainedHeight]], which every override below shares);
-    *   1. the widget itself, when it implements [[Measured]] — a wrapped paragraph, a markdown document, an animated
-    *      text that needs room to bounce all know their own content;
+    *   1. the widget itself, when it implements [[io.worxbend.tui.core.Measured Measured]] — a wrapped paragraph, a
+    *      markdown document, an animated text that needs room to bounce all know their own content;
     *   1. this node's default [[claim]], for the many one-row controls whose widget has nothing to add.
     *
     * Delegating to the widget is what stops every node type from hand-wiring a bespoke measurement method for its own
@@ -197,8 +197,9 @@ trait Element:
     * columns".
     *
     * The same three sources [[intrinsicHeight]] consults, one axis over: an explicit `.length(n)` (see
-    * [[constrainedWidth]]), then the widget's own [[Measured.widthAt]] — which for text is its display width through
-    * `CharWidth` — then this node's default [[claim]]. Containers override with the arithmetic over their children.
+    * [[constrainedWidth]]), then the widget's own [[io.worxbend.tui.core.Measured.widthAt Measured.widthAt]] — which
+    * for text is its display width through `CharWidth` — then this node's default [[claim]]. Containers override with
+    * the arithmetic over their children.
     */
   private[dsl] def intrinsicWidth(height: Int): Option[Int] =
     constrainedWidth(measuredWidth(height).orElse(claimedWidth))
@@ -209,9 +210,7 @@ trait Element:
 
   /** What the widget says about its own width, or nothing when it cannot say. */
   private def measuredWidth(height: Int): Option[Int] =
-    widget match
-      case measured: Measured => measured.widthAt(height)
-      case _                  => None
+    MeasuredOf.widthAt(widget, height)
 
   /** The columns this node's default claim fixes, when the claim fixes one at all. */
   private def claimedWidth: Option[Int] =
@@ -221,9 +220,7 @@ trait Element:
 
   /** What the widget says about its own content, or nothing when it cannot say. */
   private def measuredHeight(width: Int): Option[Int] =
-    widget match
-      case measured: Measured => measured.heightAt(width)
-      case _                  => None
+    MeasuredOf.heightAt(widget, width)
 
   /** The rows this node's default claim fixes, when the claim fixes one at all. */
   private def claimedHeight: Option[Int] =

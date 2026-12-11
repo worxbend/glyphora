@@ -422,16 +422,10 @@ final case class WidgetElement(
     if props.style == Style.Default then drawn
     else
       val under = props.style
-      new Widget with Measured:
-        def render(area: Rect, buffer: Buffer): Unit   =
+      new MeasuredLike(drawn):
+        def render(area: Rect, buffer: Buffer): Unit =
           drawn.render(area, buffer)
           if !area.isEmpty then buffer.mapStyle(area)(under.patch)
-        override def heightAt(width: Int): Option[Int] = drawn match
-          case measured: Measured => measured.heightAt(width)
-          case _                  => None
-        override def widthAt(height: Int): Option[Int] = drawn match
-          case measured: Measured => measured.widthAt(height)
-          case _                  => None
 
   /** Searches what the widget draws for `state`'s query — `markdown(source).searchable(state)` is the case this is for
     * — highlighting every match by restyling the cells already drawn, so a match inside a table cell keeps the table's
@@ -446,8 +440,8 @@ final case class WidgetElement(
   private def searchedWith(found: w.SearchState): Widget =
     val styles = SearchStyles.of(props.focusState.theme)
     val view   = w.Searchable(wrapped, matchStyle = styles.matched, currentMatchStyle = styles.current)
-    new Widget with Measured:
-      def render(area: Rect, buffer: Buffer): Unit   =
+    new MeasuredLike(wrapped):
+      def render(area: Rect, buffer: Buffer): Unit =
         view.render(area, buffer, found)
         // keyed on the search's move count, so the enclosing scroll view acts once per query change or step and a
         // reader who scrolls away from the match is not dragged back
@@ -455,12 +449,6 @@ final case class WidgetElement(
           val at = Rect(area.x + hit.column, area.y + hit.row, hit.width, 1)
           RevealProbe.visible(s"search:${System.identityHashCode(found)}:${found.navigation}", at)
         }
-      override def heightAt(width: Int): Option[Int] = wrapped match
-        case measured: Measured => measured.heightAt(width)
-        case _                  => None
-      override def widthAt(height: Int): Option[Int] = wrapped match
-        case measured: Measured => measured.widthAt(height)
-        case _                  => None
 
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] = search.map(found => searchSteps(Some(found)))
 
