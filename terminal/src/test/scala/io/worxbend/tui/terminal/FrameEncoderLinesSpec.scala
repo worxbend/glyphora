@@ -1,6 +1,6 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Color, Rect, Style}
+import io.worxbend.tui.core.{Buffer, Cell, Color, Rect, Style}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -66,3 +66,11 @@ final class FrameEncoderLinesSpec extends AnyFunSuite:
       b.setString(0, 1, "漢 c", Style.Default)
     }
     assert(FrameEncoder.plainLines(buffer) == Seq("ab", "漢 c"))
+
+  test("plainLines blanks a cell whose symbol carries a control code, as encodeLines does"):
+    // `Buffer.set` puts a symbol in a cell unfiltered; written verbatim, plain no-TTY output became a live escape
+    val buffer = frame(4, 1) { b =>
+      b.set(0, 0, Cell("\u001b[2J", Style.Default))
+      b.setString(1, 0, "ok", Style.Default)
+    }
+    assert(FrameEncoder.plainLines(buffer) == Seq(" ok"))

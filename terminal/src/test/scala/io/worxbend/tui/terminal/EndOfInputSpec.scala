@@ -2,6 +2,8 @@ package io.worxbend.tui.terminal
 
 import io.worxbend.tui.core.{Event, KeyCode, KeyEvent}
 
+import scala.concurrent.duration.DurationInt
+
 import org.scalatest.funsuite.AnyFunSuite
 
 import io.worxbend.tui.terminal.ScriptedInput.NothingAvailable
@@ -37,4 +39,14 @@ final class EndOfInputSpec extends AnyFunSuite:
     val decoder = InputDecoder(_ => if queued.hasNext then queued.next() else -1)
     assert(decoder.decode(10) == Some(Event.Key(KeyEvent.of(KeyCode.Char('h')))))
     assert(decoder.decode(10) == Some(Event.Key(KeyEvent.of(KeyCode.Char('i')))))
+    assert(decoder.decode(10) == Some(Event.EndOfInput))
+
+  test("end of file during a reply round trip ends the wait and keeps the keys deferred before it"):
+    // `decodeOnce` answers EndOfInput without reading once the stream has ended, so a wait that kept looping until its
+    // deadline spun the CPU and deferred an EndOfInput per pass — evicting the real key typed before the hang-up
+    val queued  = Iterator('x'.toInt)
+    val decoder = InputDecoder(_ => if queued.hasNext then queued.next() else -1)
+    assert(decoder.readCursorReport(2.seconds).isEmpty)
+    assert(decoder.deferredDrops == 0L)
+    assert(decoder.decode(10) == Some(Event.Key(KeyEvent.of(KeyCode.Char('x')))))
     assert(decoder.decode(10) == Some(Event.EndOfInput))

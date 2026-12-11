@@ -55,10 +55,12 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     wake()
 
   /** Queues the coalesced resize the next [[poll]] reports, and wakes an in-flight poll so it is seen promptly. Safe
-    * from any thread.
+    * from any thread. A forced resize still pending stays forced: a `SIGWINCH` landing just after `SIGCONT` must not
+    * cancel the post-suspend repaint.
     */
   def postResize(size: Size): Unit =
-    pendingResize.set(Some(EventPump.PendingResize(size, forced = false)))
+    val _ =
+      pendingResize.getAndUpdate(previous => Some(EventPump.PendingResize(size, forced = previous.exists(_.forced))))
     wake()
 
   /** Like [[postResize]], but delivered even when the size is the one the runner already has: `SIGCONT` posts this so a

@@ -416,11 +416,16 @@ trait Backend:
     * or less inserts nothing and succeeds, so a caller computing a height from its content needs no guard.
     *
     * The default renders the block and then hands its rows to [[printAbove]] as plain text, so a backend that only
-    * knows how to write strings stays correct and loses only the styling. Backends that can do better override it.
+    * knows how to write strings stays correct and loses only the styling. Backends that can do better override it. A
+    * widget that throws while rendering the block is reported as [[BackendError.Io]] and nothing is inserted — the same
+    * answer every built-in backend gives.
     */
   def insertBefore(height: Int, widget: Widget): Either[BackendError, Unit] =
     if height <= 0 then Right(())
-    else size.flatMap(sz => printAbove(Backend.plainRows(Backend.renderBlock(sz.width, height, widget))))
+    else
+      size
+        .flatMap(sz => Backend.attempt(Backend.renderBlock(sz.width, height, widget)))
+        .flatMap(buffer => printAbove(Backend.plainRows(buffer)))
 
   /** Erases part of the screen, as `kind` describes.
     *
@@ -564,6 +569,9 @@ private[terminal] object Backend:
     * two cells, and the second one is a reserved blank the terminal never draws: writing it out would push everything
     * after it one column to the right. Trailing blanks go because a row is padded to the terminal's full width, and a
     * scrollback line that carries that padding is a line whose background bleeds to the edge of the window.
+    *
+    * Every symbol goes through [[FrameEncoder.guarded]], as in the ANSI encoders: plain rows reach standard output in a
+    * `Plain` no-TTY run, and a control byte a `Cell` carries must not arrive there as a live escape sequence.
     */
   def plainRows(buffer: Buffer): Seq[String] =
     val rows = Seq.newBuilder[String]
@@ -572,7 +580,7 @@ private[terminal] object Backend:
       val row = StringBuilder()
       var x   = buffer.area.x
       while x < buffer.area.right do
-        if !buffer.isContinuation(x, y) then row ++= buffer.get(x, y).symbol
+        if !buffer.isContinuation(x, y) then row ++= FrameEncoder.guarded(buffer.get(x, y).symbol)
         x += 1
       rows += trimRightBlanks(row.result())
       y += 1

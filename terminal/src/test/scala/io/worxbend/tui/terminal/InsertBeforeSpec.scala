@@ -112,6 +112,20 @@ final class InsertBeforeSpec extends AnyFunSuite:
 
   // ---------------------------------------------------------------- the headless recording
 
+  /** A widget with a bug in it: what `insertBefore` does with it must not depend on which backend runs it. */
+  private val throwing: Widget = (_, _) => throw IllegalArgumentException("widget bug")
+
+  private def ioMessage(result: Either[BackendError, Unit]): Option[String] =
+    result.left.toOption.collect { case BackendError.Io(cause) => cause.getMessage }
+
+  test("the inherited default reports a throwing widget as a Left, as JLine3Backend does"):
+    assert(ioMessage(RecordingBackend(Size(20, 6)).insertBefore(1, throwing)) == Some("widget bug"))
+
+  test("the headless backend reports a throwing widget as a Left and records nothing"):
+    val backend = HeadlessBackend(Size(20, 6))
+    assert(ioMessage(backend.insertBefore(1, throwing)) == Some("widget bug"))
+    assert(backend.insertedAbove.isEmpty)
+
   test("the headless backend keeps the rendered block, styling included"):
     val backend = HeadlessBackend(Size(20, 6))
     val red     = Style.Default.withFg(Color.Red).bold

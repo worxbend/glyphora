@@ -345,10 +345,11 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   override def insertBefore(height: Int, widget: Widget): Either[BackendError, Unit] =
     if height <= 0 then Right(())
     else
-      val buffer = Backend.renderBlock(terminalSize.width, height, widget)
-      insertedBlocks.synchronized { val _ = insertedBlocks += buffer }
-      printedLines.synchronized { printedLines ++= Backend.plainRows(buffer) }
-      Right(())
+      // a throwing widget is a Left, as on JLine3Backend, so a Pilot test sees what production sees
+      Backend.attempt(Backend.renderBlock(terminalSize.width, height, widget)).map { buffer =>
+        insertedBlocks.synchronized { val _ = insertedBlocks += buffer }
+        printedLines.synchronized { printedLines ++= Backend.plainRows(buffer) }
+      }
 
   /** Adds `n` to the running total a test asserts on. There is no simulated scrollback to move rows into, so the count
     * is the whole observable effect — which is exactly the question an inline-viewport test asks: how much room did the

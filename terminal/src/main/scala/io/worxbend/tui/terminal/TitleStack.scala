@@ -20,11 +20,16 @@ private[terminal] final class TitleStack(emit: String => Either[BackendError, Un
   /** Sets the window title, pushing the shell's own title first if that has not happened yet.
     *
     * The push has to happen before the first change, because that is the last moment the stack top is still the title
-    * the shell set; `compareAndSet` makes it happen exactly once however many times the app retitles itself.
+    * the shell set; `compareAndSet` makes it happen exactly once however many times the app retitles itself. A push
+    * that fails gives the claim back, so [[release]] never pops an entry this app did not write.
     */
   def set(title: String): Either[BackendError, Unit] =
     if pushed.compareAndSet(false, true) then
-      emit(AnsiSequences.PushTitle).flatMap(_ => emit(AnsiSequences.setTitle(title)))
+      emit(AnsiSequences.PushTitle) match
+        case Left(error) =>
+          pushed.set(false)
+          Left(error)
+        case Right(_)    => emit(AnsiSequences.setTitle(title))
     else emit(AnsiSequences.setTitle(title))
 
   /** Pops the pushed title if there is one, answering the failure when the pop itself failed.

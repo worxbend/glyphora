@@ -285,5 +285,5 @@ final class FrameEncoderSpec extends AnyFunSuite:
     // the seam the two tests above cannot reach through a `Buffer`, which normalises the cell first: a `Cell("")`
     // handed straight to the encoder is written as a space, and the cursor is known to have moved one column for it
     val empty = Cell("", Style.Default)
-    assert(encoder.guarded(empty.symbol) == " ")
+    assert(FrameEncoder.guarded(empty.symbol) == " ")
     assert(encoder.advanceOf(frame(_ => ()), 0, 0, empty) == 1)

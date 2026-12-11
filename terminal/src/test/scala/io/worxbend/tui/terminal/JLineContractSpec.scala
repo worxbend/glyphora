@@ -187,6 +187,17 @@ final class JLineContractSpec extends AnyFunSuite:
       assert(harness.backend.disableRawMode() == Left(BackendError.NotInRawMode))
     }
 
+  test("a second enableRawMode keeps the shell's cooked attributes, so one disable restores them"):
+    // JLine's `enterRawMode` returns whatever is in force at the call; on a second entry that is raw, and saving it
+    // over the cooked attributes left the shell in raw mode after `disableRawMode`
+    wired("xterm-256color") { harness =>
+      assert(harness.backend.enableRawMode().isRight)
+      assert(harness.backend.enableRawMode().isRight)
+      assert(harness.backend.disableRawMode().isRight)
+      assert(harness.terminal.getAttributes.getLocalFlag(Attributes.LocalFlag.ICANON))
+      assert(harness.terminal.getAttributes.getLocalFlag(Attributes.LocalFlag.ECHO))
+    }
+
   /** Undressing releases screen-local keyboard flags before leaving alternate, and makes the cursor visible before
     * returning to the shell. Cooked attributes are restored even when an ANSI write fails. The order is
     * `releaseTerminal`'s and is reachable from nowhere else.

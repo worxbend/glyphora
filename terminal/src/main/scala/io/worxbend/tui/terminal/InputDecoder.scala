@@ -269,7 +269,8 @@ private[terminal] final class InputDecoder(
   private def awaitReply[A](timeout: Duration, arrived: () => Option[A]): Option[A] =
     val unbounded = !timeout.isFinite || timeout.toMillis >= InputDecoder.MaxWaitMillis
     val deadline  = if unbounded then Long.MaxValue else nanoTime() + timeout.toMillis * NanosPerMilli
-    while arrived().isEmpty && (unbounded || nanoTime() < deadline) do
+    // `ended` stops the wait: past end of file `decodeOnce` answers without reading, so the loop would only spin
+    while arrived().isEmpty && !ended && (unbounded || nanoTime() < deadline) do
       // an unbounded wait still reads in bounded steps, so the loop keeps its shape and each read has a sane timeout
       // to hand the terminal
       val remaining =

@@ -100,3 +100,12 @@ final class InBandResizeSpec extends AnyFunSuite:
     assert(pump.poll(50.millis) == Right(None))
     pump.postForcedResize(Size(80, 24))
     assert(pump.poll(50.millis) == Right(Some(Event.Resize(Size(80, 24)))))
+
+  test("a SIGWINCH landing after SIGCONT keeps the pending resize forced"):
+    // both post into one slot; an unforced post that overwrote the forced flag lost the post-suspend repaint
+    val pump = EventPump(InputDecoder(_ => ScriptedInput.NothingAvailable))
+    pump.postResize(Size(80, 24))
+    assert(pump.poll(50.millis) == Right(Some(Event.Resize(Size(80, 24)))))
+    pump.postForcedResize(Size(80, 24))
+    pump.postResize(Size(80, 24))
+    assert(pump.poll(50.millis) == Right(Some(Event.Resize(Size(80, 24)))))

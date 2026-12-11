@@ -77,7 +77,7 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
           body ++= Sgr.sgrDelta(currentStyle, cell.style, colorDepth)
           currentStyle = cell.style
         currentLink = carryLink(body, currentLink, cell.style.link)
-        body ++= guarded(cell.symbol)
+        body ++= FrameEncoder.guarded(cell.symbol)
         currentY = y
         expectedX = x + advanceOf(next, x, y, cell)
       }
@@ -119,7 +119,7 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
             body ++= sgr
             currentStyle = sgr
           currentLink = carryLink(body, currentLink, cell.style.link)
-          body ++= guarded(cell.symbol)
+          body ++= FrameEncoder.guarded(cell.symbol)
         x += 1
       carryLink(body, currentLink, None)
       body ++= AnsiSequences.ResetStyle
@@ -206,6 +206,35 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
   private def symbolWidth(symbol: String): Int =
     if symbol.length == 1 then CharWidth.ofCluster(symbol) else CharWidth.of(symbol)
 
+  /** Emits the OSC-8 transitions that carry the hyperlink state from `open` to `next`, and answers `next`.
+    *
+    * A link is closed only when one was open, and opened only when the new cell has one, so a run of cells sharing a
+    * link (or sharing no link) writes nothing. Passing `None` for `next` is how both encoders close the frame or row: a
+    * link left open would swallow everything drawn afterwards.
+    */
+  private def carryLink(body: StringBuilder, open: Option[String], next: Option[String]): Option[String] =
+    if next != open then
+      if open.nonEmpty then body ++= AnsiSequences.LinkClose
+      next.foreach(url => body ++= AnsiSequences.linkOpen(url))
+    next
+
+/** The two whole-frame encodings that leave the backend: what print mode and a no-TTY run write to standard output.
+  *
+  * The class above is not published API: the diff encoder's contract (`previous` is what the terminal shows) only holds
+  * inside a backend or a recorder that tracks what was written. These two have no such precondition — a buffer in, text
+  * out, callable from any thread — so they are the published face of the encoder.
+  */
+object FrameEncoder:
+
+  /** [[FrameEncoder.encodeLines]] for a one-off encoder at `colorDepth`. */
+  def encodeLines(buffer: Buffer, colorDepth: ColorDepth): String = FrameEncoder(colorDepth).encodeLines(buffer)
+
+  /** The glyphs of `buffer` and nothing else, one string per row with trailing blanks trimmed — the accessible form of
+    * a frame, for a screen reader, a log, or a `Plain` no-TTY run. Shares [[Backend.plainRows]]'s rules on wide
+    * graphemes.
+    */
+  def plainLines(buffer: Buffer): Seq[String] = Backend.plainRows(buffer)
+
   /** `symbol`, or a single blank if it is empty or contains a C0 or C1 control code (`ESC` included).
     *
     * An empty symbol is the blank `Cell.isBlank` says it is. `Buffer.set` already stores a `Cell("")` as a styled
@@ -244,32 +273,3 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
       if AnsiSequences.isControl(symbol.charAt(index)) then found = true
       index += 1
     found
-
-  /** Emits the OSC-8 transitions that carry the hyperlink state from `open` to `next`, and answers `next`.
-    *
-    * A link is closed only when one was open, and opened only when the new cell has one, so a run of cells sharing a
-    * link (or sharing no link) writes nothing. Passing `None` for `next` is how both encoders close the frame or row: a
-    * link left open would swallow everything drawn afterwards.
-    */
-  private def carryLink(body: StringBuilder, open: Option[String], next: Option[String]): Option[String] =
-    if next != open then
-      if open.nonEmpty then body ++= AnsiSequences.LinkClose
-      next.foreach(url => body ++= AnsiSequences.linkOpen(url))
-    next
-
-/** The two whole-frame encodings that leave the backend: what print mode and a no-TTY run write to standard output.
-  *
-  * The class above is not published API: the diff encoder's contract (`previous` is what the terminal shows) only holds
-  * inside a backend or a recorder that tracks what was written. These two have no such precondition — a buffer in, text
-  * out, callable from any thread — so they are the published face of the encoder.
-  */
-object FrameEncoder:
-
-  /** [[FrameEncoder.encodeLines]] for a one-off encoder at `colorDepth`. */
-  def encodeLines(buffer: Buffer, colorDepth: ColorDepth): String = FrameEncoder(colorDepth).encodeLines(buffer)
-
-  /** The glyphs of `buffer` and nothing else, one string per row with trailing blanks trimmed — the accessible form of
-    * a frame, for a screen reader, a log, or a `Plain` no-TTY run. Shares [[Backend.plainRows]]'s rules on wide
-    * graphemes.
-    */
-  def plainLines(buffer: Buffer): Seq[String] = Backend.plainRows(buffer)

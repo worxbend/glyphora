@@ -286,8 +286,13 @@ final class JLine3Backend private (
       // where `disableRawMode` has to put the cursor back. It matters most on a terminal with no alternate screen —
       // the case `enterAlternateScreen` refuses outright — where the app draws over the shell's own scrollback and
       // there is no screen switch to restore the prompt's position for it.
-      write(AnsiSequences.SaveCursor)
-      cookedAttributes = Some(terminal.enterRawMode())
+      // Only on first entry: a second `enterRawMode` returns the raw attributes already in force, and saving those over
+      // the cooked ones would leave the shell raw after `disableRawMode`. Re-entering still re-applies raw mode.
+      if cookedAttributes.isEmpty then
+        write(AnsiSequences.SaveCursor)
+        cookedAttributes = Some(terminal.enterRawMode())
+      else
+        val _ = terminal.enterRawMode()
       // Ask before telling. The probe has to come after raw mode — there is no reader for a reply before it — and
       // before the modes below, so a terminal that denies one is never sent it at all.
       // capabilities handed in at creation were probed by an earlier backend on this same terminal (see `create`): the
