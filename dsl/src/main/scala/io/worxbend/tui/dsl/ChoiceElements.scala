@@ -183,10 +183,10 @@ final case class DropdownElement(
         case KeyEvent(KeyCode.Escape, _)                    =>
           state.close()
           true
-        case KeyEvent(KeyCode.Down, _)                      =>
+        case KeyEvent(KeyCode.Down, mods) if mods.isEmpty   =>
           state.selectNext(options)
           true
-        case KeyEvent(KeyCode.Up, _)                        =>
+        case KeyEvent(KeyCode.Up, mods) if mods.isEmpty     =>
           state.selectPrevious(options)
           true
         // closed, and deliberately *not* consumed: focus traversal still happens, so the list never stays floating
@@ -212,16 +212,16 @@ final case class DropdownElement(
   private def handleMouse(event: MouseEvent, area: Rect): Boolean =
     val _ = area
     event.kind match
-      case MouseEventKind.ScrollUp if state.open   =>
+      case MouseEventKind.ScrollUp if state.open                   =>
         state.selectPrevious(options)
         true
-      case MouseEventKind.ScrollDown if state.open =>
+      case MouseEventKind.ScrollDown if state.open                 =>
         state.selectNext(options)
         true
-      case MouseEventKind.Down                     =>
+      case MouseEventKind.Down if event.button == MouseButton.Left =>
         if state.open then state.close() else if options.nonEmpty then state.openAt(selected)
         true
-      case _                                       => false
+      case _                                                       => false
 
 /** The floating option list of an open [[DropdownElement]]: the popup alone, drawn through the frame root at the
   * rectangle the dropdown chose for it, with the mouse behaviour that used to belong to the popup rows of the node — a
@@ -255,13 +255,13 @@ private[dsl] final case class DropdownPopupElement(
     */
   private def handleMouse(event: MouseEvent, area: Rect): Boolean =
     event.kind match
-      case MouseEventKind.ScrollUp   =>
+      case MouseEventKind.ScrollUp                                 =>
         state.selectPrevious(options)
         true
-      case MouseEventKind.ScrollDown =>
+      case MouseEventKind.ScrollDown                               =>
         state.selectNext(options)
         true
-      case MouseEventKind.Down       =>
+      case MouseEventKind.Down if event.button == MouseButton.Left =>
         val row = event.position.y - area.y - PopupHeaderRows
         if row >= 0 && row < area.height - PopupBorderRows then
           state.highlightAt(row, options.size).foreach { index =>
@@ -269,7 +269,7 @@ private[dsl] final case class DropdownPopupElement(
             state.close()
           }
         true
-      case _                         => false
+      case _                                                       => false
 
 /** The invisible, frame-sized layer an open [[DropdownElement]] floats under its list: it paints nothing and exists so
   * that a press anywhere outside the list closes the list — and goes no further, the way a click outside a menu is
@@ -313,10 +313,10 @@ final case class RadioGroupElement(
     if options.isEmpty then None
     else
       Some(
-        keys {
+        unmodified(keys {
           case KeyEvent(KeyCode.Down, _) => onSelect(math.min(selected + 1, options.size - 1))
           case KeyEvent(KeyCode.Up, _)   => onSelect(math.max(selected - 1, 0))
-        }
+        })
       )
 
 /** A value slider: Left/Right adjust by `range.step`, Home/End jump to the bounds, while focused.
@@ -357,12 +357,12 @@ final case class SliderElement(
   private[dsl] override def claim: SizeClaim                                 = SizeClaim.OneRow
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys {
+      unmodified(keys {
         case KeyEvent(KeyCode.Left, _)  => onChange(range.clamp(value.toLong - range.step.toLong))
         case KeyEvent(KeyCode.Right, _) => onChange(range.clamp(value.toLong + range.step.toLong))
         case KeyEvent(KeyCode.Home, _)  => onChange(range.min)
         case KeyEvent(KeyCode.End, _)   => onChange(range.max)
-      }
+      })
     )
 
 /** A page indicator: Left/Right change the page while focused. */
@@ -381,10 +381,10 @@ final case class PaginatorElement(
     if total == 0 then None
     else
       Some(
-        keys {
+        unmodified(keys {
           case KeyEvent(KeyCode.Left, _)  => onChange(math.max(0, current - 1))
           case KeyEvent(KeyCode.Right, _) => onChange(math.min(total - 1, current + 1))
-        }
+        })
       )
 
 /** A pressable button: Enter or Space triggers `action` while focused. */
@@ -454,8 +454,9 @@ final case class ConfirmDialogElement(
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     Some(
       keys {
-        case KeyEvent(KeyCode.Escape, _) => onCancel()
-        case KeyEvent(KeyCode.Tab, _)    => onSelect(nextIndex)
+        case KeyEvent(KeyCode.Escape, _)                                    => onCancel()
+        case KeyEvent(KeyCode.Tab, mods) if mods.hasAny(KeyModifiers.Shift) => onSelect(previousIndex)
+        case KeyEvent(KeyCode.Tab, _)                                       => onSelect(nextIndex)
       }
         .orElse(toggleOnActivate(() => onPress(selected)))
         .orElse(stepsWrapping(buttons.size, selected, onSelect))
@@ -474,6 +475,9 @@ final case class ConfirmDialogElement(
     }
 
   private def nextIndex: Int = if buttons.isEmpty then 0 else (selected + 1) % buttons.size
+
+  /** The button before `selected`, wrapping from the first to the last — where Shift+Tab goes. */
+  private def previousIndex: Int = if buttons.isEmpty then 0 else (selected - 1 + buttons.size) % buttons.size
 
 /** The picture [[Element.dialog]] draws: a centered box with a title, a message and a row of buttons, `selected`
   * highlighted. No keys and no callbacks — see [[ConfirmDialogElement]] for the controller.
@@ -535,18 +539,18 @@ final case class DatePickerElement(
   private[dsl] override def claim: SizeClaim                         = SizeClaim.box(DatePickerWidth, DatePickerHeight)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     Some(
-      keys {
-        case KeyEvent(KeyCode.Left, _)                         => state.moveDays(-1)
-        case KeyEvent(KeyCode.Right, _)                        => state.moveDays(1)
-        case KeyEvent(KeyCode.Up, _)                           => state.moveDays(-DaysPerWeek)
-        case KeyEvent(KeyCode.Down, _)                         => state.moveDays(DaysPerWeek)
-        case KeyEvent(KeyCode.PageUp, _)                       => state.moveMonths(-1)
-        case KeyEvent(KeyCode.PageDown, _)                     => state.moveMonths(1)
-        case KeyEvent(KeyCode.Char('t'), mods) if mods.isEmpty => state.goToToday()
-        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)    =>
-          state.select()
-          onSelect(state.cursor)
-      }
+      unmodified(keys {
+        case KeyEvent(KeyCode.Left, _)      => state.moveDays(-1)
+        case KeyEvent(KeyCode.Right, _)     => state.moveDays(1)
+        case KeyEvent(KeyCode.Up, _)        => state.moveDays(-DaysPerWeek)
+        case KeyEvent(KeyCode.Down, _)      => state.moveDays(DaysPerWeek)
+        case KeyEvent(KeyCode.PageUp, _)    => state.moveMonths(-1)
+        case KeyEvent(KeyCode.PageDown, _)  => state.moveMonths(1)
+        case KeyEvent(KeyCode.Char('t'), _) => state.goToToday()
+      }).orElse(keys { case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) =>
+        state.select()
+        onSelect(state.cursor)
+      })
     )
 
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
@@ -591,14 +595,13 @@ final case class TimePickerElement(
   private[dsl] override def claim: SizeClaim                             = SizeClaim.box(picker.widthFor(state), 1)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     Some(
-      keys {
-        case KeyEvent(KeyCode.Left, _)  => state.previousField()
-        case KeyEvent(KeyCode.Right, _) => state.nextField()
-        case KeyEvent(KeyCode.Up, _)    => state.increment()
-        case KeyEvent(KeyCode.Down, _)  => state.decrement()
-        case KeyEvent(KeyCode.Char(digit), mods) if digit >= '0' && digit <= '9' && mods.isEmpty =>
-          state.typeDigit(digit - '0')
-      }
+      unmodified(keys {
+        case KeyEvent(KeyCode.Left, _)                                        => state.previousField()
+        case KeyEvent(KeyCode.Right, _)                                       => state.nextField()
+        case KeyEvent(KeyCode.Up, _)                                          => state.increment()
+        case KeyEvent(KeyCode.Down, _)                                        => state.decrement()
+        case KeyEvent(KeyCode.Char(digit), _) if digit >= '0' && digit <= '9' => state.typeDigit(digit - '0')
+      })
     )
 
 /** A two-thumb range slider over a caller-owned [[io.worxbend.tui.widgets.RangeSliderState w.RangeSliderState]]. While
@@ -730,14 +733,14 @@ final case class ColorPickerElement(
       val column = (event.position.x - area.x) / 2
       val hit    = w.ColorPicker.Grid.lift(row).flatMap(_.lift(column)).filter(_ => event.position.x >= area.x)
       (event.kind, hit, picker.channelAt(area, event.position.x, event.position.y)) match
-        case (MouseEventKind.Down, Some(index), _)      =>
+        case (MouseEventKind.Down, Some(index), _) if event.button == MouseButton.Left      =>
           state.moveTo(index)
           mode match
             case w.ColorPickerMode.Palette => onSelect(state.choose())
             case w.ColorPickerMode.Rgb     => chooseRgb()
           true
-        case (MouseEventKind.Down, None, Some(channel)) =>
+        case (MouseEventKind.Down, None, Some(channel)) if event.button == MouseButton.Left =>
           state.focusField(w.ColorPickerField.Channel(channel))
           true
-        case _                                          => false
+        case _                                                                              => false
     }

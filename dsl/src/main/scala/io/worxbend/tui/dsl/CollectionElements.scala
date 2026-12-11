@@ -234,7 +234,9 @@ final case class FilePickerElement(
       val treeArea   = Rect(area.x, area.y, area.width, math.max(0, area.height - 1))
       tree.render(treeArea, buffer, state.tree)
       val chosenLine = chosen.map(path => s"→ $path").getOrElse("→ (nothing selected)")
-      buffer.setString(area.x, area.bottom - 1, chosenLine, props.style.dim)
+      // the five-argument overload clips at this node's right edge, not the buffer's
+      if area.height > 0 then
+        val _ = buffer.setString(area.x, area.bottom - 1, chosenLine, props.style.dim, area.width)
   private[dsl] def withProps(props: ElementProps): FilePickerElement         = copy(props = props)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
@@ -469,12 +471,12 @@ final case class LazyListElement(
     Some(
       selectionKeys(() => state.selectNext(count), () => state.selectPrevious(count))
         .orElse(
-          keys {
+          unmodified(keys {
             case KeyEvent(KeyCode.Home, _)     => state.selectFirst(count)
             case KeyEvent(KeyCode.End, _)      => state.selectLast(count)
             case KeyEvent(KeyCode.PageDown, _) => state.pageBy(count, 1)
             case KeyEvent(KeyCode.PageUp, _)   => state.pageBy(count, -1)
-          }
+          })
         )
     )
 
@@ -482,14 +484,14 @@ final case class LazyListElement(
     val wheel = wheelScrolls(() => state.selectPrevious(count), () => state.selectNext(count))
     Some { (event, area) =>
       event.kind match
-        case MouseEventKind.Down =>
+        case MouseEventKind.Down if event.button == MouseButton.Left =>
           val row   = event.position.y - area.y
           val index = state.offset + row / math.max(1, itemHeight)
           if row >= 0 && index < count then
             state.selected = Some(index)
             true
           else false
-        case _                   => wheel(event, area)
+        case _                                                       => wheel(event, area)
     }
 
 /** A tree with columns over a caller-owned [[io.worxbend.tui.widgets.TreeState w.TreeState]]. While focused, Up/Down
@@ -516,9 +518,10 @@ final case class TreeTableElement[K](
     Some(wheelScrolls(() => state.selectPrevious(nodes), () => state.selectNext(nodes)))
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys {
-        case KeyEvent(KeyCode.Enter, _)                                                    => state.toggle(nodes)
-        case KeyEvent(KeyCode.Right, _) if !state.selected.exists(state.expanded.contains) => state.toggle(nodes)
-        case KeyEvent(KeyCode.Left, _) if state.selected.exists(state.expanded.contains)   => state.toggle(nodes)
-      }.orElse(selectionKeys(() => state.selectNext(nodes), () => state.selectPrevious(nodes)))
+      keys { case KeyEvent(KeyCode.Enter, _) => state.toggle(nodes) }
+        .orElse(unmodified(keys {
+          case KeyEvent(KeyCode.Right, _) if !state.selected.exists(state.expanded.contains) => state.toggle(nodes)
+          case KeyEvent(KeyCode.Left, _) if state.selected.exists(state.expanded.contains)   => state.toggle(nodes)
+        }))
+        .orElse(selectionKeys(() => state.selectNext(nodes), () => state.selectPrevious(nodes)))
     )

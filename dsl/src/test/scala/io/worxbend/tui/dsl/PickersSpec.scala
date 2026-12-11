@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Buffer, Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.Pilot
 
@@ -69,3 +69,17 @@ final class PickersSpec extends AnyFunSuite with PilotFixture:
     assert(state.chosen.peek.exists(_.getFileName.toString == "readme.md"))
     assert(pilot.screenText.contains("readme.md"))
     quitApp(pilot)
+
+  test("filePicker's footer stops at the node's right edge instead of running into its neighbour"):
+    val state  = FilePickerState(Files.createTempDirectory("glyphora-picker-footer"))
+    val buffer = Buffer(Rect(0, 0, 20, 3))
+    FilePickerElement(state, Some(java.nio.file.Path.of("/home/user/projects/very/long/path.txt"))).widget
+      .render(Rect(0, 0, 10, 3), buffer)
+    assert((10 until 20).forall(x => buffer.get(x, 2).symbol == " "))
+    assert(buffer.get(0, 2).symbol == "→")
+
+  test("filePicker given no rows writes no footer above its area"):
+    val state  = FilePickerState(Files.createTempDirectory("glyphora-picker-empty"))
+    val buffer = Buffer(Rect(0, 0, 20, 3))
+    FilePickerElement(state, None).widget.render(Rect(0, 2, 10, 0), buffer)
+    assert((0 until 20).forall(x => buffer.get(x, 1).symbol == " "))

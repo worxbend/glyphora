@@ -843,7 +843,7 @@ final case class HexViewerElement(
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     val row = viewer.bytesPerRow
     Some(
-      keys {
+      unmodified(keys {
         case KeyEvent(KeyCode.Left, _)     => move(-1)
         case KeyEvent(KeyCode.Right, _)    => move(1)
         case KeyEvent(KeyCode.Up, _)       => move(-row)
@@ -852,7 +852,7 @@ final case class HexViewerElement(
         case KeyEvent(KeyCode.PageDown, _) => move(row * currentPageStep)
         case KeyEvent(KeyCode.Home, _)     => state.select(0, bytes.size)
         case KeyEvent(KeyCode.End, _)      => state.select(bytes.size - 1, bytes.size)
-      }
+      })
     )
 
   private def move(delta: Int): Unit = state.moveBy(delta, bytes.size)
@@ -900,16 +900,17 @@ final case class InspectElement(
       val here                  = s.selected.filter(paths.contains).getOrElse(Vector.empty)
       val index                 = paths.indexOf(here)
       def go(target: Int): Unit = s.select(paths(math.max(0, math.min(paths.size - 1, target))))
-      keys {
+      unmodified(keys {
         case KeyEvent(KeyCode.Up, _)                                                         => go(index - 1)
         case KeyEvent(KeyCode.Down, _)                                                       => go(index + 1)
         case KeyEvent(KeyCode.Home, _)                                                       => go(0)
         case KeyEvent(KeyCode.End, _)                                                        => go(paths.size - 1)
-        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if current.isExpandable(here)    => s.toggle(here)
         case KeyEvent(KeyCode.Right, _) if current.isExpandable(here)                        => s.expand(here)
         case KeyEvent(KeyCode.Left, _) if current.isExpandable(here) && !s.isCollapsed(here) => s.collapse(here)
         case KeyEvent(KeyCode.Left, _) if here.nonEmpty                                      => s.select(here.init)
-      }
+      }).orElse(keys {
+        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if current.isExpandable(here) => s.toggle(here)
+      })
     }
 
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
@@ -917,11 +918,11 @@ final case class InspectElement(
       val current = inspector
       val row     = event.position.y - area.y
       current.visiblePaths(s).lift(row).filter(_ => area.contains(event.position.x, event.position.y)) match
-        case Some(path) if event.kind == MouseEventKind.Down =>
+        case Some(path) if event.kind == MouseEventKind.Down && event.button == MouseButton.Left =>
           s.select(path)
           if current.isExpandable(path) then s.toggle(path)
           true
-        case _                                               => false
+        case _                                                                                   => false
     }
 
 /** The [[PrettyShape]] that builds `tui-widgets`' [[io.worxbend.tui.widgets.PrettyValue PrettyValue]] — the glue

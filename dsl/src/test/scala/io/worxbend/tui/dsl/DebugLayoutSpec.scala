@@ -40,6 +40,16 @@ final class DebugLayoutSpec extends AnyFunSuite with PilotFixture:
     assert(marks == Seq((4, 1)), marks)
     assert(pilot.cellAt(4, 1).symbol == "r")
 
+  test("a wide glyph whose second column lies on an outline edge keeps its glyph"):
+    val backend = HeadlessBackend(Size(24, 6))
+    val app     = new TuiApp:
+      override protected def debugLayout: Boolean   = true
+      def view(using ReactiveScope, Theme): Element = column(text("漢"), text("b"))
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    // `漢` fills columns 0 and 1 of the top row; column 1 is the column's top edge, where a blank cell gets a `─`
+    assert(pilot.cellAt(0, 0).symbol == "漢")
+
   test("off, the frame is exactly the app's"):
     val backend = HeadlessBackend(Size(24, 6))
     val pilot   = startPilot(backend)(Squeezed(debug = false).runWith(backend))

@@ -43,6 +43,24 @@ final class ConfirmDialogSpec extends AnyFunSuite with PilotFixture:
     confirmElement(1)(seen += _).builtinKeyHandler.foreach(handle => assert(handle(Key.Tab)))
     assert(seen.toList == List("select:0"))
 
+  // three buttons, so "previous" and "next" land on different ones
+  private def threeButtons(selected: Int)(record: String => Unit): ConfirmDialogElement =
+    confirmDialog("Quit", "Save first?", Seq("Yes", "No", "Cancel"), selected)(
+      index => record(s"select:$index"),
+      _ => (),
+      () => (),
+    )
+
+  test("Shift+Tab moves to the previous button"):
+    val seen = mutable.ListBuffer.empty[String]
+    threeButtons(1)(seen += _).builtinKeyHandler.foreach(handle => assert(handle(Key.BackTab)))
+    assert(seen.toList == List("select:0"))
+
+  test("Shift+Tab from the first button wraps to the last"):
+    val seen = mutable.ListBuffer.empty[String]
+    threeButtons(0)(seen += _).builtinKeyHandler.foreach(handle => assert(handle(Key.BackTab)))
+    assert(seen.toList == List("select:2"))
+
   test("Space and Enter press the selected button"):
     val seen = mutable.ListBuffer.empty[String]
     confirmElement(1)(seen += _).builtinKeyHandler.foreach { handle =>

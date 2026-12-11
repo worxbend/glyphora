@@ -71,17 +71,25 @@ private[dsl] object DebugLayout:
           math.max(rect.y, math.min(start.y, rect.bottom - 1)),
         )
         if area.contains(clamped) && rect.contains(clamped) then
-          val cell = buffer.get(clamped)
-          buffer.set(clamped, if cell.isBlank then Cell("•", ZeroStyle) else cell.copy(style = ZeroStyle))
+          val at   = ownerOf(buffer, clamped.x, clamped.y)
+          val cell = buffer.get(at)
+          buffer.set(at, if cell.isBlank then Cell("•", ZeroStyle) else cell.copy(style = ZeroStyle))
       }
+
+  /** The cell a mark at `(x, y)` lands on: the wide grapheme that owns the column when it is a continuation, which
+    * reads as blank but must not be written — `Buffer.set` there would blank the grapheme the outline promises to keep.
+    */
+  private def ownerOf(buffer: Buffer, x: Int, y: Int): Position =
+    if buffer.isContinuation(x, y) then Position(x - 1, y) else Position(x, y)
 
   /** A thin box on `rect`'s edge cells that are blank; the occupied ones are only dimmed. */
   private def outline(buffer: Buffer, rect: Rect): Unit =
     if rect.width >= 2 && rect.height >= 2 then
       def edge(x: Int, y: Int, glyph: String): Unit =
-        val cell = buffer.get(x, y)
-        if cell.isBlank then buffer.set(x, y, Cell(glyph, cell.style.patch(OutlineStyle)))
-        else buffer.set(x, y, cell.copy(style = cell.style.patch(OutlineStyle)))
+        val at   = ownerOf(buffer, x, y)
+        val cell = buffer.get(at)
+        if cell.isBlank then buffer.set(at, Cell(glyph, cell.style.patch(OutlineStyle)))
+        else buffer.set(at, cell.copy(style = cell.style.patch(OutlineStyle)))
       for x <- rect.x + 1 until rect.right - 1 do
         edge(x, rect.y, "─")
         edge(x, rect.bottom - 1, "─")

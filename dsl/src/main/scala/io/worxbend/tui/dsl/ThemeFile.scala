@@ -170,8 +170,9 @@ private[dsl] object ThemeFile:
 
   def parse(text: String): Either[LineError, Theme] =
     KeyValueLines.read(text, "key = value").flatMap { settings =>
-      val adaptive = settings.find(_.key == "adaptive")
-      val plain    = settings.filterNot(line => line.key == "adaptive" || isVariantKey(line.key))
+      val adaptive    = settings.find(_.key == "adaptive")
+      val variantLine = settings.find(line => isVariantKey(line.key))
+      val plain       = settings.filterNot(line => line.key == "adaptive" || isVariantKey(line.key))
       def read(entries: Seq[KeyValueLine]): Either[LineError, Theme] =
         base(entries).flatMap(start => entries.foldLeft[Either[LineError, Theme]](Right(start))(apply))
       def variant(prefix: String): Either[LineError, Theme]          =
@@ -180,17 +181,17 @@ private[dsl] object ThemeFile:
         })
       for
         theme  <- read(plain)
-        result <- adaptive match
-          case Some(KeyValueLine(_, _, "true"))                                                        =>
+        result <- (adaptive, variantLine) match
+          case (Some(KeyValueLine(_, _, "true")), _)            =>
             for
               dark  <- variant("dark.")
               light <- variant("light.")
             yield theme.withVariants(Some(Theme.Variants(dark, light)))
-          case Some(KeyValueLine(_, _, "false")) | None if settings.size == plain.size + adaptive.size => Right(theme)
-          case Some(line) => Left(LineError(line.number, "adaptive: expected true or false; variants require true"))
-          case None       =>
-            val firstVariant = settings.find(line => isVariantKey(line.key)).fold(1)(_.number)
-            Left(LineError(firstVariant, "dark/light variants require adaptive = true"))
+          case (Some(KeyValueLine(_, _, "false")) | None, None) => Right(theme)
+          case (Some(line), _)                                  =>
+            Left(LineError(line.number, "adaptive: expected true or false; variants require true"))
+          case (None, Some(line))                               =>
+            Left(LineError(line.number, "dark/light variants require adaptive = true"))
       yield result
     }
 

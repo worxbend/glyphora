@@ -105,5 +105,8 @@ final class ThemeFileSpec extends AnyFunSuite:
   test("an adaptive value that is not true or false is reported on its own line"):
     assert(Theme.parse("name = x\nadaptive = maybe").left.map(_.line) == Left(2))
 
+  test("a repeated adaptive = false with no variant keys parses"):
+    assert(Theme.parse("name = x\nadaptive = false\nadaptive = false").map(_.name) == Right("x"))
+
   test("adaptive = false with a light. key is reported on the adaptive line"):
     assert(Theme.parse("name = x\nadaptive = false\nlight.accent = red").left.map(_.line) == Left(2))
