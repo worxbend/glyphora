@@ -32,7 +32,7 @@ object GoldenFixtures:
     * ever recognises names a reader can also see.
     */
   private val Reference: Pattern =
-    Pattern.compile("""(?:assertMatches|assertGolden)(?:Styled)?\(\s*"([A-Za-z0-9._-]+)"""")
+    Pattern.compile("""(?:assertMatches|assertGolden)(Styled)?\(\s*"([A-Za-z0-9._-]+)"""")
 
   /** The two fixture extensions, text and styled; a file under `golden` with any other suffix is not a fixture. */
   private val Extensions: Seq[String] = Seq(GoldenFrames.FixtureExtension, GoldenFrames.StyledFixtureExtension)
@@ -41,33 +41,20 @@ object GoldenFixtures:
     * and so does `app-shell.ansi`. A module with no `golden` directory at all has no fixtures, which is not an error; a
     * `resourcesDirectory` that does not exist is, because it means the caller was handed the wrong path.
     */
-  def fixtureNames(resourcesDirectory: Path): Set[String] =
-    assertDirectory(resourcesDirectory, "test-resources directory")
-    val golden = resourcesDirectory.resolve(GoldenFrames.FixtureDirectory)
-    if !Files.isDirectory(golden) then Set.empty
-    else
-      Using.resource(Files.list(golden)) { entries =>
-        entries.iterator.asScala
-          .filter(Files.isRegularFile(_))
-          .map(_.getFileName.toString)
-          .flatMap(file => Extensions.find(file.endsWith).map(file.stripSuffix))
-          .toSet
-      }
+  def fixtureNames(resourcesDirectory: Path): Set[String] = fixtureFiles(resourcesDirectory).map(baseName)
 
   /** Every fixture name written out in a `.scala` file under `sourcesDirectory`, at any depth. A missing directory is
     * an error rather than an empty answer: silently reading no sources would make every fixture in the module look
     * orphaned, which is the one wrong answer this check must never give.
     */
-  def referencedNames(sourcesDirectory: Path): Set[String] =
-    assertDirectory(sourcesDirectory, "test-sources directory")
-    val sources = Using.resource(Files.walk(sourcesDirectory)) { paths =>
-      paths.iterator.asScala.filter(path => Files.isRegularFile(path) && path.toString.endsWith(".scala")).toVector
-    }
-    sources.flatMap(namesIn).toSet
+  def referencedNames(sourcesDirectory: Path): Set[String] = referencedFiles(sourcesDirectory).map(baseName)
 
-  /** The fixtures on disk that no test source names, sorted so the failure message is stable between runs. */
+  /** The fixture files on disk that no test source names, as `<name>.txt` or `<name>.ansi`, sorted so the failure
+    * message is stable between runs. Files rather than base names, because a text and a styled fixture of one name are
+    * recorded by different assertions: a stale `menu.ansi` must still be reported while `assertGolden("menu")` lives.
+    */
   def orphans(resourcesDirectory: Path, sourcesDirectory: Path): Seq[String] =
-    (fixtureNames(resourcesDirectory) -- referencedNames(sourcesDirectory)).toSeq.sorted
+    (fixtureFiles(resourcesDirectory) -- referencedFiles(sourcesDirectory)).toSeq.sorted
 
   /** Fails, naming the files, when a fixture under `<resourcesDirectory>/golden` is referenced by no test source under
     * `sourcesDirectory`.
@@ -84,14 +71,46 @@ object GoldenFixtures:
           " — delete each file, or restore the test that recorded it"
       )
 
-  /** The fixture names one source file writes out. */
-  private def namesIn(source: Path): Set[String] =
+  /** The fixture file names, extension included, recorded under `<resourcesDirectory>/golden`. */
+  private def fixtureFiles(resourcesDirectory: Path): Set[String] =
+    assertDirectory(resourcesDirectory, "test-resources directory")
+    val golden = resourcesDirectory.resolve(GoldenFrames.FixtureDirectory)
+    if !Files.isDirectory(golden) then Set.empty
+    else
+      Using.resource(Files.list(golden)) { entries =>
+        entries.iterator.asScala
+          .filter(Files.isRegularFile(_))
+          .map(_.getFileName.toString)
+          .filter(file => Extensions.exists(file.endsWith))
+          .toSet
+      }
+
+  /** The fixture file names, extension included, the `.scala` files under `sourcesDirectory` name. */
+  private def referencedFiles(sourcesDirectory: Path): Set[String] =
+    assertDirectory(sourcesDirectory, "test-sources directory")
+    val sources = Using.resource(Files.walk(sourcesDirectory)) { paths =>
+      paths.iterator.asScala.filter(path => Files.isRegularFile(path) && path.toString.endsWith(".scala")).toVector
+    }
+    sources.flatMap(filesIn).toSet
+
+  /** The fixture file names one source file writes out: a styled assertion names `<name>.ansi`, a plain one
+    * `<name>.txt`.
+    */
+  private def filesIn(source: Path): Set[String] =
     Using.resource(Files.lines(source)) { lines =>
       lines.iterator.asScala.flatMap { line =>
         val matcher = Reference.matcher(line)
-        Iterator.continually(matcher.find()).takeWhile(identity).map(_ => matcher.group(1))
+        Iterator.continually(matcher.find()).takeWhile(identity).map { _ =>
+          // `group` answers null for an optional group that did not take part in the match
+          val extension =
+            Option(matcher.group(1)).fold(GoldenFrames.FixtureExtension)(_ => GoldenFrames.StyledFixtureExtension)
+          matcher.group(2) + extension
+        }
       }.toSet
     }
+
+  /** `file` without its fixture extension. */
+  private def baseName(file: String): String = Extensions.find(file.endsWith).fold(file)(file.stripSuffix)
 
   /** Fails with an `AssertionError` attributed to the caller when the path is not a directory, naming which of the two
     * arguments was wrong.

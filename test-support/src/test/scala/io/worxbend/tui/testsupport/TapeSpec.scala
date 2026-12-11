@@ -157,3 +157,27 @@ final class TapeSpec extends AnyFunSuite:
       val error = intercept[AssertionError](Tape.run(tape, directory, "never", waitTimeout = 300.millis)(echo))
       assert(error.getMessage.contains("/never/"))
     }
+
+  test("a Type after a saturated Sleep keeps every cast timestamp at or after the one before it"):
+    val tape = Tape
+      .parse("Set Width 4\nSet Height 1\nSleep 9223372036s\nSleep 9223372036s\nType \"a\"\n")
+      .fold(problem => fail(problem), identity)
+    TempWorkspace.withWorkspace("glyphora-tape") { directory =>
+      val result = Tape.run(tape, directory, "saturated")(echo)
+      val stamps = Files.readString(result.cast).split("\n").toVector.tail.map(_.drop(1).takeWhile(_ != ',').toDouble)
+      assert(stamps.size >= 2)
+      assert(stamps.zip(stamps.tail).forall((earlier, later) => later >= earlier), stamps)
+    }
+
+  test("a Wait that times out stays the failure when closing the app fails too"):
+    val tape    = Tape.parse("Wait /never/\n").fold(problem => fail(problem), identity)
+    val cleanup = IllegalStateException("stop failed")
+    TempWorkspace.withWorkspace("glyphora-tape") { directory =>
+      val error = intercept[AssertionError] {
+        Tape.run(tape, directory, "close-fails", waitTimeout = 300.millis) { backend =>
+          TerminalRunner(backend, onStop = () => throw cleanup).run(_ => (), (_, _) => EventOutcome.Ignored, _ => ())
+        }
+      }
+      assert(error.getMessage.contains("/never/"))
+      assert(error.getSuppressed.nonEmpty)
+    }

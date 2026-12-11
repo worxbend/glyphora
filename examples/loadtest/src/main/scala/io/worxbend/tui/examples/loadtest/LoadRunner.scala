@@ -31,7 +31,10 @@ enum RunOutcome:
   * Everything mutable here is an atomic or a concurrent collection, because it is read and written from the render
   * thread, the coordinator thread, and every worker at once.
   */
-final class LoadRunner(target: Target):
+final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteDuration):
+
+  /** A runner whose workers get [[LoadRunner.SettleTimeout]] to finish their current request once a run is stopped. */
+  def this(target: Target) = this(target, LoadRunner.SettleTimeout)
 
   private val completed   = GenerationQueue[Sample]()
   private val cancelled   = AtomicBoolean(false)
@@ -96,8 +99,10 @@ final class LoadRunner(target: Target):
         // belt and braces: however the block above ended, including `execute` refusing a task, this pool does not
         // outlive the call
         pool.shutdownNow()
+    val unsent    = remaining.get()
     if !settled then RunOutcome.Crashed("workers did not stop within the settle timeout")
     else if cancelled.get() then RunOutcome.Stopped
+    else if unsent > 0 then RunOutcome.Crashed(s"workers stopped with $unsent requests unsent")
     else RunOutcome.Completed
 
   /** One worker: pull a ticket, fire, repeat.
@@ -119,16 +124,19 @@ final class LoadRunner(target: Target):
     catch case _: InterruptedException => () // `shutdownNow` reached us mid-request; stopping is what was asked for
     finally liveWorkers.decrementAndGet()
 
-  /** Shuts `pool` down and waits for its threads to actually die, interrupting any that overstay.
+  /** Shuts `pool` down and waits for its threads to actually die, interrupting any that overstay a stop.
     *
-    * `false` means a worker is still alive after both waits — a leak, which the summary reports rather than hides.
+    * The run itself may take as long as it takes; the settle timeout starts only once [[stop]] is asked for, so a long
+    * run is never interrupted and then mistaken for a completed one. `false` means a worker is still alive after both
+    * settle waits — a leak, which the summary reports rather than hides.
     */
   private def drainPool(pool: ExecutorService): Boolean =
     pool.shutdown() // refuse new tasks; the ones already submitted run to completion
-    if pool.awaitTermination(LoadRunner.SettleTimeout.toMillis, TimeUnit.MILLISECONDS) then true
+    while !cancelled.get() && !pool.awaitTermination(LoadRunner.PollMillis, TimeUnit.MILLISECONDS) do ()
+    if pool.awaitTermination(settleTimeout.toMillis, TimeUnit.MILLISECONDS) then true
     else
       pool.shutdownNow()
-      pool.awaitTermination(LoadRunner.SettleTimeout.toMillis, TimeUnit.MILLISECONDS)
+      pool.awaitTermination(settleTimeout.toMillis, TimeUnit.MILLISECONDS)
 
   /** Daemon threads: nothing this example starts may keep the JVM alive after the UI is gone. */
   private def workerFactory: ThreadFactory =
@@ -141,4 +149,5 @@ final class LoadRunner(target: Target):
 object LoadRunner:
   private val MaxConcurrency                = 256
   private val SettleTimeout: FiniteDuration = 10.seconds
+  private val PollMillis                    = 100L
   private val instances                     = AtomicInteger(0)

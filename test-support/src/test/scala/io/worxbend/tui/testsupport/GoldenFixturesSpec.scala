@@ -51,7 +51,23 @@ final class GoldenFixturesSpec extends AnyFunSuite:
       Files.writeString(golden.resolve("stale.ansi"), "\u001b[0mx\u001b[0m")
       Files.writeString(golden.resolve("live.ansi"), "\u001b[0mx\u001b[0m")
       writeSource(workspace, "LiveSpec.scala", """GoldenFrames.assertMatchesStyled("live", buffer)""")
-      assert(GoldenFixtures.orphans(resources(workspace), sources(workspace)) == Seq("stale"))
+      assert(GoldenFixtures.orphans(resources(workspace), sources(workspace)) == Seq("stale.ansi"))
+    }
+
+  test("a stale styled fixture is reported even when a text assertion names the same fixture"):
+    withWorkspace { workspace =>
+      writeFixture(workspace, "menu")
+      Files.writeString(resources(workspace).resolve("golden").resolve("menu.ansi"), "\u001b[0mx\u001b[0m")
+      writeSource(workspace, "MenuSpec.scala", """assertGolden("menu")""")
+      assert(GoldenFixtures.orphans(resources(workspace), sources(workspace)) == Seq("menu.ansi"))
+    }
+
+  test("a stale text fixture is reported even when a styled assertion names the same fixture"):
+    withWorkspace { workspace =>
+      writeFixture(workspace, "menu")
+      Files.writeString(resources(workspace).resolve("golden").resolve("menu.ansi"), "\u001b[0mx\u001b[0m")
+      writeSource(workspace, "MenuSpec.scala", """assertGoldenStyled("menu")""")
+      assert(GoldenFixtures.orphans(resources(workspace), sources(workspace)) == Seq("menu.txt"))
     }
 
   test("a module with no golden directory has no fixtures and no orphans"):

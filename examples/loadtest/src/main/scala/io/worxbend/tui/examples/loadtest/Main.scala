@@ -4,6 +4,7 @@ import io.worxbend.tui.dsl.*
 
 import java.net.URI
 import java.util.Locale
+import scala.annotation.tailrec
 import scala.concurrent.duration.{DurationInt, DurationLong, FiniteDuration}
 import scala.util.Try
 
@@ -369,13 +370,24 @@ object LoadTestApp:
     * teaches nothing.
     */
   def fromArgs(args: Array[String]): LoadTestApp =
-    val flags  = args.sliding(2, 2).collect { case Array(flag, value) => flag -> value }.toMap
+    val flags  = knownFlags(args.toList, Map.empty)
     val plan   = Plan(
       requests = intFlag(flags, "--requests", 500),
       concurrency = intFlag(flags, "--concurrency", 8),
     )
     val target = flags.get("--url").fold(FakeTarget())(httpTargetOrFake)
     LoadTestApp(target, plan)
+
+  private val KnownFlags = Set("--requests", "--concurrency", "--url")
+
+  /** Pairs each known flag with the argument after it and skips everything else one argument at a time, so an unknown
+    * or valueless flag never swallows the flag that follows it.
+    */
+  @tailrec
+  private def knownFlags(args: List[String], found: Map[String, String]): Map[String, String] = args match
+    case flag :: value :: rest if KnownFlags(flag) => knownFlags(rest, found.updated(flag, value))
+    case _ :: rest                                 => knownFlags(rest, found)
+    case Nil                                       => found
 
   /** `HttpTarget` builds its request eagerly, and `HttpRequest.newBuilder` throws on anything but an absolute http(s)
     * URL with a host, so a typo is caught here, said once on stderr, and swapped for the fake target.

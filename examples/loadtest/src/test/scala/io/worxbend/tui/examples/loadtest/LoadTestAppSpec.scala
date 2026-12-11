@@ -40,6 +40,9 @@ final class LoadTestAppSpec extends AnyFunSuite:
       }
     }
 
+  test("an unknown flag with no value does not swallow the flag after it"):
+    assert(LoadTestApp.fromArgs(Array("--verbose", "--requests", "100")).plan.peek.requests == 100)
+
   private def liveThreadsNamed(prefix: String): Seq[String] =
     Thread.getAllStackTraces.keySet.asScala.toSeq
       .filter(thread => thread.isAlive && thread.getName.startsWith(prefix))
