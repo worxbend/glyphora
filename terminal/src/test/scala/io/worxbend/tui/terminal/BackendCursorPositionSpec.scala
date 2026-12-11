@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Position, Size}
+import io.worxbend.tui.core.{Position, Size}
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** The hardware-caret contract on [[Backend]]: `setCursorPosition` moves the terminal's own cursor and nothing else.
   *
@@ -17,24 +15,6 @@ final class BackendCursorPositionSpec extends AnyFunSuite:
   /** The smallest thing that is a `Backend`: it overrides only the abstract members, so every defaulted member — the
     * new `setCursorPosition` included — is the trait's own.
     */
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
-
   test("setCursorPosition defaults to a successful no-op for a backend with no real cursor"):
     // the default is what keeps this addition source-compatible: a Backend written against 0.12.0 still compiles
     val backend: Backend = BareBackend()

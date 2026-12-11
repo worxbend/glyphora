@@ -18,15 +18,8 @@ import java.nio.charset.StandardCharsets.UTF_8
   * `org.jline` appears in two import lines of one main source and, before this file, in no test at all, while the
   * dependency has moved across a major version.
   *
-  * The seam is `JLine3Backend.wrapping`, which exists for exactly this. The terminal under it is a
-  * `LineDisciplineTerminal`: a real JLine terminal, with JLine's own terminfo parsing, attribute handling and output
-  * encoder, whose "device" is a byte array. Two properties make it the right one and `TerminalBuilder.streams(…)` the
-  * wrong one on JLine 4:
-  *
-  *   - the builder now hands non-system streams to a provider that opens an actual pty, so the bytes reach the sink on
-  *     a pump thread (races) and JLine writes its own capability queries into the sink on construction (noise);
-  *   - a `LineDisciplineTerminal` writes through synchronously and emits nothing of its own, so a byte in the sink is a
-  *     byte this backend wrote.
+  * The seam is `JLine3Backend.wrapping`, over the [[WiredTerminal]] harness — whose Scaladoc says why that terminal and
+  * not `TerminalBuilder.streams(…)`.
   *
   * Nothing here ever waits on input beyond a bounded timeout. The reader is fed by nobody, so it answers `READ_EXPIRED`
   * when its timeout elapses; the only calls that read at all are `enableRawMode`'s capability probe and `windowSize`'s
@@ -35,29 +28,6 @@ import java.nio.charset.StandardCharsets.UTF_8
   * repeat that, because every read has a timeout and the suite asserts only on bytes written.
   */
 final class JLineContractSpec extends AnyFunSuite:
-
-  /** A backend over a real JLine terminal whose output is a byte sink and whose input never delivers. */
-  private final class Wired(termType: String):
-
-    private val sink = ByteArrayOutputStream()
-
-    val terminal: Terminal =
-      LineDisciplineTerminal("glyphora-contract", termType, sink, UTF_8, Terminal.SignalHandler.SIG_IGN)
-
-    val backend: JLine3Backend = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor)
-
-    /** Everything written to the terminal since the last [[forget]], decoded the way the terminal encoded it. */
-    def written: String = sink.toString(UTF_8)
-
-    /** Drops what has been written so far, so the next assertion reads one operation's output and not the set-up's. */
-    def forget(): Unit = sink.reset()
-
-  private def wired[A](termType: String)(body: Wired => A): A =
-    val harness = Wired(termType)
-    // closing twice is part of the contract — the shutdown hook races the runner's teardown — so a test that has
-    // already closed the backend itself is not disturbed by this one
-    try body(harness)
-    finally harness.backend.close()
 
   private def occurrences(haystack: String, needle: String): Int =
     var count = 0
@@ -85,7 +55,7 @@ final class JLineContractSpec extends AnyFunSuite:
   // ---------------------------------------------------------------- the alternate screen gate
 
   test("enterAlternateScreen switches and clears on a terminal whose terminfo has smcup"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.enterAlternateScreen().isRight)
       assert(harness.written == AnsiSequences.EnterAlternateScreen + AnsiSequences.clear(ClearType.All))
     }
@@ -99,7 +69,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * lookup returned nothing for *every* capability, which is the failure mode a migration actually produces.
     */
   test("a terminal whose terminfo has no smcup is refused rather than painted over"):
-    wired("ansi") { harness =>
+    WiredTerminal.using("ansi") { harness =>
       assert(Option(harness.terminal.getStringCapability(InfoCmp.Capability.clear_screen)).isDefined)
       assert(Option(harness.terminal.getStringCapability(InfoCmp.Capability.enter_ca_mode)).isEmpty)
 
@@ -138,7 +108,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * glyph again is what proves the writer encoded rather than mangled it.
     */
   test("an identical second frame writes nothing, and a requested redraw writes every cell again"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       val buffer = Buffer(Rect(0, 0, 6, 1))
       buffer.setString(0, 0, "ok漢", Style.Default)
 
@@ -169,7 +139,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * restore have to agree.
     */
   test("raw mode is entered and released on the terminal itself, not merely recorded"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.disableRawMode() == Left(BackendError.NotInRawMode))
 
       assert(harness.backend.enableRawMode().isRight)
@@ -190,7 +160,7 @@ final class JLineContractSpec extends AnyFunSuite:
   test("a second enableRawMode keeps the shell's cooked attributes, so one disable restores them"):
     // JLine's `enterRawMode` returns whatever is in force at the call; on a second entry that is raw, and saving it
     // over the cooked attributes left the shell in raw mode after `disableRawMode`
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.enableRawMode().isRight)
       assert(harness.backend.enableRawMode().isRight)
       assert(harness.backend.disableRawMode().isRight)
@@ -206,7 +176,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * is itself why `releaseTerminal` runs before the handle is released rather than after.
     */
   test("close undresses the terminal in the order that keeps the shell usable"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.enableRawMode().isRight)
       assert(harness.backend.enterAlternateScreen().isRight)
       assert(harness.backend.hideCursor().isRight)
@@ -228,7 +198,7 @@ final class JLineContractSpec extends AnyFunSuite:
     }
 
   test("close restores owned cursor shape and blink before making the cursor visible"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.hideCursor().isRight)
       assert(harness.backend.setCursorShape(CursorShape.SteadyBar).isRight)
       assert(harness.backend.setCursorBlink(false).isRight)
@@ -300,7 +270,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * twice in the ordinary case — the shutdown hook races the runner's teardown — so "exactly once" has to survive it.
     */
   test("the title stack is pushed once per app and popped once per app, whatever the call counts"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.setTitle("first").isRight)
       assert(harness.backend.setTitle("second").isRight)
 
@@ -322,7 +292,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * shell back whatever title the window had two programs ago.
     */
   test("an app that never set a title neither pushes nor pops"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.close().isRight)
       assert(occurrences(harness.written, AnsiSequences.PushTitle) == 0)
       assert(occurrences(harness.written, AnsiSequences.PopTitle) == 0)
@@ -337,7 +307,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * modes that first probe established.
     */
   test("taking the terminal back re-dresses raw mode without re-probing capabilities"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.enableRawMode().isRight)
       harness.forget()
 
@@ -355,7 +325,7 @@ final class JLineContractSpec extends AnyFunSuite:
 
   test("a temporary handover restores the shell modes and then the exact app cursor shape"):
     for shape <- CursorShape.values if shape != CursorShape.Default do
-      wired("xterm-256color") { harness =>
+      WiredTerminal.using("xterm-256color") { harness =>
         assert(harness.backend.hideCursor().isRight)
         assert(harness.backend.setCursorShape(shape).isRight)
         assert(harness.backend.setCursorBlink(false).isRight)
@@ -380,7 +350,7 @@ final class JLineContractSpec extends AnyFunSuite:
       }
 
   test("untouched or explicitly reset cursor modes are not changed by close or handover"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.suspend(()) == Right(()))
       assert(harness.written.isEmpty)
       assert(harness.backend.setCursorShape(CursorShape.SteadyBar).isRight)
@@ -395,7 +365,7 @@ final class JLineContractSpec extends AnyFunSuite:
     }
 
   test("handover restores shape-only and blink-only ownership independently"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.setCursorShape(CursorShape.SteadyUnderline).isRight)
       harness.forget()
       assert(harness.backend.suspend {
@@ -414,7 +384,7 @@ final class JLineContractSpec extends AnyFunSuite:
     }
 
   test("a failing handover body still reacquires its remembered cursor modes"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.setCursorShape(CursorShape.SteadyBar).isRight)
       assert(harness.backend.setCursorBlink(false).isRight)
       harness.forget()
@@ -433,7 +403,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * comes.
     */
   test("windowSize asked before raw mode spends nothing and does not suppress the later ask"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       val askedEarly = harness.backend.windowSize
       assert(askedEarly.map(_.pixels) == Right(None))
       assert(askedEarly.map(_.cells) == harness.backend.size)
@@ -449,7 +419,7 @@ final class JLineContractSpec extends AnyFunSuite:
     * call must not write `ESC[14t` again.
     */
   test("the pixel query is asked once and its silence is cached"):
-    wired("xterm-256color") { harness =>
+    WiredTerminal.using("xterm-256color") { harness =>
       assert(harness.backend.enableRawMode().isRight)
       harness.forget()
       val _ = harness.backend.windowSize

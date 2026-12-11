@@ -1,8 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, KeyCode, KeyEvent, Size}
+import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, Size}
 
-import scala.concurrent.duration.{Duration, DurationInt}
+import scala.concurrent.duration.DurationInt
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -39,25 +39,19 @@ final class WindowSizeSpec extends AnyFunSuite:
     assert(WindowSize(Size(80, 24), Some(Size(40, 480))).cellPixels.contains(Size(0, 20)))
     assert(WindowSize(Size(80, 24), Some(Size(40, 480))).cellAspectRatio.isEmpty)
 
+  /** The mirror case: a window shorter than its own cell grid rounds a cell down to zero rows, and a ratio of `0.0`
+    * would be a made-up cell shape that sends any caller dividing by it to infinity.
+    */
+  test("a window too short for one whole cell reports no aspect ratio"):
+    assert(WindowSize(Size(80, 24), Some(Size(800, 10))).cellPixels.contains(Size(10, 0)))
+    assert(WindowSize(Size(80, 24), Some(Size(800, 10))).cellAspectRatio.isEmpty)
+
   // ------------------------------------------------------------------ the default
 
   /** A backend written before `windowSize` existed: it overrides only what the trait leaves abstract. Building one here
     * is the compile-time half of the non-breaking promise — if `windowSize` ever became abstract, this stops compiling.
     */
-  private def onlySize(reported: Either[BackendError, Size]): Backend =
-    new Backend:
-      def size: Either[BackendError, Size]                                  = reported
-      def draw(buffer: Buffer): Either[BackendError, Unit]                  = Right(())
-      def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-      def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-      def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-      def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-      def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-      def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-      def hideCursor(): Either[BackendError, Unit]                          = Right(())
-      def showCursor(): Either[BackendError, Unit]                          = Right(())
-      def close(): Either[BackendError, Unit]                               = Right(())
-      def readEvent(timeout: Duration): Either[BackendError, Option[Event]] = Right(None)
+  private def onlySize(reported: Either[BackendError, Size]): Backend = BareBackend(reported)
 
   test("a backend that implements only size reports cells and no pixels"):
     assert(onlySize(Right(Size(100, 40))).windowSize == Right(WindowSize(Size(100, 40), None)))

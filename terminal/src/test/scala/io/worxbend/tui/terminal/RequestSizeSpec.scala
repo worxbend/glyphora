@@ -1,6 +1,6 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Size}
+import io.worxbend.tui.core.{Event, Size}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -16,24 +16,6 @@ import scala.concurrent.duration.Duration
 final class RequestSizeSpec extends AnyFunSuite:
 
   private val Esc = "\u001b"
-
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
 
   test("the sequence names rows before columns, the reverse of how a Size reads"):
     // the whole reason this lives in a named helper: a transposed request produces a terminal of the wrong shape

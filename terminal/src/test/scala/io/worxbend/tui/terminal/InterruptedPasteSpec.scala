@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 import scala.concurrent.duration.DurationInt
 
+import io.worxbend.tui.terminal.ScriptedInput.interrupting
+
 /** A wake may cut a paste read short, but must never turn its remaining text into application commands. */
 final class InterruptedPasteSpec extends AnyFunSuite:
 
@@ -20,46 +22,15 @@ final class InterruptedPasteSpec extends AnyFunSuite:
     val script  = opening + payload + closing + "x"
     // Every boundary once the paste opener is complete, including inside UTF-16 pairs and the rolling terminator.
     for offset <- opening.length until opening.length + payload.length + closing.length do
-      var at          = 0
-      var interrupted = false
-      val input       = InputDecoder { _ =>
-        if at == offset && !interrupted then
-          interrupted = true
-          throw new InterruptedIOException("wake")
-        else if at < script.length then
-          val c = script.charAt(at).toInt
-          at += 1
-          c
-        else InputDecoder.ReadExpired
-      }
+      val input = interrupting(script.map(_.toInt), List(offset), InputDecoder.ReadExpired).decoder
       assert(input.decode(10L).isEmpty, s"wake at $offset")
       assert(input.decode(10L).contains(Event.Paste(payload)), s"resume at $offset")
       assert(input.decode(10L).contains(Event.Key(KeyEvent.char('x'))), s"next key at $offset")
       assert(input.decode(10L).isEmpty)
 
-  /** Interrupt offsets count consumed entries, so an interrupt never consumes a buffered character or timeout. */
-  private final class InterruptingScript(script: IndexedSeq[Int], offsets: List[Int], exhausted: Int):
-    private var at            = 0
-    private var interruptions = offsets
-    private var readCount     = 0
-
-    val decoder: InputDecoder = InputDecoder { _ =>
-      readCount += 1
-      if interruptions.headOption.contains(at) then
-        interruptions = interruptions.tail
-        throw new InterruptedIOException("wake")
-      else if at < script.length then
-        val c = script(at)
-        at += 1
-        c
-      else exhausted
-    }
-
-    def reads: Int = readCount
-
   test("repeated interrupts do not restart the paste's consecutive-stall budget"):
     val script = ("\u001b[200~half".map(_.toInt) ++ Vector.fill(10)(InputDecoder.ReadExpired)).toIndexedSeq
-    val input  = InterruptingScript(script, List(19, 19), InputDecoder.ReadExpired)
+    val input  = interrupting(script, List(19, 19), InputDecoder.ReadExpired)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).contains(Event.Paste("half")))
@@ -69,7 +40,7 @@ final class InterruptedPasteSpec extends AnyFunSuite:
   test("EOF after an interrupted paste delivers the retained text and latches end of input"):
     val text   = "aq\u001b[20"
     val script = ("\u001b[200~" + text).map(_.toInt).toIndexedSeq
-    val input  = InterruptingScript(script, List(7, 9), InputDecoder.EndOfStream)
+    val input  = interrupting(script, List(7, 9), InputDecoder.EndOfStream)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).contains(Event.Paste(text)))
@@ -82,7 +53,7 @@ final class InterruptedPasteSpec extends AnyFunSuite:
     val limit   = 1 << 20
     val payload = "a" * limit + "q\nignored"
     val script  = ("\u001b[200~" + payload + "\u001b[201~x").map(_.toInt).toIndexedSeq
-    val input   = InterruptingScript(script, List(6 + limit - 1, 6 + limit + 2), InputDecoder.ReadExpired)
+    val input   = interrupting(script, List(6 + limit - 1, 6 + limit + 2), InputDecoder.ReadExpired)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).isEmpty)
     assert(input.decoder.decode(10L).contains(Event.Paste("a" * limit)))
@@ -93,21 +64,15 @@ final class InterruptedPasteSpec extends AnyFunSuite:
     val opening    = "\u001b[200~"
     val limit      = 1 << 20
     val drainLimit = limit * 16
-    var consumed   = 0
-    var interrupts = List(opening.length + limit, opening.length + drainLimit - 1)
-    val input      = InputDecoder { _ =>
-      if interrupts.headOption.contains(consumed) then
-        interrupts = interrupts.tail
-        throw new InterruptedIOException("wake")
-      else
-        val c = if consumed < opening.length then opening.charAt(consumed).toInt else 'a'.toInt
-        consumed += 1
-        c
-    }
+    val script     = interrupting(
+      at => if at < opening.length then opening.charAt(at).toInt else 'a'.toInt,
+      List(opening.length + limit, opening.length + drainLimit - 1),
+    )
+    val input      = script.decoder
     assert(input.decode(10L).isEmpty)
     assert(input.decode(10L).isEmpty)
     assert(input.decode(10L).contains(Event.Paste("a" * limit)))
-    assert(consumed == opening.length + drainLimit)
+    assert(script.consumed == opening.length + drainLimit)
 
   test("wake and signal delivery through EventPump preserve an in-flight paste"):
     val actions: List[(EventPump => Unit, Option[Event])] = List(

@@ -27,7 +27,8 @@ final case class WindowSize(cells: Size, pixels: Option[Size]):
       .map(reported => Size(reported.width / cells.width, reported.height / cells.height))
 
   /** How many times taller than wide one cell is — about `2.0` on a typical terminal, which is why the half-block image
-    * renderers assume that number. `None` when [[cellPixels]] is `None`.
+    * renderers assume that number. `None` when [[cellPixels]] is `None`, or when the cell rounds down to zero pixels on
+    * either axis: a zero width would make the ratio infinite and a zero height would make it a fabricated `0.0`.
     */
   def cellAspectRatio: Option[Double] =
-    cellPixels.filter(_.width > 0).map(cell => cell.height.toDouble / cell.width.toDouble)
+    cellPixels.filter(cell => cell.width > 0 && cell.height > 0).map(cell => cell.height.toDouble / cell.width.toDouble)

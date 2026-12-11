@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Rect, Size}
+import io.worxbend.tui.core.{Buffer, Rect, Size}
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** The optional [[Backend]] operations — the ones with a default body, which a backend may override and a caller may
   * always call.
@@ -12,32 +10,13 @@ import scala.concurrent.duration.Duration
   * Two things are worth pinning here. The first is that the defaults are *silent successes*, not failures: an app that
   * sets a window title must keep working against a backend that has no window, so `setTitle` on a bare implementation
   * returns `Right(())` and does nothing. The second is that adding one of these to the trait cannot break an existing
-  * implementor — [[MinimalBackend]] below implements only the abstract members and still compiles, which is exactly the
-  * guarantee a published `0.x` library owes anyone who wrote their own backend against an earlier release.
+  * implementor — [[BareBackend]], used here, implements only the abstract members and still compiles, which is exactly
+  * the guarantee a published `0.x` library owes anyone who wrote their own backend against an earlier release.
   */
 final class BackendCapabilitySpec extends AnyFunSuite:
 
-  /** A backend that implements the abstract members of [[Backend]] and nothing else. */
-  private final class MinimalBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 2))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
-
   test("a backend that overrides nothing still answers every optional operation"):
-    val backend: Backend = MinimalBackend()
+    val backend: Backend = BareBackend(Right(Size(10, 2)))
     assert(backend.setTitle("anything") == Right(()))
     assert(backend.clearRegion(ClearType.All) == Right(()))
     assert(backend.requestFullRedraw() == ())
@@ -47,7 +26,7 @@ final class BackendCapabilitySpec extends AnyFunSuite:
   test("passing raw escape sequences through is the one optional operation that refuses by default"):
     // every other default is a silent success because the app loses only decoration. This one carries a payload the
     // caller believes reached the screen — an image, say — so a backend that never wrote it has to say so.
-    val backend: Backend = MinimalBackend()
+    val backend: Backend = BareBackend(Right(Size(10, 2)))
     assert(backend.writeRaw("\u001b_Ga=T;payload\u001b\\").isLeft)
 
   test("the headless backend records the last title it was given"):

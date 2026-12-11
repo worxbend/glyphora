@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Size}
+import io.worxbend.tui.core.Size
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** [[Backend.appendLines]]: the "make room by scrolling the screen up" primitive an inline viewport is built on.
   *
@@ -15,25 +13,6 @@ import scala.concurrent.duration.Duration
 final class AppendLinesSpec extends AnyFunSuite:
 
   private val Esc = ""
-
-  /** A `Backend` that overrides only the abstract members, so every defaulted one is the trait's own. */
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
 
   test("scrollUp emits SU for a positive count and nothing at all otherwise"):
     // the empty string matters: a caller computing "how many more rows do I need" passes zero on most frames, and an

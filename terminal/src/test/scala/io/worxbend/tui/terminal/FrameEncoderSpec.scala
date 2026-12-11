@@ -33,8 +33,23 @@ final class FrameEncoderSpec extends AnyFunSuite:
 
   test("a hyperlink left open by the last changed cell is closed before the frame ends"):
     val previous = frame(_ => ())
-    val next     = frame(_.setString(0, 0, "x", Style.Default.withLink("https://example.invalid")))
-    assert(encoder.encode(previous, next).endsWith(AnsiSequences.LinkClose))
+    val linked   = Style.Default.withLink("https://example.invalid")
+    val next     = frame(_.setString(0, 0, "x", linked))
+    val expected = AnsiSequences.moveTo(0, 0) + sgr(linked) + AnsiSequences.linkOpen("https://example.invalid") + "x" +
+      AnsiSequences.LinkClose
+    assert(encoder.encode(previous, next) == expected)
+
+  test("adjacent cells linking to different targets close the first link before opening the second"):
+    val first    = Style.Default.withLink("https://a.invalid")
+    val second   = Style.Default.withLink("https://b.invalid")
+    val previous = frame(_ => ())
+    val next     = frame { buffer =>
+      buffer.setString(0, 0, "a", first)
+      buffer.setString(1, 0, "b", second)
+    }
+    val expected = AnsiSequences.moveTo(0, 0) + sgr(first) + AnsiSequences.linkOpen("https://a.invalid") + "a" +
+      AnsiSequences.LinkClose + AnsiSequences.linkOpen("https://b.invalid") + "b" + AnsiSequences.LinkClose
+    assert(encoder.encode(previous, next) == expected)
 
   // ---------------------------------------------------------------- SGR carry-over
 
@@ -199,8 +214,10 @@ final class FrameEncoderSpec extends AnyFunSuite:
     val linked  = Style.Default.withLink("https://example.invalid")
     val row     = frame(_.setString(0, 0, "docs", linked))
     val encoded = encoder.encodeRow(row, 0)
-    assert(encoded.contains(AnsiSequences.linkOpen("https://example.invalid")))
-    assert(encoded.contains(AnsiSequences.LinkClose))
+    assert(
+      encoded == sgr(linked) + AnsiSequences.linkOpen("https://example.invalid") + "docs" + AnsiSequences.LinkClose +
+        AnsiSequences.ResetStyle
+    )
 
   // ---------------------------------------------------------------- cells the cursor does not advance past
 
@@ -247,13 +264,13 @@ final class FrameEncoderSpec extends AnyFunSuite:
   test("a control byte inside encodeRow is likewise blanked, not printed to scrollback"):
     val buffer = Buffer(Rect(0, 0, 3, 1))
     buffer.set(0, 0, Cell("\u0007", Style.Default)) // BEL: would ring a bell or worse if ever printed raw
-    assert(!encoder.encodeRow(buffer, 0).contains("\u0007"))
+    assert(encoder.encodeRow(buffer, 0) == sgr(Style.Default) + " " + AnsiSequences.ResetStyle)
 
   test("an ordinary multi-column emoji glyph is unaffected by the control-byte guard"):
     val previous = Buffer(Rect(0, 0, 3, 1))
     val next     = Buffer(Rect(0, 0, 3, 1))
     next.set(0, 0, Cell("🟦", Style.Default))
-    assert(encoder.encode(previous, next).contains("🟦"))
+    assert(encoder.encode(previous, next) == AnsiSequences.moveTo(0, 0) + sgr(Style.Default) + "🟦")
 
   // ---------------------------------------------------------------- empty symbols (R2-03)
 

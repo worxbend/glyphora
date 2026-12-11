@@ -4,9 +4,8 @@ import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, KeyModifiers}
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable}
+import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable, interrupting}
 
-import java.io.InterruptedIOException
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
 
@@ -19,14 +18,7 @@ import scala.util.chaining.scalaUtilChainingOps
 final class EventPumpWakeSpec extends AnyFunSuite:
 
   /** A reader whose second read — the wait for the byte after `ESC` — is cut short by a wake. */
-  private def escThenWake(): InputDecoder =
-    var reads = 0
-    InputDecoder { _ =>
-      reads += 1
-      if reads == 1 then Esc
-      else if reads == 2 then throw new InterruptedIOException("wake")
-      else NothingAvailable
-    }
+  private def escThenWake(): InputDecoder = interrupting(Vector(Esc), List(1), NothingAvailable).decoder
 
   test("a wake landing after ESC answers one poll with nothing and the next with the Escape key"):
     // the Escape used to be lost at this boundary: the first poll answered `Right(None)` and the `ESC` went with it
@@ -35,15 +27,7 @@ final class EventPumpWakeSpec extends AnyFunSuite:
     assert(pump.poll(100.millis) == Right(Some(Event.Key(KeyEvent(KeyCode.Escape, KeyModifiers.None)))))
 
   test("ESC, wake, x reaches the runner as Alt+x"):
-    var reads = 0
-    val input = InputDecoder { _ =>
-      reads += 1
-      reads match
-        case 1 => Esc
-        case 2 => throw new InterruptedIOException("wake")
-        case 3 => 'x'.toInt
-        case _ => NothingAvailable
-    }
+    val input = interrupting(Vector(Esc, 'x'.toInt), List(1), NothingAvailable).decoder
     val pump  = EventPump(input)
     assert(pump.poll(100.millis) == Right(None))
     assert(pump.poll(100.millis) == Right(Some(Event.Key(KeyEvent(KeyCode.Char('x'), KeyModifiers.Alt)))))

@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Size}
+import io.worxbend.tui.core.Size
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** The caret-blink contract: the escape sequences, the defaulted [[Backend]] member, and what [[HeadlessBackend]]
   * records so a test above this module can assert on it.
@@ -19,24 +17,6 @@ final class CursorBlinkSpec extends AnyFunSuite:
   /** The smallest thing that is a `Backend`: it overrides only the abstract members, so `setCursorBlink` here is the
     * trait's own default.
     */
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
-
   test("the sequences are the DECSET and DECRST forms of mode 12"):
     assert(AnsiSequences.EnableCursorBlink == s"$Esc[?12h")
     assert(AnsiSequences.DisableCursorBlink == s"$Esc[?12l")

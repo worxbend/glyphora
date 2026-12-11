@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Position, Size}
+import io.worxbend.tui.core.{Position, Size}
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** Covers [[Backend.setCursorPosition]]: the physical-cursor placement a frame asks for after it has been flushed. */
 final class CursorPositionSpec extends AnyFunSuite:
@@ -12,25 +10,7 @@ final class CursorPositionSpec extends AnyFunSuite:
   test("the default implementation succeeds and does nothing"):
     // A backend with no addressable cursor must keep compiling and keep working; this is the contract that lets the
     // method be added to a published trait without breaking anyone's implementation.
-    final class Bare extends Backend:
-      def size: Either[BackendError, Size]                                  = Right(Size(1, 1))
-      def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-        val _ = buffer
-        Right(())
-      def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-      def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-      def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-      def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-      def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-      def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-      def hideCursor(): Either[BackendError, Unit]                          = Right(())
-      def showCursor(): Either[BackendError, Unit]                          = Right(())
-      def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-        val _ = timeout
-        Right(None)
-      def close(): Either[BackendError, Unit]                               = Right(())
-
-    assert(Bare().setCursorPosition(Position(3, 4)) == Right(()))
+    assert(BareBackend(Right(Size(1, 1))).setCursorPosition(Position(3, 4)) == Right(()))
 
   test("the headless backend records where a frame parked the cursor"):
     val backend = HeadlessBackend(Size(10, 4))

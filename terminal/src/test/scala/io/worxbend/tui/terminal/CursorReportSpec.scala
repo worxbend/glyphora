@@ -1,6 +1,6 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, KeyCode, KeyEvent, KeyModifiers, Position, Size}
+import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, KeyModifiers, Position, Size}
 
 import scala.concurrent.duration.{Duration, DurationInt}
 
@@ -16,24 +16,6 @@ import io.worxbend.tui.terminal.ScriptedInput.{NothingAvailable, csi, decoder}
   * sides of that, plus the keys a user types during the round trip, which must not be lost.
   */
 final class CursorReportSpec extends AnyFunSuite:
-
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
 
   test("the request is the Device Status Report for the cursor"):
     assert(AnsiSequences.RequestCursorPosition == "[6n")

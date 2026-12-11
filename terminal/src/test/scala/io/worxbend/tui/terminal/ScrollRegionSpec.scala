@@ -1,10 +1,8 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Buffer, Event, Rect, Size, Style}
+import io.worxbend.tui.core.{Buffer, Rect, Size, Style}
 
 import org.scalatest.funsuite.AnyFunSuite
-
-import scala.concurrent.duration.Duration
 
 /** Covers the scrolling-region vocabulary: the DECSTBM sequences, the `RowRange` band that validates itself, and what
   * `HeadlessBackend` records so a test above this module can assert on it.
@@ -21,24 +19,6 @@ import scala.concurrent.duration.Duration
 final class ScrollRegionSpec extends AnyFunSuite:
 
   private val Esc = ""
-
-  private final class BareBackend extends Backend:
-    def size: Either[BackendError, Size]                                  = Right(Size(10, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
-      val _ = buffer
-      Right(())
-    def enableRawMode(): Either[BackendError, Unit]                       = Right(())
-    def disableRawMode(): Either[BackendError, Unit]                      = Right(())
-    def enterAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def leaveAlternateScreen(): Either[BackendError, Unit]                = Right(())
-    def enableMouseCapture(): Either[BackendError, Unit]                  = Right(())
-    def disableMouseCapture(): Either[BackendError, Unit]                 = Right(())
-    def hideCursor(): Either[BackendError, Unit]                          = Right(())
-    def showCursor(): Either[BackendError, Unit]                          = Right(())
-    def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-      val _ = timeout
-      Right(None)
-    def close(): Either[BackendError, Unit]                               = Right(())
 
   /** A buffer whose every row is its own index repeated, so a shift is legible cell by cell. */
   private def numbered(width: Int, height: Int): Buffer =
