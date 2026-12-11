@@ -24,6 +24,21 @@ final class ImageSpec extends AnyFunSuite:
     image.render(buffer.area, buffer)
     assert((0 until 2).forall(x => buffer.get(x, 0).style.fg.contains(red)))
 
+  test("sampling a source wider than Int can scale by does not overflow the column index"):
+    // 600 columns times 5 000 000 source pixels is past Int.MaxValue; the last column samples pixel 4 991 666
+    val green  = Color.Rgb(0, 255, 0): Color.Rgb
+    val image  = Image(Vector(Vector.fill(4_990_000)(red) ++ Vector.fill(10_000)(green)))
+    val buffer = Buffer(Rect(0, 0, 600, 1))
+    image.render(buffer.area, buffer)
+    assert(buffer.get(599, 0).style.fg.contains(green))
+
+  test("sampling a source taller than Int can scale by does not overflow the row index"):
+    val green  = Color.Rgb(0, 255, 0): Color.Rgb
+    val image  = Image(Vector.fill(4_990_000)(Vector(red)) ++ Vector.fill(10_000)(Vector(green)))
+    val buffer = Buffer(Rect(0, 0, 1, 300))
+    image.render(buffer.area, buffer)
+    assert(buffer.get(0, 299).style.bg.contains(green))
+
   test("fromFile decodes a generated png"):
     val file  = java.nio.file.Files.createTempFile("glyphora", ".png")
     val awt   = java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB)

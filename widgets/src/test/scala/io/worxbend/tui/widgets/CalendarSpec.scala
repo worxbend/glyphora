@@ -172,3 +172,18 @@ final class CalendarSpec extends AnyFunSuite:
     assert(filled.dateAt(area, 18, 6).contains(LocalDate.of(2026, 8, 2)))
     assert(filled.dateAt(area, 0, 7).isEmpty) // no sixth week row
     assert(filled.dateAt(Rect(0, 0, 10, 8), 9, 2).isEmpty) // the day is clipped by the area
+
+  test("a calendar measures the 20-column grid at any height"):
+    assert(Calendar(2026, 7).widthAt(1).contains(20))
+
+  test("a four-week month measures its two header rows plus four week rows"):
+    // February 2021 starts on a Monday and has 28 days
+    assert(Calendar(2021, 2).heightAt(20).contains(6))
+
+  test("a six-week month measures its two header rows plus six week rows"):
+    // August 2026 starts on a Saturday and has 31 days
+    assert(Calendar(2026, 8).heightAt(20).contains(8))
+
+  test("a calendar with both headers off measures only its week rows"):
+    val bare = Calendar(2021, 2, options = CalendarOptions(showTitle = false, showWeekdays = false))
+    assert(bare.heightAt(20).contains(4))

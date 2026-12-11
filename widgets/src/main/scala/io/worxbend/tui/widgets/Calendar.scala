@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Alignment, Buffer, CharWidth, Rect, Style, Widget}
+import io.worxbend.tui.core.{Alignment, Buffer, CharWidth, Measured, Rect, Style, Widget}
 
 import java.time.format.TextStyle as JTextStyle
 import java.time.{DayOfWeek, LocalDate, Year, YearMonth}
@@ -65,16 +65,27 @@ final case class CalendarOptions(
   *
   * Needs 20 columns (seven three-column day slots, the last one two wide) and one row per header shown plus one row per
   * week the month touches — so up to 8 rows with both headers, and up to 6 with neither. Overflow clips like everything
-  * else.
+  * else. That natural size is what [[widthAt]] and [[heightAt]] answer, whatever the area offered.
   */
 final case class Calendar(
     year: Int,
     month: Int,
     selected: Option[Int] = None,
     options: CalendarOptions = CalendarOptions(),
-) extends Widget:
+) extends Widget
+    with Measured:
 
   import options.*
+
+  override def widthAt(height: Int): Option[Int] =
+    val _ = height
+    Some(GridWidth)
+
+  /** One row per header shown plus one per week row the month touches, at any width. */
+  override def heightAt(width: Int): Option[Int] =
+    val _         = width
+    val yearMonth = clampedMonth
+    Some(headerRows + filledSlots(columnOf(yearMonth.atDay(1)), yearMonth.lengthOfMonth) / DaysPerWeek)
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
@@ -190,8 +201,10 @@ final case class Calendar(
   /** The first row the day grid may use: whichever headers are shown come first, and a header that is switched off
     * gives its row back to the grid rather than leaving it blank.
     */
-  private def gridTop(area: Rect): Int =
-    area.y + (if showTitle then 1 else 0) + (if showWeekdays then 1 else 0)
+  private def gridTop(area: Rect): Int = area.y + headerRows
+
+  /** Rows above the day grid: one for each header that is shown. */
+  private def headerRows: Int = (if showTitle then 1 else 0) + (if showWeekdays then 1 else 0)
 
   /** Column index of a date's weekday, counting from `firstDayOfWeek`. `floorMod` rather than `%` because the
     * subtraction is negative for every weekday that falls before the configured start of the week.

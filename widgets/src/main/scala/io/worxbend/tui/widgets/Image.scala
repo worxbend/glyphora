@@ -34,11 +34,12 @@ final case class Image(pixels: Vector[Vector[Color.Rgb]]) extends Widget:
       sourceWidth: Int,
       sourceHeight: Int,
   ): Color.Rgb =
-    val sourceY   = math.min(sourceHeight - 1, row * sourceHeight / targetHeight)
+    // the products run in Long: a source a few million pixels long times a few hundred cells is past Int.MaxValue
+    val sourceY   = math.min(sourceHeight - 1L, row.toLong * sourceHeight / targetHeight).toInt
     val sourceRow = pixels(sourceY)
     // `sourceWidth` comes from the first row only, so a ragged `pixels` would index past a shorter row
     if sourceRow.isEmpty then Color.Rgb(0, 0, 0)
-    else sourceRow(math.min(sourceRow.size - 1, column * sourceWidth / targetWidth))
+    else sourceRow(math.min(sourceRow.size - 1L, column.toLong * sourceWidth / targetWidth).toInt)
 
 object Image:
 

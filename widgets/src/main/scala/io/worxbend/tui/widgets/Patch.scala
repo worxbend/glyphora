@@ -131,39 +131,55 @@ object Patch:
               case None                                                   =>
                 error = Some(PatchError(index + 1, s"hunk header number out of range \"$line\""))
               case Some(((oldFrom, expectedOld), (newFrom, expectedNew))) =>
-                val body    = Vector.newBuilder[DiffLine]
-                var seenOld = 0
-                var seenNew = 0
-                index += 1
-                while error.isEmpty && (seenOld < expectedOld || seenNew < expectedNew) do
-                  if index >= input.size then
-                    error = Some(PatchError(index + 1, "the hunk ends before its header said"))
-                  else
-                    val bodyLine = input(index).stripSuffix("\r")
-                    // the marker is one ASCII character of the wire format, so dropping one char is exact
-                    bodyLine.headOption match
-                      case None | Some(' ') =>
-                        body += DiffLine.Context(bodyLine.drop(1))
-                        seenOld += 1
-                        seenNew += 1
-                      case Some('+')        =>
-                        body += DiffLine.Added(bodyLine.drop(1))
-                        seenNew += 1
-                      case Some('-')        =>
-                        body += DiffLine.Removed(bodyLine.drop(1))
-                        seenOld += 1
-                      case Some('\\')       => ()
-                      case Some(_) => error = Some(PatchError(index + 1, s"expected a hunk line, found \"$bodyLine\""))
-                    index += 1
-                if error.isEmpty && (seenOld > expectedOld || seenNew > expectedNew) then
-                  error = Some(PatchError(index, "the hunk holds more lines than its header said"))
-                hunks :+= Hunk(oldFrom, newFrom, body.result(), section)
-                open = true
+                readHunkBody(input, index + 1, expectedOld, expectedNew) match
+                  case Left(bodyError)     => error = Some(bodyError)
+                  case Right((body, next)) =>
+                    hunks :+= Hunk(oldFrom, newFrom, body, section)
+                    index = next
+                    open = true
           case _                                                           =>
             error = Some(PatchError(index + 1, s"malformed hunk header \"$line\""))
       else index += 1
     closeFile()
     error.toLeft(Patch(files.result()))
+
+  /** The body of one hunk, read from `input(start)` until it holds `expectedOld` old-side and `expectedNew` new-side
+    * lines, with the index of the first line after it; a [[PatchError]] when the input ends first, a line carries no
+    * marker, or the body overshoots either count.
+    */
+  private def readHunkBody(
+      input: IndexedSeq[String],
+      start: Int,
+      expectedOld: Int,
+      expectedNew: Int,
+  ): Either[PatchError, (Vector[DiffLine], Int)] =
+    val body    = Vector.newBuilder[DiffLine]
+    var seenOld = 0
+    var seenNew = 0
+    var index   = start
+    var error   = Option.empty[PatchError]
+    while error.isEmpty && (seenOld < expectedOld || seenNew < expectedNew) do
+      if index >= input.size then error = Some(PatchError(index + 1, "the hunk ends before its header said"))
+      else
+        val bodyLine = input(index).stripSuffix("\r")
+        // the marker is one ASCII character of the wire format, so dropping one char is exact
+        bodyLine.headOption match
+          case None | Some(' ') =>
+            body += DiffLine.Context(bodyLine.drop(1))
+            seenOld += 1
+            seenNew += 1
+          case Some('+')        =>
+            body += DiffLine.Added(bodyLine.drop(1))
+            seenNew += 1
+          case Some('-')        =>
+            body += DiffLine.Removed(bodyLine.drop(1))
+            seenOld += 1
+          case Some('\\')       => ()
+          case Some(_)          => error = Some(PatchError(index + 1, s"expected a hunk line, found \"$bodyLine\""))
+        index += 1
+    if error.isEmpty && (seenOld > expectedOld || seenNew > expectedNew) then
+      error = Some(PatchError(index, "the hunk holds more lines than its header said"))
+    error.toLeft((body.result(), index))
 
   /** A header's `start,count` pair, the count read as 1 when omitted; `None` when a number does not fit an `Int`. */
   private def hunkRange(start: String, count: String): Option[(Int, Int)] =
@@ -247,15 +263,15 @@ object Patch:
     val changes        = edits.indices.filter(index => edits(index).op != MyersDiff.Op.Equal)
     if changes.isEmpty then empty
     else
-      val groups = changes.tail.foldLeft(Vector((changes.head, changes.head))) { case (acc, change) =>
-        val (first, last) = acc.last
-        if change - last - 1 <= 2 * context then acc.init :+ (first, change) else acc :+ (change, change)
-      }
-      val hunks  = groups.map { (first, last) =>
+      val groups    = hunkGroups(changes, context)
+      // lines each side has consumed before an edit index, counted once rather than once per hunk
+      val oldPrefix = edits.iterator.scanLeft(0)((n, e) => if e.op != MyersDiff.Op.Insert then n + 1 else n).toArray
+      val newPrefix = edits.iterator.scanLeft(0)((n, e) => if e.op != MyersDiff.Op.Delete then n + 1 else n).toArray
+      val hunks     = groups.map { (first, last) =>
         val from      = math.max(0, first - context)
         val until     = math.min(edits.size, last + context + 1)
-        val oldBefore = edits.take(from).count(_.op != MyersDiff.Op.Insert)
-        val newBefore = edits.take(from).count(_.op != MyersDiff.Op.Delete)
+        val oldBefore = oldPrefix(from)
+        val newBefore = newPrefix(from)
         val body      = edits.slice(from, until).map { edit =>
           edit.op match
             case MyersDiff.Op.Equal  => DiffLine.Context(oldLines(edit.oldIndex))
@@ -269,6 +285,22 @@ object Patch:
         )
       }
       Patch(Seq(FilePatch(None, None, hunks)), approximate = !exact)
+
+  /** The `(first, last)` change indices of each hunk: consecutive changes share one while the unchanged run between
+    * them is no longer than the two context windows that would otherwise meet. `changes` is non-empty and ascending.
+    */
+  private def hunkGroups(changes: IndexedSeq[Int], context: Int): Vector[(Int, Int)] =
+    val groups     = Vector.newBuilder[(Int, Int)]
+    var groupFirst = changes.head
+    var groupLast  = changes.head
+    changes.iterator.drop(1).foreach { change =>
+      if change - groupLast - 1 > 2 * context then
+        groups += ((groupFirst, groupLast))
+        groupFirst = change
+      groupLast = change
+    }
+    groups += ((groupFirst, groupLast))
+    groups.result()
 
   /** The edit distance past which [[of]] stops looking for a shortest diff: 2 000 added plus removed lines. The
     * search's memory grows with the square of the distance — about 16 MB at this cap, where two unrelated 50 000-line
