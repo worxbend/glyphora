@@ -2,8 +2,6 @@ package io.worxbend.tui.runtime
 
 import io.worxbend.tui.core.{Buffer, Rect}
 
-import java.util.regex.Pattern
-
 /** One frame after it reached the terminal: the exact cells that were flushed, the area they covered, and which frame
   * of the run this was.
   *
@@ -35,12 +33,10 @@ final case class CompletedFrame(buffer: Buffer, area: Rect, count: Long):
   */
 private[tui] object FrameText:
 
-  /** Whitespace at the end of a row, compiled once rather than per row of every frame. */
-  private val TrailingSpaces: Pattern = Pattern.compile("\\s+$")
-
   /** Each row as a string with trailing blanks stripped. */
   def lines(buffer: Buffer): Seq[String] =
-    rows(buffer).map(TrailingSpaces.matcher(_).replaceFirst(""))
+    for y <- buffer.area.y until buffer.area.bottom
+    yield strippedRow(buffer, y)
 
   /** Each row as a string with trailing blanks kept, so every row spans the full width. */
   def rows(buffer: Buffer): Seq[String] =
@@ -60,3 +56,27 @@ private[tui] object FrameText:
       if !buffer.isContinuation(x, y) then text ++= buffer.get(x, y).symbol
       x += 1
     text.result()
+
+  /** [[row]] with trailing whitespace dropped, in one linear pass: a `\s+$` regex backtracks quadratically over every
+    * interior run of blanks, and TUI rows are mostly blank runs. Whitespace is Java's `\s` set, so the result is what
+    * that regex produced.
+    */
+  private def strippedRow(buffer: Buffer, y: Int): String =
+    val text = StringBuilder()
+    var keep = 0
+    var x    = buffer.area.x
+    while x < buffer.area.right do
+      if !buffer.isContinuation(x, y) then
+        val symbol = buffer.get(x, y).symbol
+        val start  = text.length
+        text ++= symbol
+        var i      = 0
+        while i < symbol.length do
+          if !isAsciiWhitespace(symbol.charAt(i)) then keep = start + i + 1
+          i += 1
+      x += 1
+    text.setLength(keep)
+    text.result()
+
+  private def isAsciiWhitespace(c: Char): Boolean =
+    c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r'

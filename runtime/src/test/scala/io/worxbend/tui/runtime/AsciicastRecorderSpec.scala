@@ -19,6 +19,10 @@ final class AsciicastRecorderSpec extends AnyFunSuite:
     buffer.setString(0, 0, text, Style.Default)
     CompletedFrame(buffer, area, count)
 
+  test("jsonString escapes quotes, backslashes and control characters, and passes the rest through"):
+    val text = "a\"b\\c\n\r\t\u001b\u0001\u001f é世"
+    assert(AsciicastRecorder.jsonString(text) == "\"a\\\"b\\\\c\\n\\r\\t\\u001b\\u0001\\u001f é世\"")
+
   test("three changing frames give a v2 header and three events with non-decreasing timestamps"):
     val out      = StringWriter()
     var now      = 1_000_000_000L

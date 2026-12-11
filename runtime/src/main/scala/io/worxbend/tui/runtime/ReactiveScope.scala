@@ -41,9 +41,12 @@ final class GenerationalScope private[runtime] (onInvalidate: () => Unit) extend
   def beginGeneration(): Unit =
     ownership.check()
     if disposed then throw IllegalStateException("a disposed reactive scope cannot begin a generation")
-    previous.toSeq.foreach { dependency =>
-      if !current.contains(dependency) then dependency.unsubscribe(subscriber)
-    }
+    // The copy guards against `unsubscribe` calling back into `detached`, which removes from `previous`; the steady
+    // state renews every dependency, so it is paid only on a generation that stopped reading something.
+    if !previous.forall(current.contains) then
+      previous.toSeq.foreach { dependency =>
+        if !current.contains(dependency) then dependency.unsubscribe(subscriber)
+      }
     val swap = previous
     previous = current
     current = swap

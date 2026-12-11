@@ -151,11 +151,23 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
     previous.filter(shown => shown.area.right != width || shown.area.bottom != height).foreach { _ =>
       out.write(s"""[$elapsed,"r","${width}x$height"]\n""")
     }
-    val data    = previous match
-      case Some(shown) if shown.area == frame.area => encoder.encode(shown, frame.buffer)
-      case _                                       => AsciicastRecorder.Preamble + encoder.encodeAll(frame.buffer)
-    if data.nonEmpty then out.write(s"""[$elapsed,"o",${AsciicastRecorder.jsonString(data)}]\n""")
+    previous match
+      case Some(shown) if shown.area == frame.area => writeOutput(elapsed, "", encoder.encode(shown, frame.buffer))
+      case _                                       =>
+        writeOutput(elapsed, AsciicastRecorder.Preamble, encoder.encodeAll(frame.buffer))
     previous = Some(frame.buffer)
+
+  /** Writes one `"o"` event whose data is `prefix` then `data`, escaped straight into `out` rather than concatenated
+    * into frame-sized intermediates first; an event with no data at all is not written.
+    */
+  private def writeOutput(elapsed: String, prefix: String, data: String): Unit =
+    if prefix.nonEmpty || data.nonEmpty then
+      out.write("[")
+      out.write(elapsed)
+      out.write(""","o","""")
+      AsciicastRecorder.writeJsonChars(prefix, out)
+      AsciicastRecorder.writeJsonChars(data, out)
+      out.write("\"]\n")
 
 object AsciicastRecorder:
 
@@ -195,14 +207,29 @@ object AsciicastRecorder:
     * `\\u00XX` escape, everything else written as the UTF-8 the file is in.
     */
   private[runtime] def jsonString(text: String): String =
-    val out = StringBuilder("\"")
-    text.foreach {
-      case '"'           => out ++= "\\\""
-      case '\\'          => out ++= "\\\\"
-      case '\n'          => out ++= "\\n"
-      case '\r'          => out ++= "\\r"
-      case '\t'          => out ++= "\\t"
-      case c if c < 0x20 => out ++= f"\\u${c.toInt}%04x"
-      case other         => out += other
-    }
-    (out += '"').result()
+    val out = java.io.StringWriter(text.length + 2)
+    out.write("\"")
+    writeJsonChars(text, out)
+    out.write("\"")
+    out.toString
+
+  private val HexDigits: String = "0123456789abcdef"
+
+  /** The body of [[jsonString]] without its quotes, written to `out` one char at a time: frames carry an ESC per SGR or
+    * cursor sequence, so this loop runs over every byte of every repaint and avoids boxing and formatting per char.
+    */
+  private def writeJsonChars(text: String, out: Writer): Unit =
+    var i = 0
+    while i < text.length do
+      text.charAt(i) match
+        case '"'           => out.write("\\\"")
+        case '\\'          => out.write("\\\\")
+        case '\n'          => out.write("\\n")
+        case '\r'          => out.write("\\r")
+        case '\t'          => out.write("\\t")
+        case c if c < 0x20 =>
+          out.write("\\u00")
+          out.write(HexDigits.charAt((c >> 4) & 0xf).toInt)
+          out.write(HexDigits.charAt(c & 0xf).toInt)
+        case other         => out.write(other.toInt)
+      i += 1
