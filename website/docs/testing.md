@@ -236,7 +236,10 @@ GLYPHORA_GOLDEN_UPDATE=$PWD/widgets/src/test/resources ./mill widgets.test
 Give it an **absolute** path (`$PWD/…` from the repository root). A test JVM forked by
 Mill runs in a sandbox directory that the next run wipes, so a relative path writes the
 files there and they would silently disappear — so a relative path fails the first
-golden assertion instead. `GLYPHORA_TAPE_OUTPUT` follows the same rule.
+golden assertion instead. `GLYPHORA_TAPE_OUTPUT` follows the same rule. A suite of
+your own that writes files from a variable gets it through
+`EnvPaths.absoluteDirectory("MY_OUTPUT_DIR")`, which answers `None` when the variable
+is unset or blank and fails the test on a relative path.
 
 Nothing is compared during such a run — every `assertMatches` records and returns —
 so each one also prints a line on stderr saying so, which is how a job that

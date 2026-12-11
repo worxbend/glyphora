@@ -3,7 +3,7 @@ package io.worxbend.tui.examples.gallery
 import io.worxbend.tui.core.{BufferExport, ExportOptions, KeyCode, KeyModifiers, Size}
 import io.worxbend.tui.dsl.{AnimationClock, Snapshot, Theme}
 import io.worxbend.tui.terminal.HeadlessBackend
-import io.worxbend.tui.testsupport.{BufferAssertions, Pilot}
+import io.worxbend.tui.testsupport.{BufferAssertions, EnvPaths, Pilot}
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -58,33 +58,9 @@ final class GallerySpec extends AnyFunSuite:
 
   private def goldenDirectory: Path = repoRoot.resolve("examples/gallery/src/test/resources/gallery")
 
-  private def recordInto: Option[Path] = envDirectory("GLYPHORA_GOLDEN_UPDATE")
+  private def recordInto: Option[Path] = EnvPaths.absoluteDirectory("GLYPHORA_GOLDEN_UPDATE")
 
-  private def exportInto: Option[Path] = envDirectory("GLYPHORA_GALLERY_EXPORT")
-
-  private def envDirectory(variable: String): Option[Path] = absoluteDirectory(variable, sys.env.get(variable))
-
-  /** The directory `value` (the raw content of `variable`) names, or `None` when it is absent or blank. Fails on a
-    * relative path: the forked test JVM runs in a Mill sandbox that the next run wipes, so every file written there
-    * would be lost while the suite reported success. The same rule `GoldenFrames` applies to its own reads.
-    */
-  private def absoluteDirectory(variable: String, value: Option[String]): Option[Path] =
-    value.filter(_.nonEmpty).map { raw =>
-      val path = Path.of(raw)
-      if !path.isAbsolute then
-        fail(s"$variable must be an absolute path (the test JVM runs in a Mill sandbox), got $raw")
-      path
-    }
-
-  test("an output directory variable must be absolute; a relative one fails rather than writing into the sandbox"):
-    val error = intercept[org.scalatest.exceptions.TestFailedException](
-      absoluteDirectory("GLYPHORA_GOLDEN_UPDATE", Some("examples/gallery/src/test/resources"))
-    )
-    assert(error.getMessage.contains("GLYPHORA_GOLDEN_UPDATE must be an absolute path"), error.getMessage)
-
-  test("an unset or blank output directory variable means no directory"):
-    assert(absoluteDirectory("GLYPHORA_GOLDEN_UPDATE", None).isEmpty)
-    assert(absoluteDirectory("GLYPHORA_GOLDEN_UPDATE", Some("")).isEmpty)
+  private def exportInto: Option[Path] = EnvPaths.absoluteDirectory("GLYPHORA_GALLERY_EXPORT")
 
   test("there is exactly one page per exported factory — the count is the export block's size"):
     val exported = exportedFactories
