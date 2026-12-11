@@ -1,6 +1,7 @@
 package io.worxbend.tui.examples.procmon
 
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 import scala.util.{Random, Try, Using}
@@ -93,7 +94,7 @@ object PsProcessSource:
     // report it, where returning the rows read so far would blank the screen and call it "0 processes".
     if killed.get || !process.waitFor(timeout, unit) then
       val _ = process.destroyForcibly()
-      throw IOException(s"ps did not finish within $timeout ${unit.toString.toLowerCase}")
+      throw IOException(s"ps did not finish within $timeout ${unit.toString.toLowerCase(Locale.ROOT)}")
     val status = process.exitValue()
     if status != 0 then throw IOException(s"ps exited with status $status")
     lines.flatMap(parse)
