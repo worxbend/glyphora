@@ -1,30 +1,25 @@
 package io.worxbend.tui.testsupport
 
 import io.worxbend.tui.core.{Buffer, Cell, Line, Position, Rect, StatefulWidget, Style, Widget}
-
-import java.util.regex.Pattern
+import io.worxbend.tui.runtime.FrameText
 
 /** Renders buffers to plain strings for test assertions — the lightweight equivalent of TamboUI's buffer-assertion
   * module.
   */
 object BufferAssertions:
 
-  /** Whitespace at the end of a row, compiled once instead of per row of every frame. */
-  private val TrailingSpaces: Pattern = Pattern.compile("\\s+$")
-
   /** Each row of the buffer as a string. Continuation cells of wide graphemes are skipped, so a row's string content
     * matches what a terminal shows, and trailing blanks are kept (every row spans the full width).
     */
   def lines(buffer: Buffer): Seq[String] =
-    for y <- buffer.area.y until buffer.area.bottom
-    yield rowText(buffer, y)
+    FrameText.rows(buffer)
 
   /** Like [[lines]] but with trailing whitespace stripped — the usual shape for readable expected values. This is the
     * row-level half of the normalisation golden-frame comparison relies on; `GoldenFrames.normalise` does the
     * frame-level half by dropping trailing blank rows.
     */
   def trimmedLines(buffer: Buffer): Seq[String] =
-    lines(buffer).map(TrailingSpaces.matcher(_).replaceFirst(""))
+    FrameText.lines(buffer)
 
   /** The whole buffer as one newline-joined string (trailing blanks stripped per row). */
   def text(buffer: Buffer): String =
@@ -35,7 +30,7 @@ object BufferAssertions:
     * For the common assertion that names one row of a frame, so a test does not index into [[lines]] and does not
     * re-derive the wide-grapheme stepping rule for itself.
     */
-  def line(buffer: Buffer, y: Int): String = rowText(buffer, y)
+  def line(buffer: Buffer, y: Int): String = FrameText.row(buffer, y)
 
   /** Renders `widget` into a fresh `width` x `height` buffer and returns the buffer for assertions. */
   def rendered(widget: Widget, width: Int, height: Int): Buffer =
@@ -146,7 +141,7 @@ object BufferAssertions:
     var y           = expected.area.y
     while y < expected.area.bottom do
       var x = expected.area.x
-      // One column at a time, deliberately. Unlike `rowText` this must *not* step over the continuation cell of a wide
+      // One column at a time, deliberately. Unlike `FrameText.row` this must *not* step over the continuation cell of a wide
       // grapheme, because a grapheme sitting one column off is exactly the defect this assertion exists to catch.
       // `Buffer.diff` is not reused for the same reason: it suppresses continuation cells, collapses a mismatched area
       // into "every cell changed", and reports only the new cell rather than both sides of the pair.
@@ -180,18 +175,3 @@ object BufferAssertions:
       message ++= s"\n  … and ${differences.size - MaxReportedDifferences} more"
     message ++= s"\nactual:\n${text(actual)}\nexpected:\n${text(expected)}"
     message.result()
-
-  /** One row of the buffer as a string, stepping over the continuation cells of wide graphemes.
-    *
-    * Continuation columns are skipped by asking the buffer which columns it reserved for a wide grapheme, not by
-    * re-measuring the glyph just read — `Buffer.continuations` records why measuring misclassifies content, and
-    * `FrameEncoder.advanceOf` steps the real terminal by the same rule. Stepping one column at a time also removes any
-    * need for a zero-width guard.
-    */
-  private def rowText(buffer: Buffer, y: Int): String =
-    val row = StringBuilder()
-    var x   = buffer.area.x
-    while x < buffer.area.right do
-      if !buffer.isContinuation(x, y) then row ++= buffer.get(x, y).symbol
-      x += 1
-    row.result()

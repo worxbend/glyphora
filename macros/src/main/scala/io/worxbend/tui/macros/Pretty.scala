@@ -3,7 +3,7 @@ package io.worxbend.tui.macros
 import java.util.Locale
 
 import scala.annotation.implicitNotFound
-import scala.compiletime.{constValue, constValueTuple, erasedValue, summonInline}
+import scala.compiletime.{constValue, constValueTuple, summonAll}
 import scala.deriving.Mirror
 
 /** One described map entry. Immutable and thread-agnostic; owned by the description builder. */
@@ -143,8 +143,7 @@ object Pretty:
 /** Derives a [[Pretty]] for a case class, an enum or a sealed hierarchy at compile time through its `Mirror` — the same
   * pattern as [[deriveCodec]]: each field and each case summons its own instance, a hand-written given where there is
   * one and [[Pretty.derived]] otherwise, so nested types need no declaration and a missing instance is a compile error
-  * naming the type. The recursion spends the call site's `-Xmax-inlines` budget; derive inner types into their own
-  * `given`s to reset it.
+  * naming the type.
   */
 inline def derivePretty[A](using mirror: Mirror.Of[A]): Pretty[A] =
   inline mirror match
@@ -158,8 +157,8 @@ inline def derivePretty[A](using mirror: Mirror.Of[A]): Pretty[A] =
 
 private[macros] object PrettyDerivation:
 
-  /** One instance per element type of the tuple, in order, each summoned at the call site so a given there wins. */
+  /** One instance per element type of the tuple, in order, each summoned at the call site so a given there wins.
+    * Summoned the same way, and for the same reasons, as `CodecDerivation.codecs`.
+    */
   inline def instances[T <: Tuple]: List[Pretty[?]] =
-    inline erasedValue[T] match
-      case _: EmptyTuple => Nil
-      case _: (t *: ts)  => summonInline[Pretty[t]] :: instances[ts]
+    summonAll[Tuple.Map[T, Pretty]].productIterator.toList.map { case pretty: Pretty[?] => pretty }

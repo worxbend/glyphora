@@ -1,6 +1,6 @@
 package io.worxbend.tui.runtime
 
-import io.worxbend.tui.core.{Buffer, CharWidth, Rect}
+import io.worxbend.tui.core.{Buffer, Rect}
 
 import java.util.regex.Pattern
 
@@ -30,32 +30,33 @@ final case class CompletedFrame(buffer: Buffer, area: Rect, count: Long):
   /** [[lines]] joined with newlines. */
   def text: String = lines.mkString("\n")
 
-/** Turns a flushed [[Buffer]] into plain text.
-  *
-  * Deliberately a second, small implementation rather than a call into `BufferAssertions.trimmedLines`: `test-support`
-  * depends on `runtime`, not the other way round, so sharing one owner would mean moving a text-formatting helper down
-  * into `core`'s published surface — a bigger change than the twenty lines here. `CompletedFrameSpec` asserts the two
-  * agree on the same buffer, which is what keeps them from drifting.
+/** Turns a [[Buffer]] into plain text: the one owner of that rule for [[CompletedFrame]] and for `test-support`'s
+  * `BufferAssertions`, which depends on `runtime` and delegates here so the two readings cannot drift.
   */
-private[runtime] object FrameText:
+private[tui] object FrameText:
 
   /** Whitespace at the end of a row, compiled once rather than per row of every frame. */
   private val TrailingSpaces: Pattern = Pattern.compile("\\s+$")
 
+  /** Each row as a string with trailing blanks stripped. */
   def lines(buffer: Buffer): Seq[String] =
-    for y <- buffer.area.y until buffer.area.bottom
-    yield TrailingSpaces.matcher(rowText(buffer, y)).replaceFirst("")
+    rows(buffer).map(TrailingSpaces.matcher(_).replaceFirst(""))
 
-  /** One row as a string, stepping over the continuation columns a wide grapheme occupies.
+  /** Each row as a string with trailing blanks kept, so every row spans the full width. */
+  def rows(buffer: Buffer): Seq[String] =
+    for y <- buffer.area.y until buffer.area.bottom
+    yield row(buffer, y)
+
+  /** One row as a string, skipping the continuation columns a wide grapheme occupies.
     *
-    * The step comes from `CharWidth`, never from the symbol's length: a CJK ideograph is one character and two columns,
-    * and an emoji built from several code points joined by zero-width joiners is many characters and two columns.
+    * The buffer is asked which columns it reserved, rather than the symbol just read being re-measured: `Buffer.set`
+    * reserves columns per cluster, so a cell holding several clusters re-measures wider than its reservation and would
+    * hide the cells after it. `FrameEncoder.advanceOf` steps the real terminal by the same rule.
     */
-  private def rowText(buffer: Buffer, y: Int): String =
-    val row = StringBuilder()
-    var x   = buffer.area.x
+  def row(buffer: Buffer, y: Int): String =
+    val text = StringBuilder()
+    var x    = buffer.area.x
     while x < buffer.area.right do
-      val cell = buffer.get(x, y)
-      row ++= cell.symbol
-      x += math.max(1, CharWidth.of(cell.symbol))
-    row.result()
+      if !buffer.isContinuation(x, y) then text ++= buffer.get(x, y).symbol
+      x += 1
+    text.result()

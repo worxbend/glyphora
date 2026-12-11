@@ -379,3 +379,103 @@ final class DerivationSpec extends AnyFunSuite:
     assert(spec.defaults(4).parse("   ") == Right(None))
     assert(spec.defaults(4).parse("PT15M") == Right(Some(Duration.ofMinutes(15))))
     assert(spec.defaults(4).parse("quarter of an hour").isLeft)
+
+  test("deriveCodec round-trips a case class wider than the inline budget"):
+    val wide  = Wide(
+      "v1",
+      "v2",
+      "v3",
+      "v4",
+      "v5",
+      "v6",
+      "v7",
+      "v8",
+      "v9",
+      "v10",
+      "v11",
+      "v12",
+      "v13",
+      "v14",
+      "v15",
+      "v16",
+      "v17",
+      "v18",
+      "v19",
+      "v20",
+      "v21",
+      "v22",
+      "v23",
+      "v24",
+      "v25",
+      "v26",
+      "v27",
+      "v28",
+      "v29",
+      "v30",
+      "v31",
+      "v32",
+      "v33",
+      "v34",
+      "v35",
+      "v36",
+      "v37",
+      "v38",
+      "v39",
+      "v40",
+    )
+    val codec = deriveCodec[Wide]
+    assert(codec.decode(codec.encode(wide)) == Right(wide))
+
+  test("derivePretty describes a case class wider than the inline budget"):
+    val wide      = Wide(
+      "v1",
+      "v2",
+      "v3",
+      "v4",
+      "v5",
+      "v6",
+      "v7",
+      "v8",
+      "v9",
+      "v10",
+      "v11",
+      "v12",
+      "v13",
+      "v14",
+      "v15",
+      "v16",
+      "v17",
+      "v18",
+      "v19",
+      "v20",
+      "v21",
+      "v22",
+      "v23",
+      "v24",
+      "v25",
+      "v26",
+      "v27",
+      "v28",
+      "v29",
+      "v30",
+      "v31",
+      "v32",
+      "v33",
+      "v34",
+      "v35",
+      "v36",
+      "v37",
+      "v38",
+      "v39",
+      "v40",
+    )
+    val described = derivePretty[Wide].describe(wide, LastField)
+    assert(described == "f40=\"v40\"")
+
+  /** Keeps only the last field, enough to show every field instance was summoned in order. */
+  private object LastField extends PrettyShape[String]:
+    def atom(text: String): String                                      = text
+    def sequence(name: String, items: Seq[String]): String              = items.mkString
+    def map(name: String, entries: Seq[PrettyEntry[String]]): String    = entries.map(_.value).mkString
+    def product(name: String, fields: Seq[PrettyField[String]]): String =
+      fields.lastOption.map(field => s"${field.name}=${field.value}").getOrElse(name)

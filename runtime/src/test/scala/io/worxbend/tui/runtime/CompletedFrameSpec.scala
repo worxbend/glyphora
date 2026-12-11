@@ -1,6 +1,6 @@
 package io.worxbend.tui.runtime
 
-import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, Rect, Size, Style}
+import io.worxbend.tui.core.{Buffer, Cell, Event, KeyCode, KeyEvent, Rect, Size, Style}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{BufferAssertions, Pilot}
 
@@ -90,6 +90,14 @@ final class CompletedFrameSpec extends AnyFunSuite:
       pilot.pressKey(KeyCode.Char('q'))
       assert(pilot.awaitTermination())
     finally pilot.close()
+
+  test("a cell holding several clusters does not hide the cells after it"):
+    // Buffer.set reserves columns per cluster, so "ab" in one cell takes one column; re-measuring the symbol skipped
+    // column 1 and dropped "c" from the text.
+    val buffer = Buffer(Rect(0, 0, 3, 1))
+    buffer.set(0, 0, Cell("ab", Style.Default))
+    buffer.set(1, 0, Cell("c", Style.Default))
+    assert(CompletedFrame(buffer, buffer.area, 0L).lines == Seq("abc"))
 
   test("a retained frame keeps its own content when a later frame draws something else"):
     // This is the regression test for handing out the composer's reused live buffer instead of a snapshot.

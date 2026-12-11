@@ -1,7 +1,7 @@
 package io.worxbend.tui.macros
 
 import scala.annotation.implicitNotFound
-import scala.compiletime.{constValueTuple, erasedValue, summonInline}
+import scala.compiletime.{constValueTuple, summonAll}
 import scala.deriving.Mirror
 import scala.util.control.NonFatal
 
@@ -279,10 +279,6 @@ object Codec:
   * [[Codec.derived]], which is this derivation again — so a nested case class or an enum field needs no declaration of
   * its own. A field type with neither is a compile error naming the type, never a runtime failure, and nothing here
   * reads a class at runtime: a native image needs no reflection configuration for the derived types.
-  *
-  * The recursion is one inline step per field and per case, which is spent from the *call site's* `-Xmax-inlines`
-  * budget (32 by default). A very wide case class, or a deep nest of them, can run out; the fix is to derive the inner
-  * types into their own `given`s, which resets the budget at each one.
   */
 inline def deriveCodec[A](using mirror: Mirror.Of[A]): Codec[A] =
   inline mirror match
@@ -298,8 +294,10 @@ inline def deriveCodec[A](using mirror: Mirror.Of[A]): Codec[A] =
 private[macros] object CodecDerivation:
 
   /** One codec per element type of the tuple, in order, each summoned at the call site so a given declared there wins.
+    *
+    * `summonAll` is one stdlib macro over the whole tuple, not an inline step per field, so a wide case class does not
+    * spend the caller's `-Xmax-inlines` budget (see `deriveForm`). `productIterator` rather than `toList` for the
+    * two-element-union erasure reason written out on `FormFieldType.ofEnum`.
     */
   inline def codecs[T <: Tuple]: List[Codec[?]] =
-    inline erasedValue[T] match
-      case _: EmptyTuple => Nil
-      case _: (t *: ts)  => summonInline[Codec[t]] :: codecs[ts]
+    summonAll[Tuple.Map[T, Codec]].productIterator.toList.map { case codec: Codec[?] => codec }
