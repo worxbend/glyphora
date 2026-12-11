@@ -181,6 +181,7 @@ final class DiffViewState extends Versioned:
       case _                                                                                           =>
         val rows = DiffRow.layout(patch, options, expanded)
         cache = Some(DiffLayoutCache(patch, options, expanded, rows, DiffRow.widestText(rows)))
+        hunkRows = DiffRow.hunkRows(rows)
         rows
 
 /** The rows a [[DiffViewState]] laid out last, with what they were laid out for and the widest line text among them. */
@@ -228,11 +229,6 @@ final case class DiffView(patch: Patch, options: DiffViewOptions = DiffViewOptio
 
   def render(area: Rect, buffer: Buffer, state: DiffViewState): Unit =
     val laidOut = state.rowsFor(patch, options)
-    state.hunkRows = laidOut.indices.filter { index =>
-      laidOut(index) match
-        case DiffRow.HunkHeader(_) => true
-        case _                     => false
-    }
     state.recordFrame(laidOut.size, math.max(1, area.height))
     state.offset = math.max(0, math.min(state.offset, laidOut.size - 1))
     if !area.isEmpty then
@@ -344,6 +340,14 @@ private[widgets] object DiffRow:
       }
       .maxOption
       .getOrElse(0)
+
+  /** The indices of every hunk header among `rows` — the stops [[DiffViewState.nextHunk]] and its siblings jump to. */
+  def hunkRows(rows: IndexedSeq[DiffRow]): IndexedSeq[Int] =
+    rows.indices.filter { index =>
+      rows(index) match
+        case HunkHeader(_) => true
+        case _             => false
+    }
 
   def layout(patch: Patch, options: DiffViewOptions, expanded: Set[DiffFold]): IndexedSeq[DiffRow] =
     val notice = if patch.approximate then IndexedSeq(Notice(options.approximateNotice)) else IndexedSeq.empty

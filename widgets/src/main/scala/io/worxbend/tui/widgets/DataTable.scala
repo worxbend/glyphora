@@ -473,12 +473,7 @@ final case class DataTable[K](
     state.sort match
       case None                                => filtered
       case Some(ColumnSort(column, direction)) =>
-        val cells   = filtered.map(_.cells.lift(column).getOrElse(""))
-        val ordered = ordering(cells)
-        val sorted  =
-          filtered.sortWith((a, b) =>
-            ordered.lt(a.cells.lift(column).getOrElse(""), b.cells.lift(column).getOrElse(""))
-          )
+        val sorted = sortedByColumn(filtered, column)
         direction match
           case SortDirection.Ascending  => sorted
           case SortDirection.Descending => sorted.reverse
@@ -734,7 +729,8 @@ final case class DataTable[K](
     */
   private def alignmentOf(column: Int): Alignment = alignments.lift(column).getOrElse(Alignment.Left)
 
-  /** Numeric-aware ordering, chosen once for the whole column rather than per comparison.
+  /** `rows` sorted ascending by column `column`, numeric-aware, with the ordering chosen once for the whole column
+    * rather than per comparison.
     *
     * Deciding per pair is not a valid ordering and is not merely untidy: in a column mixing `"9"`, `"10"` and
     * `"2020-01-01"`, `"9" < "10"` numerically while `"10" < "2020-01-01"` and `"2020-01-01" < "9"` textually — a cycle,
@@ -742,10 +738,26 @@ final case class DataTable[K](
     * the render loop, and silently mis-order the rows when it does not. `NaN` is excluded from the numeric case for the
     * same reason: it compares false against everything, breaking transitivity just as badly.
     */
-  private def ordering(cells: Seq[String]): Ordering[String] =
-    val numeric = cells.forall(cell => cell.toDoubleOption.exists(value => !value.isNaN))
-    if numeric then Ordering.by[String, Double](_.toDoubleOption.getOrElse(0.0))
-    else (left, right) => left.compareToIgnoreCase(right)
+  private def sortedByColumn(rows: Seq[KeyedRow[K]], column: Int): Seq[KeyedRow[K]] =
+    // decorate-sort-undecorate: each cell is looked up and parsed once, not twice per comparison
+    val keys    = rows.iterator.map(_.cells.lift(column).getOrElse("")).toArray
+    val order   = numericKeys(keys) match
+      case Some(values) => keys.indices.sortWith((a, b) => java.lang.Double.compare(values(a), values(b)) < 0)
+      case None         => keys.indices.sortWith((a, b) => keys(a).compareToIgnoreCase(keys(b)) < 0)
+    val indexed = rows.toIndexedSeq
+    order.map(indexed)
+
+  /** Every key parsed as a number, or `None` when any key is not one — or is `NaN` — so the column sorts as text. */
+  private def numericKeys(keys: Array[String]): Option[Array[Double]] =
+    val values  = new Array[Double](keys.length)
+    var index   = 0
+    var numeric = true
+    while numeric && index < keys.length do
+      keys(index).toDoubleOption match
+        case Some(value) if !value.isNaN => values(index) = value
+        case _                           => numeric = false
+      index += 1
+    Option.when(numeric)(values)
 
 object DataTable:
 

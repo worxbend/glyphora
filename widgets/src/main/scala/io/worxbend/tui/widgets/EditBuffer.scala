@@ -380,9 +380,13 @@ private[widgets] object WordSpans:
 
   def of(clusters: Vector[String]): Vector[(Int, Int)] =
     val text                 = clusters.mkString
-    val starts               = clusters.scanLeft(0)(_ + _.length)
+    val starts               = clusters.iterator.scanLeft(0)(_ + _.length).toArray
+    // BreakIterator offsets only grow, so one forward cursor answers every lookup in a single pass over `starts`
+    var cursor               = 0
     // a boundary inside a cluster snaps right, so a span never splits a grapheme
-    def at(offset: Int): Int = starts.indexWhere(_ >= offset)
+    def at(offset: Int): Int =
+      while cursor < starts.length && starts(cursor) < offset do cursor += 1
+      cursor
     val iterator             = BreakIterator.getWordInstance(Locale.ROOT)
     iterator.setText(text)
     val spans                = Vector.newBuilder[(Int, Int)]
