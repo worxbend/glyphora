@@ -125,6 +125,26 @@ final class WhichKeyPopupSpec extends AnyFunSuite with PilotFixture:
     pilot.press("esc", "ctrl+q")
     assert(pilot.awaitTermination())
 
+  test("with no prefix pending, redrawing the frame never rebuilds the app's bindings for the popup"):
+    final class CountingApp extends TuiApp:
+      @volatile var bindingsBuilt: Int = 0
+
+      override def bindings: KeyBindings =
+        bindingsBuilt += 1
+        KeyBindings(binding("ctrl+k z", "zen mode")(()), binding("ctrl+q", "quit")(quit()))
+
+      def view(using ReactiveScope, Theme): Element = text("body")
+
+    val backend = HeadlessBackend(Size(44, 9))
+    val app     = CountingApp()
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    val before  = app.bindingsBuilt
+    pilot.resize(40, 8).waitForIdle().resize(44, 9).waitForIdle()
+    assert(app.bindingsBuilt == before, "a frame with nothing pending must not evaluate `bindings`")
+    pilot.press("ctrl+q")
+    assert(pilot.awaitTermination())
+
 /** A pending prefix and a focused text input: a key that continues no sequence is typed, not swallowed. */
 final class PendingPrefixTextInputSpec extends AnyFunSuite with PilotFixture:
 

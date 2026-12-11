@@ -83,6 +83,15 @@ def view(using ReactiveScope, Theme): Element =
   )
 ```
 
+When the choice already lives in a `Signal`, as it does for `select` and `radioGroup`,
+`dropdown(options, selected, state)` takes the signal itself — it reads the index tracked
+and writes a committed option back — so `dropdown(regions, region, regionState)` is the
+same control as the callback form above:
+
+```scala
+dropdown(regions, region, regionState)
+```
+
 Enter, Space or Down opens the list, and so does a click on the row. While it is open,
 Up and Down move the highlight, the wheel moves it too, and Enter or a click on an option
 commits that option through the callback. Escape closes the list and changes nothing — the
@@ -1688,6 +1697,14 @@ of its own to hang it on:
 barChart(load, 3, (_, value) => Option.when(value > limit)(Style.Default.withFg(Color.Red)), false)
 ```
 
+The rest of `BarChartOptions` — gap, fixed scale, number format, styles and glyph set — is
+reached through `barChart(data, options)`; `BarChartOptions()` draws exactly the bare
+`barChart(data)`:
+
+```scala
+barChart(load, BarChartOptions(barGap = 0, showValues = true, valueFormat = n => s"${n}ms"))
+```
+
 Only the bars change colour. The label under a bar and the number beside it keep the
 chart's label and value styles, so they stay readable whatever the bar is doing. The
 override every chart starts with is `BarStyling.NoOverride` — one shared value rather than
@@ -2092,8 +2109,7 @@ individual dates can be drawn differently — appointments, public holidays, tod
 the days of a streak — instead of only the one day the cursor is on:
 
 ```scala
-import io.worxbend.tui.core.Style
-import io.worxbend.tui.widgets.{Calendar, CalendarOptions}
+import io.worxbend.tui.dsl.*
 import java.time.LocalDate
 
 private val busy = Map(
@@ -2101,8 +2117,12 @@ private val busy = Map(
   LocalDate.of(2026, 7, 14) -> Style.Default.underline,
 )
 
-widget(Calendar(2026, 7, Some(14), CalendarOptions(dayStyles = busy)))
+calendar(2026, 7, Some(14), CalendarOptions(dayStyles = busy))
 ```
+
+`calendar(year, month, selected, options)` is the overload that takes the bundle; it
+spells out `selected`, because Scala allows default arguments on only one overload.
+`CalendarOptions()` draws exactly what the three-argument call draws.
 
 The map is keyed by `LocalDate`, not by day-of-month, so one map can be handed to
 several months' grids and each takes only the dates that belong to it. Styles layer

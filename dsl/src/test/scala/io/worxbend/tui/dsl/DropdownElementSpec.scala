@@ -56,6 +56,21 @@ final class DropdownElementSpec extends AnyFunSuite with PilotFixture:
     assert(frame(pilot).contains("ap-south"))
     quitApp(pilot)
 
+  test("the Signal overload commits the chosen option straight into the signal"):
+    val chosen  = Signal(0)
+    val state   = DropdownState()
+    val app     = new TuiApp:
+      def view(using ReactiveScope, Theme): Element = dropdown(regions, chosen, state)
+    val backend = HeadlessBackend(Size(24, 10))
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.pressKey(KeyCode.Enter).waitForIdle()
+    pilot.pressKey(KeyCode.Down).waitForIdle()
+    pilot.pressKey(KeyCode.Enter).waitForIdle()
+    assert(chosen.peek == 1)
+    assert(pilot.screenLines.head.trim == "▸ us-east")
+    quitApp(pilot)
+
   test("opening the list floats it over the content below, which keeps its row instead of moving down"):
     val (_, pilot) = start()
     pilot.pressKey(KeyCode.Enter).waitForIdle()

@@ -1186,7 +1186,9 @@ trait TuiApp:
       if palette.isOpen then Element.layers(FocusPass.suppressFocus(withScreens), palette.element)
       else withScreens
     val withWhichKey =
-      if whichKey then
+      // the tracked read of the pending prefix is the subscription that brings the popup up; the merged bindings —
+      // a user `bindings` call plus its validation — are built only on the frames that can actually show it
+      if whichKey && pendingKeys.signal.get(using scope).isDefined then
         whichKeyPopup(activeBindings, terminalSizeSignal.peek).fold(withPalette)(Element.layers(withPalette, _))
       else withPalette
     toasts.overlay(terminalSizeSignal.peek.width) match

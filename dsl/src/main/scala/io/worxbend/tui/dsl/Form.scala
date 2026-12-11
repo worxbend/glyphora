@@ -120,11 +120,11 @@ object FormState:
     val bindings = spec.defaults.map { field =>
       val fieldSpec = field.spec
       fieldSpec.input match
-        case FieldInput.BoolField            =>
+        case FieldInput.BoolField                                                 =>
           FieldBinding.BoolLike(fieldSpec, Signal(false), checked => field.parse(checked.toString))
-        case FieldInput.SelectField(options) =>
+        case FieldInput.SelectField(options)                                      =>
           FieldBinding.SelectLike(fieldSpec, options, Signal(0), raw => field.parse(raw))
-        case _                               =>
+        case FieldInput.TextField | FieldInput.IntField | FieldInput.DecimalField =>
           FieldBinding.TextLike(fieldSpec, TextInputState(), raw => field.parse(raw))
     }
     new FormState(bindings, spec, validators)
@@ -166,9 +166,12 @@ object Form:
     */
   private def textControl(spec: FieldSpec, state: TextInputState): Element =
     spec.input match
-      case FieldInput.IntField     => Element.numberInput(state)
-      case FieldInput.DecimalField => Element.numberInput(state).decimal
-      case _                       => Element.input(state)
+      case FieldInput.IntField                              => Element.numberInput(state)
+      case FieldInput.DecimalField                          => Element.numberInput(state).decimal
+      case FieldInput.TextField                             => Element.input(state)
+      // `FormState.of` binds these as checkbox and select controls, so no text binding ever carries one; a plain input
+      // is the harmless answer that keeps this match exhaustive rather than throwing on an impossible case
+      case FieldInput.BoolField | _: FieldInput.SelectField => Element.input(state)
 
   def apply[A](state: FormState[A])(using ReactiveScope): Element =
     // display columns, not UTF-16 lengths: a field named with CJK or emoji characters otherwise gets a label column

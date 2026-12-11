@@ -400,11 +400,17 @@ private[dsl] trait ElementFactories:
     * Bars are scaled against the largest value in `data`, so the tallest always reaches the top of the area; the top of
     * each bar uses a partial block glyph for sub-cell precision. `showValues = true` writes each bar's number on the
     * row above it, so a reader gets the magnitude and not only the comparison; a number with no room there, or wider
-    * than its own bar, is left out rather than truncated. See
-    * [[io.worxbend.tui.widgets.BarChartOptions w.BarChartOptions]] for the styling, gap and number-format knobs.
+    * than its own bar, is left out rather than truncated. The overload taking a
+    * [[io.worxbend.tui.widgets.BarChartOptions w.BarChartOptions]] reaches the styling, gap and number-format knobs.
     */
   def barChart(data: Seq[(String, Long)], barWidth: Int = 3, showValues: Boolean = false): WidgetElement =
     WidgetElement(w.BarChart(data, w.BarChartOptions(barWidth = barWidth, showValues = showValues)))
+
+  /** [[barChart(data:Seq*]] with every knob of [[io.worxbend.tui.widgets.BarChartOptions w.BarChartOptions]] in reach —
+    * gap, scale, number format, styles and glyph set. `BarChartOptions()` draws exactly what the bare call draws.
+    */
+  def barChart(data: Seq[(String, Long)], options: w.BarChartOptions): WidgetElement =
+    WidgetElement(w.BarChart(data, options))
 
   /** [[barChart(data:Seq*]] with one bar allowed to look different from the rest.
     *
@@ -514,11 +520,18 @@ private[dsl] trait ElementFactories:
 
   /** A month grid for `month` (1–12) of `year`, weeks starting Monday, with `selected` (a day of the month)
     * highlighted. Needs 20 columns and up to 8 rows; anything smaller clips. See
-    * [[io.worxbend.tui.widgets.Calendar w.Calendar]], and [[io.worxbend.tui.widgets.CalendarOptions CalendarOptions]]
-    * for the header, week-start, locale and styling knobs.
+    * [[io.worxbend.tui.widgets.Calendar w.Calendar]], and the overload taking
+    * [[io.worxbend.tui.widgets.CalendarOptions CalendarOptions]] for the header, week-start, locale and styling knobs.
     */
   def calendar(year: Int, month: Int, selected: Option[Int] = None): WidgetElement =
     WidgetElement(w.Calendar(year, month, selected))
+
+  /** [[calendar(year:Int*]] with the header, week-start, locale, surrounding-day and styling knobs of
+    * [[io.worxbend.tui.widgets.CalendarOptions CalendarOptions]]. `CalendarOptions()` draws exactly what the bare call
+    * draws. Every parameter is spelled out: Scala allows default arguments on only one overload.
+    */
+  def calendar(year: Int, month: Int, selected: Option[Int], options: w.CalendarOptions): WidgetElement =
+    WidgetElement(w.Calendar(year, month, selected, options))
 
   /** A filled pie with a legend: each `(label, value)` gets a sector proportional to its share of the total, so the
     * values are read as parts of a whole and need no normalising. Non-positive values are ignored. The disc corrects
@@ -1225,6 +1238,15 @@ private[dsl] trait ElementFactories:
       onSelect: Int => Unit
   ): DropdownElement =
     DropdownElement(options, selected, state, onSelect, maxVisibleRows)
+
+  /** [[dropdown(options:Seq*]] bound to a caller-owned `Signal`, the way [[select]] and [[radioGroup]] take theirs: the
+    * selected index is read tracked, and a committed option is written straight back. Shows the default eight rows at
+    * most; the overload above takes `maxVisibleRows`, since Scala allows default arguments on only one overload.
+    */
+  def dropdown(options: Seq[String], selected: Signal[Int], state: w.DropdownState)(using
+      ReactiveScope
+  ): DropdownElement =
+    DropdownElement(options, selected.get, state, selected.set)
 
   /** A bordered popup of help text sized to its content — overlay it near what it describes (see [[positioned]]). */
   def tooltip(text: String): WidgetElement =

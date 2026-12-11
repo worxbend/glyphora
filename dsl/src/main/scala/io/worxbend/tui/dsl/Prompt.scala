@@ -175,8 +175,8 @@ object Prompt:
     val steps: Vector[PromptStep[?]] = spec.defaults.toVector.map { field =>
       val name = field.spec.name
       field.spec.input match
-        case FieldInput.BoolField            => ConfirmStep(name, default = false)
-        case FieldInput.SelectField(options) =>
+        case FieldInput.BoolField                                                 => ConfirmStep(name, default = false)
+        case FieldInput.SelectField(options)                                      =>
           ChoiceStep[String, String](
             name,
             options,
@@ -185,7 +185,7 @@ object Prompt:
             _.headOption.toRight(Messages.active.promptNothingToChoose),
             identity,
           )
-        case _                               =>
+        case FieldInput.TextField | FieldInput.IntField | FieldInput.DecimalField =>
           TextStep[String](name, "", raw => field.parse(raw).map(_ => raw), identity)
     }
     var built: Option[A]             = None

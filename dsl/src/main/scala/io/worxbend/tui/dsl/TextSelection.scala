@@ -252,22 +252,33 @@ private[dsl] final class TextSelection:
       if pendingSnap then
         pendingSnap = false
         snapToGranularity()
-      if isVisible then
-        val (lo, hi) = ordered
-        (lo.y to hi.y).foreach { y =>
-          val from = if y == lo.y then lo.x else 0
-          val to   = if y == hi.y then hi.x else size.right - 1
-          (from to to).foreach { x =>
-            val cellAt = Position(area.x + x, area.y + y)
-            if buffer.area.contains(cellAt) then
-              val cell = buffer.get(cellAt)
-              buffer.set(cellAt, cell.copy(style = cell.style.patch(highlight)))
-          }
-        }
+      if isVisible then highlightShown(area, buffer, highlight)
       copyTo.foreach { clipboard =>
         copyTo = None
         text.foreach(clipboard.copy)
       }
+
+  /** Layers `highlight` over the selected cells that are on screen.
+    *
+    * The loops are clamped to `shown`, because the anchor is not: a selection anchored at the top of a long scroll view
+    * and dragged far down would otherwise restyle every row in between, each frame, for cells nobody sees. Runs once
+    * per painted frame, so it walks with plain loops rather than a `Position` and a closure per cell.
+    */
+  private def highlightShown(area: Rect, buffer: Buffer, highlight: Style): Unit =
+    val (lo, hi) = ordered
+    val lastRow  = math.min(hi.y, shown.bottom - 1)
+    var y        = math.max(lo.y, shown.y)
+    while y <= lastRow do
+      val lastColumn = math.min(if y == hi.y then hi.x else size.right - 1, shown.right - 1)
+      var x          = math.max(if y == lo.y then lo.x else 0, shown.x)
+      while x <= lastColumn do
+        val bx = area.x + x
+        val by = area.y + y
+        if buffer.area.contains(bx, by) then
+          val cell = buffer.get(bx, by)
+          buffer.set(bx, by, cell.copy(style = cell.style.patch(highlight)))
+        x += 1
+      y += 1
 
   /** Called once the frame is painted: a selection whose node was not on it is dropped. */
   def afterPaint(): Unit =

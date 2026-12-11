@@ -58,3 +58,21 @@ final class SelectionAnchorSpec extends AnyFunSuite with PilotFixture:
       assert((0 to 3).forall(reversed(pilot, _, 1)), "the highlight moved up with line 03")
       assert(!(0 to 3).exists(reversed(pilot, _, 3)), "and left the row line 05 now occupies")
     }
+
+  test("a selection whose anchor row has scrolled out of view highlights exactly its visible cells"):
+    val state = ScrollViewState()
+    val app   = new TuiApp:
+      override def config: RunnerConfig             = RunnerConfig(mouse = MouseCaptureMode.Buttons)
+      def view(using ReactiveScope, Theme): Element =
+        scrollView(text((0 until 30).map(n => f"line $n%02d").mkString("\n")).length(30), state).followFocus(false)
+    driving(app, Size(16, 6)) { (pilot, backend) =>
+      pilot.drag(Position(2, 1), Position(3, 3)).waitForIdle()
+      pilot.waitUntil("the release copied")(backend.clipboardContents.isDefined)
+      pilot.readOnRenderThread(state.scrollDown(2))
+      pilot.waitForIdle()
+      assert(pilot.screenLines(0).startsWith("line 02"), "the anchor row, line 01, is above the viewport")
+      assert((0 to 6).forall(reversed(pilot, _, 0)), "line 02 lies wholly inside the selection")
+      assert((0 to 3).forall(reversed(pilot, _, 1)), "line 03 is selected up to the head")
+      assert(!(4 to 6).exists(reversed(pilot, _, 1)), "and not past it")
+      assert(!(0 to 6).exists(reversed(pilot, _, 2)), "line 04 is after the selection")
+    }
