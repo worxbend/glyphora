@@ -94,6 +94,10 @@ final class ProgressSpec extends AnyFunSuite with ScalaCheckPropertyChecks:
     assert(Progress.steppedAtRate(500.millis, -1.0, 10) == 0)
     assert(Progress.steppedAtRate(500.millis, Double.NaN, 10) == 0)
 
+  test("stepped stays inside 0 until steps when period times steps passes Long.MaxValue"):
+    // 364 days in nanoseconds times 1000 steps is about 3.1e19, past Long.MaxValue, so a plain multiply wraps negative
+    assert(Progress.stepped(364.days, 365.days, 1000) == 997)
+
   test("steppedAtRate always answers a position inside 0 until steps"):
     forAll(genDuration, Gen.chooseNum(0.01, 1000000.0), genSteps) { (elapsed, perSecond, steps) =>
       val step = Progress.steppedAtRate(elapsed, perSecond, steps)
@@ -112,6 +116,9 @@ final class ProgressSpec extends AnyFunSuite with ScalaCheckPropertyChecks:
     assert(Progress.staggered(0.6, 0.5, 0.0) == 1.0)
     assert(Progress.staggered(0.4, 0.5, 0.0) == 0.0)
     assert(Progress.staggered(0.4, 0.5, -1.0) == 0.0)
+
+  test("staggered reads an infinite softness as the widest ramp, which tracks progress, not as a frozen zero"):
+    assert(math.abs(Progress.staggered(0.5, 0.0, Double.PositiveInfinity) - 0.5) < 1e-6)
 
   test("staggered clamps a delay outside [0, 1]"):
     assert(Progress.staggered(0.5, -3.0, 0.5) == Progress.staggered(0.5, 0.0, 0.5))

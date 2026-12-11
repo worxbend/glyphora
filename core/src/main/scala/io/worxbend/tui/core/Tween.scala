@@ -17,5 +17,6 @@ final case class Tween(
     val progress = Progress.normalized(elapsed, duration)
     from + (to - from) * easing(progress)
 
+  /** Whether the tween has reached `to` at `elapsed`; always true for a non-positive `duration`, as [[at]] reads it. */
   def isDone(elapsed: FiniteDuration): Boolean =
-    elapsed >= duration
+    duration.toNanos <= 0L || elapsed >= duration

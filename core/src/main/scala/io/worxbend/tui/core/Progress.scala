@@ -40,10 +40,11 @@ object Progress:
   def stepped(elapsed: FiniteDuration, period: FiniteDuration, steps: Int): Int =
     if steps <= 0 || period.toNanos <= 0L then 0
     else
-      // fold into one cycle *first*, so the multiplication below stays well inside Long: `withinCycle` is smaller than
-      // `period`, and an animation period times a step count is nanoseconds-scale arithmetic, not epoch-scale
+      // fold into one cycle *first*: `withinCycle` is smaller than `period`, so for any animation-length period the
+      // multiplication stays inside Long; a period of months times many steps does not, and takes the BigInt path
       val withinCycle = math.floorMod(elapsed.toNanos, period.toNanos)
-      (withinCycle * steps / period.toNanos).toInt
+      if withinCycle <= Long.MaxValue / steps then (withinCycle * steps / period.toNanos).toInt
+      else (BigInt(withinCycle) * steps / period.toNanos).toInt
 
   /** Which of `steps` positions a run advancing `perSecond` positions per second is at after `elapsed`, wrapping
     * forever. The rate-flavoured sibling of [[stepped]], for animations configured as "so many cells per second"
@@ -66,12 +67,15 @@ object Progress:
   def staggered(progress: Double, delay: Double, softness: Double): Double =
     val p = unit(progress)
     val d = unit(delay)
-    // a zero softness would divide by zero; the smallest positive step keeps the front hard without breaking it
-    val s = if softness > MinSoftness then softness else MinSoftness
+    // a zero softness would divide by zero; the smallest positive step keeps the front hard without breaking it. An
+    // infinite one would divide Inf by Inf, so it takes the widest finite ramp, whose limit is `p` itself
+    val s =
+      if softness > MaxSoftness then MaxSoftness else if softness > MinSoftness then softness else MinSoftness
     // `p >= 1` short-circuits so float rounding in the ramp can never leave a late cell a hair short of finished
     if p >= 1.0 then 1.0 else unit((p * (1.0 + s) - d) / s)
 
   private val MinSoftness = 1e-9
+  private val MaxSoftness = 1e9
 
   private def unit(value: Double): Double =
     if !(value > 0.0) then 0.0 else if value > 1.0 then 1.0 else value

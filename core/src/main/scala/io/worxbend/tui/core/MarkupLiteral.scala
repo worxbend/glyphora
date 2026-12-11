@@ -186,7 +186,7 @@ object MarkupLiteral:
             )
           case Some(k) =>
             val name = k.dropRight(1)
-            HoleKeys.get(name) match
+            HoleKeys.get(name.toLowerCase(java.util.Locale.ROOT)) match
               case None       =>
                 Left(
                   s"'$name=' cannot take an interpolated value: only link=, fg= and bg= can, and anywhere else " +
@@ -250,7 +250,8 @@ object MarkupLiteral:
       words match
         case Nil        => Left("'on' must be followed by a background colour, as in [red on blue]")
         case first :: _ =>
-          StyleSyntax.colour(words, "on") match
+          // `ansi(n)` is markup's own spelling, unknown to StyleSyntax, so it gets a second look as a single word
+          StyleSyntax.colour(words, "on").orElse(parseColor(first).map(_ -> words.tail)) match
             case Right((color, after)) => attributes(after).map(Attribute.Literal(Style.bg(color)) :: _)
             case Left(_)               => Left(s"'$first' is not a style: expected $Vocabulary")
   end MarkupParser

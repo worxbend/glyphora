@@ -122,6 +122,12 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     val link    = errorsOf("""import io.worxbend.tui.core.markup; val n = 3; markup"[link=$n]x[/]"""")
     assert(link.contains("String"), link)
 
+  test("an interpolated tag key ignores case, as every other tag word does"):
+    val accent = Color.Red
+    assert(markup"[FG=$accent]x[/]".lines.head.spans.head.style == Style.fg(Color.Red))
+    val url    = "https://x.y"
+    assert(markup"[Link=$url]x[/]".lines.head.spans.head.style == Style.Default.withLink(url))
+
   test("an interpolated value anywhere else inside a tag is a compile error"):
     val message = errorsOf("""import io.worxbend.tui.core.markup; val s = "bold"; markup"[$s]x[/]"""")
     assert(message.contains("interpolated value is text"), message)
@@ -149,6 +155,7 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     assert(only(markup"[Bright Red]x[/]") == Style.fg(Color.BrightRed))
     assert(only(markup"[red ON blue]x[/]") == Style.of(Color.Red, Color.Blue))
     assert(only(markup"[on bright blue]x[/]") == Style.bg(Color.BrightBlue))
+    assert(only(markup"[red on ansi(208)]x[/]") == Style.of(Color.Red, Color.Indexed(208)))
     assert(only(markup"[LIGHT grey]x[/]") == Style.fg(Color.White))
     assert(only(markup"[fg=red bg=#000]x[/]") == Style.of(Color.Red, Color.Rgb(0, 0, 0)))
     assert(only(markup"[link=https://x.y]x[/]") == Style.Default.withLink("https://x.y"))

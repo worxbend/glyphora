@@ -41,6 +41,10 @@ final class MotionSpec extends AnyFunSuite:
     assert(negative < Duration.Zero)
     assert(Tween(2.0, 9.0, negative).at(0.nanos) == 9.0)
 
+  test("a non-positive tween duration is done at any elapsed, matching at"):
+    assert(Tween(0.0, 1.0, Duration.Zero).isDone(1.millis - 2.millis))
+    assert(Tween(0.0, 1.0, 5.seconds - 10.seconds).isDone(10.seconds - 20.seconds))
+
   test("a positive tween duration still eases across the interval"):
     val tween = Tween(0.0, 10.0, 1.second, Easing.Linear)
     assert(tween.at(0.nanos) == 0.0)
