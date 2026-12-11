@@ -1,7 +1,7 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{KeyCode, Size}
-import io.worxbend.tui.runtime.Async
+import io.worxbend.tui.core.{Buffer, KeyCode, Rect, Size}
+import io.worxbend.tui.runtime.{Async, Frame}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.ManualClock
 
@@ -29,6 +29,38 @@ final class SplashAndEffectsSpec extends AnyFunSuite with PilotFixture:
     val player = SplashPlayer(Some(SplashScreen(text("INTRO"), Effect.fadeIn(50.millis))), () => 0L)
     assert(player.isActive)
     player.skip()
+    assert(!player.isActive)
+
+  private def renderedAt(player: SplashPlayer): Unit =
+    player.render(Frame(Rect(0, 0, 5, 1), Buffer(Rect(0, 0, 5, 1))))
+
+  test("a splash is not advanced before its first render, even from a clock that reads zero"):
+    val player =
+      SplashPlayer(Some(SplashScreen(text("I"), Effect.fadeIn(500.millis), minimumDuration = 100.millis)), () => 0L)
+    assert(!player.advance())
+    assert(player.isActive)
+
+  test("an effect longer than the minimum duration ends the splash exactly when the effect does"):
+    var nanos  = 0L
+    val player =
+      SplashPlayer(Some(SplashScreen(text("I"), Effect.fadeIn(500.millis), minimumDuration = 100.millis)), () => nanos)
+    renderedAt(player)
+    nanos = 499.millis.toNanos
+    assert(!player.advance())
+    nanos = 500.millis.toNanos
+    assert(player.advance())
+    assert(!player.isActive)
+    assert(!player.advance())
+
+  test("a minimum duration longer than the effect ends the splash exactly when the minimum does"):
+    var nanos  = 0L
+    val player =
+      SplashPlayer(Some(SplashScreen(text("I"), Effect.fadeIn(500.millis), minimumDuration = 800.millis)), () => nanos)
+    renderedAt(player)
+    nanos = 799.millis.toNanos
+    assert(!player.advance())
+    nanos = 800.millis.toNanos
+    assert(player.advance())
     assert(!player.isActive)
 
   /** The stack times effects off the clock it is handed, so this pins the drop boundary exactly rather than sleeping

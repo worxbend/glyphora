@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Buffer, Rect, Size, Style}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.BufferAssertions
 
@@ -31,8 +31,27 @@ final class SnapshotSpec extends AnyFunSuite with PilotFixture:
     // Three CJK ideographs are six columns; four of them do not fit in a seven-column area, and half a glyph must not
     // be drawn either.
     val buffer = Snapshot.render(Size(7, 1))(text("世界地図"))
-    assert(BufferAssertions.trimmedLines(buffer).head.length <= 4)
-    assert(BufferAssertions.trimmedLines(buffer).head.startsWith("世界地"))
+    assert(BufferAssertions.line(buffer, 0) == "世界地 ")
+    assert(buffer.get(6, 0).symbol == " ")
+    assert(!buffer.isContinuation(6, 0))
+
+  test("wide graphemes that exactly fill the area are drawn whole"):
+    val buffer = Snapshot.render(Size(6, 1))(text("世界地図"))
+    assert(BufferAssertions.line(buffer, 0) == "世界地")
+
+  test("renderInto draws at the area's offset, branches on its size and leaves the rest of the buffer alone"):
+    val buffer     = Buffer(Rect(0, 0, 20, 3))
+    (0 until 3).foreach(y => buffer.setString(0, y, "x" * 20, Style.Default))
+    val view: View = responsive(size => text(if size.width < 15 then "narrow" else "wide"))
+    Snapshot.renderInto(buffer, Rect(5, 1, 10, 1), Theme.Dark, None)(view)
+    assert(BufferAssertions.line(buffer, 0) == "x" * 20)
+    // Only the cells either side of `area` and the text drawn are pinned: a text leaf does not clear the rest of its
+    // own area, and that is the widget's business rather than renderInto's.
+    val row        = BufferAssertions.line(buffer, 1)
+    assert(row.take(5) == "xxxxx")
+    assert(row.slice(5, 11) == "narrow")
+    assert(row.drop(15) == "xxxxx")
+    assert(BufferAssertions.line(buffer, 2) == "x" * 20)
 
   test("an empty area renders nothing rather than failing"):
     val buffer = Snapshot.render(Size(0, 0))(text("invisible"))

@@ -73,6 +73,13 @@ final class ConsoleSpec extends AnyFunSuite:
     assert(!Console.isNonInteractive(Map("CI" -> "false"), terminal = true))
     assert(!Console.isNonInteractive(Map.empty, terminal = true))
 
+  test("a write to output that can no longer be written throws rather than reporting success"):
+    // PrintStream swallows the IOException behind an error flag; a closed pipe must still reach the caller.
+    val closedPipe = new java.io.OutputStream:
+      override def write(byte: Int): Unit = throw java.io.IOException("Broken pipe")
+    val stream     = java.io.PrintStream(closedPipe, false, java.nio.charset.StandardCharsets.UTF_8)
+    assertThrows[java.io.UncheckedIOException](Console.writeTo(stream, "frame\n"))
+
   test("a raw widget renders at the size it is given"):
     val widget: Widget = (area: Rect, buffer: Buffer) => buffer.setString(area.x, area.y, "raw", Style.Default)
     assert(Console.renderWidget(widget, Size(6, 2), ColorDepth.NoColor) == "raw\n")

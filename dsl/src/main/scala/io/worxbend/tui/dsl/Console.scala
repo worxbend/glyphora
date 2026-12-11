@@ -5,7 +5,7 @@ import io.worxbend.tui.runtime.ReactiveScope
 import io.worxbend.tui.terminal.{ColorDepth, FrameEncoder, StandardOutput}
 import io.worxbend.tui.widgets.Paragraph
 
-import java.io.{FileDescriptor, FileOutputStream, PrintStream}
+import java.io.{FileDescriptor, FileOutputStream, IOException, PrintStream, UncheckedIOException}
 import java.nio.charset.StandardCharsets.UTF_8
 
 /** Print mode: render any view, widget or [[Text]] *once* to standard output as styled text, with no runner, no event
@@ -138,18 +138,27 @@ object Console:
   def isNonInteractive(env: Map[String, String] = sys.env, terminal: Boolean = StandardOutput.isTerminal): Boolean =
     !terminal || env.get("CI").exists(value => value.nonEmpty && value != "0" && !value.equalsIgnoreCase("false"))
 
+  // One process-lifetime descriptor wrapper: closing it would close stdout; allocating one per frame leaks parents.
+  private lazy val descriptorOut: PrintStream = PrintStream(FileOutputStream(FileDescriptor.out), false, UTF_8)
+
   /** Writes `text` to standard output as UTF-8 and flushes — the sink every `print` here and every no-TTY run uses.
     *
     * Writes to the process's standard output *descriptor*, not to whatever `System.out` currently is: a `TuiApp` run
     * may have redirected `System.out` into its stdio capture, and a frame printed into the capture would never reach
     * the file or pipe it was meant for.
+    *
+    * Throws `java.io.UncheckedIOException` when the output can no longer be written — a closed pipe (`mytool | head
+    * -1`), a full disk. `PrintStream` would otherwise swallow the failure, and every later write would vanish while
+    * reporting success.
     */
-  // One process-lifetime descriptor wrapper: closing it would close stdout; allocating one per frame leaks parents.
-  private lazy val descriptorOut: PrintStream = PrintStream(FileOutputStream(FileDescriptor.out), false, UTF_8)
+  def write(text: String): Unit = writeTo(descriptorOut, text)
 
-  def write(text: String): Unit = descriptorOut.synchronized {
-    descriptorOut.print(text)
-    descriptorOut.flush()
+  /** The body of [[write]], over any stream so a test can hand it one that fails. */
+  private[dsl] def writeTo(stream: PrintStream, text: String): Unit = stream.synchronized {
+    stream.print(text)
+    stream.flush()
+    if stream.checkError() then
+      throw UncheckedIOException("standard output is no longer writable", IOException("PrintStream error flag set"))
   }
 
   /** The largest `COLUMNS`/`LINES` believed. The environment is untrusted, and a frame is allocated from these: an

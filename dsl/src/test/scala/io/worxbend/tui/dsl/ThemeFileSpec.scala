@@ -110,3 +110,20 @@ final class ThemeFileSpec extends AnyFunSuite:
 
   test("adaptive = false with a light. key is reported on the adaptive line"):
     assert(Theme.parse("name = x\nadaptive = false\nlight.accent = red").left.map(_.line) == Left(2))
+
+  test("Theme.auto written out and read back is Theme.auto"):
+    assert(Theme.parse(Theme.render(Theme.auto)) == Right(Theme.auto))
+
+  test("an adaptive theme carries its builders through both variants when it round-trips"):
+    val brand = Theme.auto.withAccent(Style.fg(Color.Red)).withName("brand")
+    val read  = Theme.parse(Theme.render(brand))
+    assert(read == Right(brand))
+    assert(read.map(_.resolve(ColorScheme.Light).accent) == Right(Style.fg(Color.Red)))
+
+  test("adaptive = true with only a dark. key parses to an adaptive theme whose dark variant has that key"):
+    val parsed = Theme.parse("name = x\nadaptive = true\ndark.accent = red")
+    assert(parsed.map(_.isAuto) == Right(true))
+    assert(parsed.map(_.resolve(ColorScheme.Dark).accent) == Right(Style.fg(Color.Red)))
+
+  test("a bad colour in a light. key is reported on its own line"):
+    assert(Theme.parse("name = x\nadaptive = true\nlight.accent = #zz").left.map(_.line) == Left(3))
