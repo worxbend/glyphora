@@ -167,3 +167,20 @@ final class PromptFormSpec extends AnyFunSuite with PilotFixture:
     given PromptSession = Prompt.answers(Seq("hunter2"), _ => ())
     assert(Prompt.password("Token") == Some("hunter2"))
     assert(summon[PromptSession].transcript == Seq("? Token ********"))
+
+  test("a plain form sent back by its validator records each field once, with the answers that passed"):
+    val spec    = deriveForm[Config]
+    val check   = spec.field(_.port).validate(port => port > 0 && port < 65536, "not a port")
+    val input   = Iterator("api", "70000", "yes", "443", "no")
+    val session = PromptSession.plain(() => input.nextOption(), _ => ())
+    assert(Prompt.formOf(spec, check)(using session) == Some(Config("api", 443, tls = false)))
+    assert(session.transcript.size == 3, session.transcript)
+    assert(session.transcript.last.contains("no"), session.transcript)
+
+  test("a plain form cancelled after a validator rejection records the answers before the cancel once"):
+    val spec    = deriveForm[Config]
+    val check   = spec.field(_.port).validate(port => port > 0 && port < 65536, "not a port")
+    val input   = Iterator("api", "70000", "yes")
+    val session = PromptSession.plain(() => input.nextOption(), _ => ())
+    assert(Prompt.formOf(spec, check)(using session).isEmpty)
+    assert(session.transcript.size == 2, session.transcript)

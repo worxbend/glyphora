@@ -550,10 +550,8 @@ final case class LogConsoleElement(
 
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     scroll.map { state =>
-      keys {
-        case KeyEvent(KeyCode.Home, _) => state.scrollToTop()
-        case KeyEvent(KeyCode.End, _)  => state.followTail()
-      }.orElse(scrollKeys(rows => state.scrollUp(rows), rows => state.scrollDown(rows)))
+      scrollKeys(rows => state.scrollUp(rows), rows => state.scrollDown(rows))
+        .orElse(scrollJumpKeys(() => state.scrollToTop(), () => state.followTail()))
     }
 
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
@@ -779,11 +777,11 @@ final case class DiffViewElement(
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     Some(
       keys {
-        case KeyEvent(KeyCode.Char('n') | KeyCode.Char(']'), _) => state.nextHunk()
-        case KeyEvent(KeyCode.Char('p') | KeyCode.Char('['), _) => state.previousHunk()
-        case KeyEvent(KeyCode.Enter, mods) if mods.isEmpty      => val _ = state.expandFirstVisible()
-        case KeyEvent(KeyCode.Left, mods) if mods.isEmpty       => state.scrollLeft()
-        case KeyEvent(KeyCode.Right, mods) if mods.isEmpty      => state.scrollRight()
+        case event @ KeyEvent(KeyCode.Char('n') | KeyCode.Char(']'), _) if isPlainTyping(event) => state.nextHunk()
+        case event @ KeyEvent(KeyCode.Char('p') | KeyCode.Char('['), _) if isPlainTyping(event) => state.previousHunk()
+        case KeyEvent(KeyCode.Enter, mods) if mods.isEmpty => val _ = state.expandFirstVisible()
+        case KeyEvent(KeyCode.Left, mods) if mods.isEmpty  => state.scrollLeft()
+        case KeyEvent(KeyCode.Right, mods) if mods.isEmpty => state.scrollRight()
       }.orElse(scrollKeys(rows => state.scrollUp(rows), rows => state.scrollDown(rows)))
         .orElse(scrollJumpKeys(() => state.first(), () => state.last()))
     )

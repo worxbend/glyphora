@@ -57,7 +57,9 @@ object AnimatedValue:
 
   given int: AnimatedValue[Int] with
     def toDouble(value: Int): Double    = value.toDouble
-    def fromDouble(sample: Double): Int = math.round(sample).toInt
+    // an overshooting easing (BackOut, ElasticOut) can sample past Int range; saturate rather than let Long.toInt wrap
+    def fromDouble(sample: Double): Int =
+      math.max(Int.MinValue.toLong, math.min(Int.MaxValue.toLong, math.round(sample))).toInt
 
 /** The motions in flight, per render loop, and the clock each loop samples them against.
   *

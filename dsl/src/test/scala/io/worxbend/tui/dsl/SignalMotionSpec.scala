@@ -42,6 +42,11 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
     pilot.interrupt()
     val _       = pilot.awaitTermination()
 
+  test("an Int sample past Int range saturates at the bound instead of wrapping to the other sign"):
+    val int = summon[AnimatedValue[Int]]
+    assert(int.fromDouble(Int.MaxValue.toDouble * 1.1) == Int.MaxValue)
+    assert(int.fromDouble(Int.MinValue.toDouble * 1.1) == Int.MinValue)
+
   /** Runs `bindings` under a 100 ms manual tick whose every tick paints (a tick counter is on screen), so each
     * `advanceClock` waits for the very frame the tick produced — a motion that wrongly kept running cannot slip past
     * the assertion the way it could behind a frame that never comes.

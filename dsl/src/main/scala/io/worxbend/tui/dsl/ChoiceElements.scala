@@ -176,35 +176,38 @@ final case class DropdownElement(
     if !state.open then openingKey(event)
     else
       event match
-        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) =>
+        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) =>
           state.highlighted.filter(options.indices.contains).foreach(onSelect)
           state.close()
           true
-        case KeyEvent(KeyCode.Escape, _)                    =>
+        case KeyEvent(KeyCode.Escape, _)                                            =>
           state.close()
           true
-        case KeyEvent(KeyCode.Down, mods) if mods.isEmpty   =>
+        case KeyEvent(KeyCode.Down, mods) if mods.isEmpty                           =>
           state.selectNext(options)
           true
-        case KeyEvent(KeyCode.Up, mods) if mods.isEmpty     =>
+        case KeyEvent(KeyCode.Up, mods) if mods.isEmpty                             =>
           state.selectPrevious(options)
           true
         // closed, and deliberately *not* consumed: focus traversal still happens, so the list never stays floating
         // over a control that has the keyboard
-        case KeyEvent(KeyCode.Tab, _)                       =>
+        case KeyEvent(KeyCode.Tab, _)                                               =>
           state.close()
           false
-        case _                                              => false
+        case _                                                                      => false
 
   /** Anything else is left alone while closed, so Tab still reaches focus traversal and an app binding still sees its
     * own keys — a closed dropdown is a label, and should behave like one.
     */
   private def openingKey(event: KeyEvent): Boolean =
     event match
-      case KeyEvent(KeyCode.Enter | KeyCode.Char(' ') | KeyCode.Down, _) if options.nonEmpty =>
+      case KeyEvent(KeyCode.Down, mods) if mods.isEmpty && options.nonEmpty                           =>
         state.openAt(selected)
         true
-      case _                                                                                 => false
+      case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) && options.nonEmpty =>
+        state.openAt(selected)
+        true
+      case _                                                                                          => false
 
   /** The row's own mouse behaviour. A press on the row opens the list; while the list shows, the scrim is what the
     * router finds under the pointer everywhere but on the list, so a press here only ever means "open".
@@ -619,25 +622,29 @@ final case class RangeSliderElement(
   type Self = RangeSliderElement
 
   /** The caller-owned state this node paints, watched for writes made between frames. */
-  override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
-  override def debugName: String                                             = "rangeSlider"
-  def widget: Widget                                                         =
+  override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
+  override def debugName: String                                         = "rangeSlider"
+  def widget: Widget                                                     =
     val slider = w.RangeSlider(props.style, props.style.bold, props.style.bold, focusStyled(props).bold)
     (area, buffer) => slider.render(area, buffer, state)
-  private[dsl] def withProps(props: ElementProps): RangeSliderElement        = copy(props = props)
-  private[dsl] override def claim: SizeClaim                                 = SizeClaim.OneRow
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
-    Some { event =>
-      val shifted = event.modifiers.hasAny(KeyModifiers.Shift)
-      event.code match
-        case KeyCode.Tab if shifted => state.focusPrevious()
-        case KeyCode.Tab            => state.focusNext()
-        case KeyCode.Left           => changed(state.step(-1))
-        case KeyCode.Right          => changed(state.step(1))
-        case KeyCode.Home           => changed(state.toMin())
-        case KeyCode.End            => changed(state.toMax())
-        case _                      => false
-    }
+  private[dsl] def withProps(props: ElementProps): RangeSliderElement    = copy(props = props)
+  private[dsl] override def claim: SizeClaim                             = SizeClaim.OneRow
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
+    Some(thumbHandoff.orElse(unmodified(thumbMoves)))
+
+  /** Tab and Shift+Tab pass the keyboard between the thumbs, and decline at the ends so focus traversal moves on. */
+  private def thumbHandoff: BuiltinKeyHandler = event =>
+    event.code match
+      case KeyCode.Tab if event.modifiers.hasAny(KeyModifiers.Shift) => state.focusPrevious()
+      case KeyCode.Tab                                               => state.focusNext()
+      case _                                                         => false
+
+  private def thumbMoves: BuiltinKeyHandler                                  = keys {
+    case KeyEvent(KeyCode.Left, _)  => val _ = changed(state.step(-1))
+    case KeyEvent(KeyCode.Right, _) => val _ = changed(state.step(1))
+    case KeyEvent(KeyCode.Home, _)  => val _ = changed(state.toMin())
+    case KeyEvent(KeyCode.End, _)   => val _ = changed(state.toMax())
+  }
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some { (event, area) =>
       event.kind match
@@ -698,8 +705,8 @@ final case class ColorPickerElement(
       (mode, state.field, event.code) match
         case (w.ColorPickerMode.Rgb, _, KeyCode.Tab) if shifted => state.focusPreviousField()
         case (w.ColorPickerMode.Rgb, _, KeyCode.Tab)            => state.focusNextField()
-        case (_, w.ColorPickerField.Grid, code)                 => gridKey(code)
-        case (_, w.ColorPickerField.Channel(_), code)           => fieldKey(code, event.modifiers)
+        case (_, w.ColorPickerField.Grid, code)                 => event.modifiers.isEmpty && gridKey(code)
+        case (_, w.ColorPickerField.Channel(_), code)           => event.modifiers.isEmpty && fieldKey(code)
     }
 
   private def gridKey(code: KeyCode): Boolean = code match
@@ -713,13 +720,13 @@ final case class ColorPickerElement(
         case w.ColorPickerMode.Rgb     => consumed(chooseRgb())
     case _                                 => false
 
-  private def fieldKey(code: KeyCode, mods: KeyModifiers): Boolean = code match
-    case KeyCode.Char(digit) if digit >= '0' && digit <= '9' && mods.isEmpty => consumed(state.typeDigit(digit - '0'))
-    case KeyCode.Backspace                                                   => consumed(state.deleteDigit())
-    case KeyCode.Up                                                          => consumed(state.stepChannel(1))
-    case KeyCode.Down                                                        => consumed(state.stepChannel(-1))
-    case KeyCode.Enter                                                       => consumed(chooseRgb())
-    case _                                                                   => false
+  private def fieldKey(code: KeyCode): Boolean = code match
+    case KeyCode.Char(digit) if digit >= '0' && digit <= '9' => consumed(state.typeDigit(digit - '0'))
+    case KeyCode.Backspace                                   => consumed(state.deleteDigit())
+    case KeyCode.Up                                          => consumed(state.stepChannel(1))
+    case KeyCode.Down                                        => consumed(state.stepChannel(-1))
+    case KeyCode.Enter                                       => consumed(chooseRgb())
+    case _                                                   => false
 
   private def chooseRgb(): Unit = state.chooseRgb().foreach(onSelect)
 

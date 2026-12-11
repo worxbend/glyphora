@@ -91,21 +91,32 @@ private[dsl] object PromptRun:
       (if step.masked then plain.readSecret.fold(plain.read())(_()) else plain.read()) match
         case None      =>
           plain.write("\n")
-          session.record(PromptStep.summaryText(step.label, PromptStep.Cancelled))
           cancelled = true
         case Some(raw) =>
           if plain.echoInput then plain.write((if step.masked then "" else raw) + "\n")
           step.answer(raw) match
             case Some(message) => plain.write(s"  $message\n")
             case None          =>
-              session.record(step.summary)
               index += 1
               if index == steps.size then
                 check().foreach { (back, message) =>
                   plain.write(s"  $message\n")
                   index = back
                 }
-    if cancelled then PromptOutcome.Cancelled else PromptOutcome.Answered
+    // recorded once the run ends, as the terminal shape does: a check that sends the user back re-asks steps, and
+    // recording each answer as it came would put the re-asked ones in the transcript twice
+    val outcome   = if cancelled then PromptOutcome.Cancelled else PromptOutcome.Answered
+    transcript(steps, outcome, index).foreach(session.record)
+    outcome
+
+  /** The lines a run leaves behind: every answer, or the answers before the cancelled step `at` plus its cancel line.
+    */
+  def transcript(steps: Vector[PromptStep[?]], outcome: PromptOutcome, at: Int): Seq[String] =
+    outcome match
+      case PromptOutcome.Answered  => steps.map(_.summary)
+      case PromptOutcome.Cancelled =>
+        steps.take(at).map(_.summary) ++
+          steps.lift(at).map(step => PromptStep.summaryText(step.label, PromptStep.Cancelled))
 
 /** How a prompt ended: every step answered, or the user cancelled. */
 private[dsl] enum PromptOutcome:
@@ -153,12 +164,7 @@ private final class PromptApp(
   private def completed: Boolean = finished.peek.contains(PromptOutcome.Answered)
 
   /** The lines the run leaves behind: every answer, or the answers before a cancelled step plus its cancel line. */
-  def summaries: Seq[String] =
-    if completed then steps.map(_.summary)
-    else
-      val at = index.peek
-      steps.take(at).map(_.summary) ++
-        steps.lift(at).map(step => PromptStep.summaryText(step.label, PromptStep.Cancelled))
+  def summaries: Seq[String] = PromptRun.transcript(steps, outcome, index.peek)
 
   def view(using ReactiveScope, Theme): Element =
     val at   = index.get
