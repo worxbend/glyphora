@@ -65,8 +65,9 @@ object Effect:
     * underneath stays the same, a step evaluated on an earlier frame is reused rather than evaluated again. A whole run
     * over unchanging content then evaluates `effect` at most once per step, `PatternLevels + 1` times in all, however
     * many frames it spans; a frame whose content differs from the last one (compared cell by cell) starts the cache
-    * afresh. The cache holds one area's worth of cells per step reached, is dropped when the run ends, and makes the
-    * returned effect render-thread-only: share the *description* across views, not one running value.
+    * afresh. The cache holds one area's worth of cells per step reached and is dropped when the run ends. It is kept
+    * per thread, so one returned value can be shared by runners on different render threads; views on the same thread
+    * that share one value stay correct but evaluate afresh whenever they alternate frames.
     *
     * The duration is `effect`'s; an endless `effect` has no run to spread over the area, so it plays unpatterned.
     */
@@ -300,7 +301,7 @@ object Effect:
   /** Waits `pause` before `effect` starts (the effect is held at progress zero during the wait). */
   def delay(pause: FiniteDuration, effect: Effect): Effect =
     new Effect:
-      def duration: Duration                                                 = effect.duration + pause
+      def duration: Duration                                                 = saturatingPlus(effect.duration, pause)
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         if elapsed >= pause then effect.process(elapsed - pause, buffer, area)
         else effect.process(Duration.Zero, buffer, area)
@@ -438,21 +439,20 @@ object Effect:
       )
     )
 
-/** The running form of [[Effect.patterned]], with its per-step evaluation cache. Render-thread-only. */
+/** The running form of [[Effect.patterned]], with its per-step evaluation cache kept per thread: each render thread
+  * that runs one shared value gets its own [[PatternCache]], so two runners can never read each other's steps.
+  */
 private final class PatternedEffect(pattern: Pattern, effect: Effect, total: FiniteDuration) extends Effect:
 
-  // the frame and area the cached steps were evaluated over, and each evaluated step's cells (row-major over `area`),
-  // indexed by step: `levelOf` keeps every step in `0..PatternLevels`. The stored `Some`s are read back as they are, so
-  // a lookup allocates nothing
-  private var cachedFrame: Option[Buffer]           = None
-  private var cachedArea: Rect                      = Rect(0, 0, 0, 0)
-  private val evaluated: Array[Option[Array[Cell]]] = Array.fill(Effect.PatternLevels + 1)(None)
+  private val caches: ThreadLocal[PatternCache] = ThreadLocal.withInitial(() => PatternCache())
 
   def duration: Duration = total
 
   def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
+    // one lookup per frame, not per cell
+    val cache        = caches.get()
     val progress     = Progress.normalized(elapsed, total)
-    val rendered     = framedOver(buffer, area)
+    val rendered     = cache.framedOver(buffer, area)
     lazy val scratch = Buffer(buffer.area)
     // right to left, so a wide grapheme is written after the continuation column it then reclaims; the pattern reads
     // only positions, never the buffer, so the writes cannot change a later cell's step
@@ -461,38 +461,17 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
       var x = area.right - 1
       while x >= area.x do
         val level = levelOf(pattern(progress, x, y, area))
-        val cells = evaluated(level) match
+        val cells = cache.evaluated(level) match
           case Some(known) => known
           case None        =>
             val fresh = evaluate(level, rendered, scratch, area)
-            evaluated(level) = Some(fresh)
+            cache.evaluated(level) = Some(fresh)
             fresh
         buffer.set(x, y, cells((y - area.y) * area.width + (x - area.x)))
         x -= 1
       y -= 1
     // a finished run will not ask again; the cells are an area's worth per step, so do not keep them around
-    if elapsed >= total then
-      forgetSteps()
-      cachedFrame = None
-
-  /** The cached frame the steps are evaluated over, re-snapshotting `buffer` (and dropping every evaluated step) only
-    * when the area moved or the content changed: comparing first means an unchanged frame allocates no snapshot.
-    */
-  private def framedOver(buffer: Buffer, area: Rect): Buffer =
-    cachedFrame match
-      case Some(cached) if area == cachedArea && cached == buffer => cached
-      case _                                                      =>
-        forgetSteps()
-        val fresh = buffer.snapshot
-        cachedFrame = Some(fresh)
-        cachedArea = area
-        fresh
-
-  private def forgetSteps(): Unit =
-    var level = 0
-    while level < evaluated.length do
-      evaluated(level) = None
-      level += 1
+    if elapsed >= total then cache.forget()
 
   /** A cell's pattern progress as its step in `0..PatternLevels`. A user [[Pattern]] is only documented to answer in
     * `[0, 1]`, so anything outside is clamped (and `NaN` counts as not started): an unclamped step would cost an
@@ -511,3 +490,38 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
     val cells = new Array[Cell](area.area)
     area.foreachPosition((x, y) => cells((y - area.y) * area.width + (x - area.x)) = scratch.get(x, y))
     cells
+
+/** One thread's [[PatternedEffect]] cache: the frame and area the cached steps were evaluated over, and each evaluated
+  * step's cells (row-major over that area), indexed by step in `0..PatternLevels`. The stored `Some`s are read back as
+  * they are, so a lookup allocates nothing. Touched only by the thread that owns it, so it needs no lock.
+  */
+private final class PatternCache:
+
+  private var cachedFrame: Option[Buffer] = None
+  private var cachedArea: Rect            = Rect(0, 0, 0, 0)
+
+  val evaluated: Array[Option[Array[Cell]]] = Array.fill(Effect.PatternLevels + 1)(None)
+
+  /** The cached frame the steps are evaluated over, re-snapshotting `buffer` (and dropping every evaluated step) only
+    * when the area moved or the content changed: comparing first means an unchanged frame allocates no snapshot.
+    */
+  def framedOver(buffer: Buffer, area: Rect): Buffer =
+    cachedFrame match
+      case Some(cached) if area == cachedArea && cached == buffer => cached
+      case _                                                      =>
+        forgetSteps()
+        val fresh = buffer.snapshot
+        cachedFrame = Some(fresh)
+        cachedArea = area
+        fresh
+
+  /** Drops the frame and every evaluated step, for a finished run. */
+  def forget(): Unit =
+    forgetSteps()
+    cachedFrame = None
+
+  private def forgetSteps(): Unit =
+    var level = 0
+    while level < evaluated.length do
+      evaluated(level) = None
+      level += 1

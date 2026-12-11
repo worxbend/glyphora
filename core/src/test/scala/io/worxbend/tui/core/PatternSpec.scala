@@ -134,3 +134,51 @@ final class PatternSpec extends AnyFunSuite:
     // the trailing cells have not started dissolving, so they must show the *new* content, not a cached copy
     assert(second.get(8, 0).symbol == "I")
     assert(second.get(0, 0).isBlank)
+
+  test("one patterned value shared by two render threads keeps each thread's cached steps to its own frame"):
+    // thread A pauses inside its first evaluation while thread B runs a whole frame over a different area and content;
+    // a cache shared between them would hand A one of B's steps, sized and filled for B's frame
+    val entered        = java.util.concurrent.CountDownLatch(1)
+    val release        = java.util.concurrent.CountDownLatch(1)
+    val pausingA       = new Effect:
+      def duration: Duration                                                 = 1.second
+      def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
+        if Thread.currentThread.getName == "pattern-a" && entered.getCount > 0 then
+          entered.countDown()
+          release.await()
+    val split: Pattern = (_, x, _, _) => if x % 2 == 0 then 0.0 else 1.0
+    val fx             = Effect.patterned(split)(pausingA)
+    val bufferA        = Buffer(Rect(0, 0, 2, 1))
+    bufferA.setString(0, 0, "ab", Style.Default)
+    val threadA        = Thread(() => fx.process(500.millis, bufferA, bufferA.area), "pattern-a")
+    threadA.start()
+    entered.await()
+    val bufferB        = Buffer(Rect(0, 0, 3, 1))
+    bufferB.setString(0, 0, "XYZ", Style.Default)
+    fx.process(500.millis, bufferB, bufferB.area)
+    release.countDown()
+    threadA.join()
+    assert(bufferA.get(0, 0).symbol == "a")
+    assert(bufferA.get(1, 0).symbol == "b")
+    assert(bufferB.get(0, 0).symbol == "X")
+
+  test("every pattern reads positions relative to its area, so shifting the area shifts the pattern with it"):
+    val shifted = Rect(10, 4, 9, 5)
+    val pairs   = Seq(
+      Pattern.diagonal()                   -> Pattern.diagonal(),
+      Pattern.sweep(MotionDirection.Right) -> Pattern.sweep(MotionDirection.Right),
+      Pattern.sweep(MotionDirection.Left)  -> Pattern.sweep(MotionDirection.Left),
+      Pattern.sweep(MotionDirection.Up)    -> Pattern.sweep(MotionDirection.Up),
+      Pattern.sweep(MotionDirection.Down)  -> Pattern.sweep(MotionDirection.Down),
+      Pattern.checker(2)                   -> Pattern.checker(2),
+      Pattern.wave(1.0)                    -> Pattern.wave(1.0),
+      Pattern.radial(Position(4, 2))       -> Pattern.radial(Position(14, 6)),
+    )
+    for (atOrigin, atShift) <- pairs; t <- Seq(0.25, 0.5, 0.75) do
+      area.foreachPosition: (x, y) =>
+        assert(atShift(t, x + 10, y + 4, shifted) == atOrigin(t, x, y, area), s"$atOrigin at $t ($x,$y)")
+
+  test("radial with a centre outside the area leads from the nearest edge and still finishes every cell"):
+    val radial = Pattern.radial(Position(-5, 2))
+    assert(radial(0.5, 0, 2, area) > radial(0.5, 8, 2, area))
+    area.foreachPosition((x, y) => assert(radial(1.0, x, y, area) == 1.0))

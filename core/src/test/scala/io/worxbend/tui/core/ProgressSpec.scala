@@ -99,3 +99,21 @@ final class ProgressSpec extends AnyFunSuite with ScalaCheckPropertyChecks:
       val step = Progress.steppedAtRate(elapsed, perSecond, steps)
       assert(step >= 0 && step < steps)
     }
+
+  // ---------------------------------------------------------------- staggered
+
+  test("staggered reads NaN as zero and never answers NaN"):
+    assert(Progress.staggered(Double.NaN, 0.0, 0.3) == 0.0)
+    assert(Progress.staggered(0.5, Double.NaN, 0.3) == Progress.staggered(0.5, 0.0, 0.3))
+    val softNaN = Progress.staggered(0.5, 0.5, Double.NaN)
+    assert(softNaN >= 0.0 && softNaN <= 1.0)
+
+  test("staggered gives a hard front for a zero or negative softness instead of dividing by zero"):
+    assert(Progress.staggered(0.6, 0.5, 0.0) == 1.0)
+    assert(Progress.staggered(0.4, 0.5, 0.0) == 0.0)
+    assert(Progress.staggered(0.4, 0.5, -1.0) == 0.0)
+
+  test("staggered clamps a delay outside [0, 1]"):
+    assert(Progress.staggered(0.5, -3.0, 0.5) == Progress.staggered(0.5, 0.0, 0.5))
+    assert(Progress.staggered(0.5, 7.0, 0.5) == Progress.staggered(0.5, 1.0, 0.5))
+    assert(Progress.staggered(1.0, 7.0, 0.5) == 1.0)

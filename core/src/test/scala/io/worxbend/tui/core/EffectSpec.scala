@@ -228,3 +228,8 @@ final class EffectSpec extends AnyFunSuite:
     val buffer = filledBuffer()
     effect.process(span + 1.nano, buffer, buffer.area)
     assert(buffer.get(0, 0).style.fg.contains(Color.White))
+
+  test("a delay that pushes a long effect past what a FiniteDuration can hold saturates instead of throwing"):
+    val effect = Effect.delay((100 * 365).days, Effect.fadeIn((200 * 365).days))
+    assert(effect.duration == Duration.Inf)
+    assert(!effect.isDone(1.second))
