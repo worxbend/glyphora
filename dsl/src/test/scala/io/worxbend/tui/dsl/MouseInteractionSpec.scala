@@ -363,3 +363,27 @@ final class MouseInteractionSpec extends AnyFunSuite with PilotFixture:
       )
     )
     val _ = pilot.waitForIdle()
+
+  test("a right click on a slider leaves its value alone and keeps bubbling"):
+    // the knob must not move, or a context menu over a slider could never open
+    val value       = Signal(50)
+    var rightClicks = 0
+    val pilot       = startApp(
+      column(slider(value), text("x")).onMouseEvent { event =>
+        if event.button == MouseButton.Right && event.kind == MouseEventKind.Down then
+          rightClicks += 1
+          true
+        else false
+      }
+    )
+    pilot.clickWith(3, 0, MouseButton.Right).waitForIdle()
+    assert(value.peek == 50)
+    assert(rightClicks == 1)
+    quitApp(pilot)
+
+  test("a middle click on a range slider moves neither thumb"):
+    val state = io.worxbend.tui.widgets.RangeSliderState(io.worxbend.tui.widgets.SliderRange.Percent, 40, 60)
+    val pilot = startApp(column(rangeSlider(state), text("x")))
+    pilot.clickWith(1, 0, MouseButton.Middle).waitForIdle()
+    assert((state.low, state.high) == (40, 60))
+    quitApp(pilot)

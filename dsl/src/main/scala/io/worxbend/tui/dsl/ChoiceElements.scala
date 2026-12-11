@@ -6,6 +6,7 @@ import io.worxbend.tui.core.{
   KeyCode,
   KeyEvent,
   KeyModifiers,
+  MouseButton,
   MouseEvent,
   MouseEventKind,
   Rect,
@@ -354,12 +355,12 @@ final case class SliderElement(
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some { (event, area) =>
       event.kind match
-        case MouseEventKind.Down | MouseEventKind.Drag =>
+        case MouseEventKind.Down | MouseEventKind.Drag if event.button == MouseButton.Left =>
           if area.width > SliderChromeWidth then
             val position = event.position.x.toLong - area.x.toLong - SliderTrackInset
             onChange(range.valueAt(position, area.width - SliderChromeWidth))
           true
-        case _                                         => false
+        case _                                                                             => false
     }
   def widget: Widget = w.Slider(value, range, props.style, focusStyled(props).bold)
   private[dsl] def withProps(props: ElementProps): SliderElement             = copy(props = props)
@@ -473,7 +474,7 @@ final case class ConfirmDialogElement(
   /** Only a press on a painted button activates it. Borders, messages and the surrounding page are not buttons. */
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some { (event, area) =>
-      if event.kind != MouseEventKind.Down then false
+      if event.kind != MouseEventKind.Down || event.button != MouseButton.Left then false
       else
         dialogWidget.buttonAt(event.position, area).exists { index =>
           onSelect(index)
@@ -562,12 +563,12 @@ final case class DatePickerElement(
     Some { (event, area) =>
       val hit = w.DatePicker().dateAt(area, event.position.x, event.position.y, state)
       (event.kind, hit) match
-        case (MouseEventKind.Down, Some(date)) =>
+        case (MouseEventKind.Down, Some(date)) if event.button == MouseButton.Left =>
           state.cursor = date
           state.select()
           onSelect(date)
           true
-        case _                                 => false
+        case _                                                                     => false
     }
 
   /** The grid a [[io.worxbend.tui.widgets.Calendar Calendar]] draws with both headers: seven two-column days with
@@ -647,13 +648,14 @@ final case class RangeSliderElement(
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some { (event, area) =>
       event.kind match
-        case MouseEventKind.Down | MouseEventKind.Drag if area.width > ChromeWidth =>
+        case MouseEventKind.Down | MouseEventKind.Drag
+            if event.button == MouseButton.Left && area.width > ChromeWidth =>
           val value = state.range.valueAt(event.position.x.toLong - area.x.toLong - 1, area.width - ChromeWidth)
           if event.kind == MouseEventKind.Down then
             val nearerHigh = math.abs(value.toLong - state.high) < math.abs(value.toLong - state.low)
             if nearerHigh then state.focusNext() else state.focusPrevious()
           changed(state.moveTo(value.toLong))
-        case _                                                                     => false
+        case _ => false
     }
 
   private def changed(move: => Unit): Boolean =

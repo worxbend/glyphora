@@ -152,6 +152,8 @@ private[dsl] final class TextSelection:
     moved = false
     dragging = true
     copyTo = None
+    // another node's cells: left in place, a content-invalidating node would read them as a change and retire this
+    grid = Vector.empty
 
   /** Moves the head to screen position `to`, clamped into the part of the anchored node on screen. A pointer still on
     * the cell it pressed moves nothing, so the release of a double click keeps the word it selected.

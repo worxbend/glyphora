@@ -51,6 +51,22 @@ final class ConfirmDialogSpec extends AnyFunSuite with PilotFixture:
     }
     assert(seen.toList == List("press:1", "press:1"))
 
+  test("a right press on a button neither selects nor presses it, so it keeps bubbling"):
+    val seen                                    = mutable.ListBuffer.empty[String]
+    val element                                 = confirmElement(0)(seen += _)
+    val area                                    = io.worxbend.tui.core.Rect(0, 0, 30, 8)
+    val lines                                   = trimmedLines(rendered(element.widget, area.width, area.height))
+    val row                                     = lines.indexWhere(_.contains("[ OK ]"))
+    val at                                      = io.worxbend.tui.core.Position(lines(row).indexOf("OK"), row)
+    def pressWith(button: MouseButton): Boolean =
+      element.builtinMouseHandler.exists(handle =>
+        handle(MouseEvent(at, MouseEventKind.Down, KeyModifiers.None, button), area)
+      )
+    assert(!pressWith(MouseButton.Right))
+    assert(seen.isEmpty)
+    assert(pressWith(MouseButton.Left))
+    assert(seen.toList == List("select:0", "press:0"))
+
   test("Escape cancels without pressing anything"):
     val seen = mutable.ListBuffer.empty[String]
     confirmElement(0)(seen += _).builtinKeyHandler.foreach(handle => assert(handle(Key.Escape)))

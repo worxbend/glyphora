@@ -33,12 +33,11 @@ final class AmbientTickSpec extends AnyFunSuite with PilotFixture:
     pilot.waitUntil("the spinner frame to change", 3.seconds)(pilot.screenText != first)
     quitApp(pilot)
 
-  /** The other half of the bargain: a frame with nothing animated on it must not leave a ticker running. The app is
-    * driven into an animated state and back out of it, and the assertion is on the backend's draw count: the "idle"
-    * text reads the same whether or not anything repaints it, so only a counter catches a ticker that kept asking for
-    * frames.
+  /** The other half of the bargain, end to end: an app driven out of its animated state paints the still frame. That
+    * the ticker then stands down is pinned without wall-clock waits in `AmbientTickerSpec`, which drives
+    * `AmbientTicker.retarget` directly.
     */
-  test("an app whose frame stops animating stops ticking"):
+  test("an app whose frame stops animating paints its still frame"):
     val backend = HeadlessBackend(Size(20, 3))
     val busy    = Signal(true)
     val app     = new TuiApp:
@@ -52,20 +51,13 @@ final class AmbientTickSpec extends AnyFunSuite with PilotFixture:
     pilot.waitForIdle()
     pilot.pressKey(KeyCode.Char('s')).waitForIdle()
     assert(pilot.screenText.contains("idle"))
-    // a ticker still running would keep asking for frames; several of its own intervals of silence is the honest
-    // proof that it stood down
-    val settled = backend.drawCount
-    Thread.sleep(300)
-    assert(
-      backend.drawCount == settled,
-      s"redraws kept coming after the frame stopped animating: $settled -> ${backend.drawCount}",
-    )
     quitApp(pilot)
 
-  /** An app that *did* configure a tick rate must be driven by the runner exactly as before — the ambient ticker stays
-    * out of the way entirely, and `onTick` keeps being the thing a configured tick rate delivers.
+  /** An app that *did* configure a tick rate must be driven by the runner exactly as before, with `onTick` the thing a
+    * configured tick rate delivers. That the ambient path then arms nothing of its own is pinned in
+    * `AmbientTickerSpec`.
     */
-  test("a configured tick rate still drives onTick, and the ambient path does not double up"):
+  test("a configured tick rate still drives onTick"):
     val backend = HeadlessBackend(Size(20, 3))
     var ticks   = 0
     val app     = new TuiApp:
@@ -76,14 +68,6 @@ final class AmbientTickSpec extends AnyFunSuite with PilotFixture:
     val pilot   = startPilot(backend) { app.runWith(backend) }
     pilot.waitForIdle()
     pilot.waitUntil("onTick to be driven by the configured rate", 3.seconds)(ticks > 3)
-    // at a 10 ms rate, 100 ms of wall-clock time is due exactly ten ticks; a second stream from the ambient path
-    // would roughly double that, so the growth over the window is bounded well below double
-    val before  = ticks
-    Thread.sleep(100)
-    assert(
-      ticks - before < 20,
-      s"the ambient path double-ticked: $before -> $ticks over 100 ms at a 10 ms rate",
-    )
     quitApp(pilot)
 
   /** `onTick` is documented as needing a `config.tickRate`. The ambient ticker deliberately does not call it, so an app

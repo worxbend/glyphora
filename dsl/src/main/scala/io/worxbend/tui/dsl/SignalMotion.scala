@@ -116,6 +116,9 @@ private[dsl] object SignalMotion:
       apply: Double => Unit,
   ): Cancelable =
     if duration <= Duration.Zero || from == to then
+      // still replaces the motion in flight, or its next sample would overwrite `to`; a lookup, not `loop`, so a call
+      // outside any run allocates no Loop
+      Option(loops.get(RenderThread.capture())).foreach(_.motions.remove(signal))
       apply(to)
       () => ()
     else

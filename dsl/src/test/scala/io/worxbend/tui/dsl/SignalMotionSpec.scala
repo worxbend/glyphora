@@ -3,11 +3,11 @@ package io.worxbend.tui.dsl
 import io.worxbend.tui.core.Size
 import io.worxbend.tui.runtime.Signal
 import io.worxbend.tui.terminal.HeadlessBackend
-import io.worxbend.tui.testsupport.ManualClock
+import io.worxbend.tui.testsupport.{ManualClock, Pilot}
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{Duration, DurationInt}
 
 /** `signal.animateTo(target, duration, easing)` moves a `Signal[Double]` or `Signal[Int]` along a `Tween` on the ticks
   * the run already has. Driven by a `ManualClock` through a configured tick rate, so every sample is an exact moment on
@@ -41,6 +41,59 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines.head.trim == "100.00")
     pilot.interrupt()
     val _       = pilot.awaitTermination()
+
+  /** Runs `bindings` under a 100 ms manual tick whose every tick paints (a tick counter is on screen), so each
+    * `advanceClock` waits for the very frame the tick produced — a motion that wrongly kept running cannot slip past
+    * the assertion the way it could behind a frame that never comes.
+    */
+  private def withTickingApp(value: Signal[Double])(keys: => KeyBindings)(body: (Pilot, ManualClock) => Unit): Unit =
+    val backend = HeadlessBackend(Size(20, 3))
+    val clock   = ManualClock()
+    val ticks   = Signal(0)
+    val app     = new TuiApp:
+      override def config: RunnerConfig             = RunnerConfig(tickRate = Some(100.millis))
+      override def bindings: KeyBindings            = keys
+      override def onTick(): Unit                   = ticks.set(ticks.peek + 1)
+      def view(using ReactiveScope, Theme): Element = text(f"${value.get}%.2f ${ticks.get}")
+    val pilot   = startPilot(backend)(app.runWith(backend, clock.reading))
+    pilot.waitForIdle()
+    body(pilot, clock)
+    pilot.interrupt()
+    val _       = pilot.awaitTermination()
+
+  private def shown(pilot: Pilot): String = pilot.screenLines.head.trim.takeWhile(_ != ' ')
+
+  test("an immediate animateTo replaces the motion in flight, so the old tween cannot overwrite it"):
+    val value = Signal(0.0)
+    withTickingApp(value)(
+      KeyBindings(
+        binding("a", "animate") { val _ = value.animateTo(1.0, 600.millis, Easing.Linear) },
+        binding("z", "snap") { val _ = value.animateTo(0.0, Duration.Zero, Easing.Linear) },
+      )
+    ) { (pilot, clock) =>
+      pilot.press("a").waitForIdle()
+      pilot.advanceClock(clock, 100.millis)
+      pilot.press("z").waitForIdle()
+      assert(shown(pilot) == "0.00")
+      pilot.advanceClock(clock, 600.millis)
+      assert(shown(pilot) == "0.00")
+    }
+
+  test("animateTo the current value stops the motion in flight where it stands"):
+    val value = Signal(0.0)
+    withTickingApp(value)(
+      KeyBindings(
+        binding("a", "animate") { val _ = value.animateTo(1.0, 400.millis, Easing.Linear) },
+        binding("h", "hold") { val _ = value.animateTo(value.peek, 400.millis, Easing.Linear) },
+      )
+    ) { (pilot, clock) =>
+      pilot.press("a").waitForIdle()
+      pilot.advanceClock(clock, 100.millis)
+      assert(shown(pilot) == "0.25")
+      pilot.press("h").waitForIdle()
+      pilot.advanceClock(clock, 400.millis)
+      assert(shown(pilot) == "0.25")
+    }
 
   test("an Int signal rounds each sample and lands exactly on its target"):
     val backend = HeadlessBackend(Size(20, 3))

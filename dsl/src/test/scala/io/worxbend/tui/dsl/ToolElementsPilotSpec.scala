@@ -63,6 +63,16 @@ final class ToolElementsPilotSpec extends AnyFunSuite with PilotFixture:
     assert(chosen.contains(LocalDate.of(2026, 7, 15)))
     quitApp(pilot)
 
+  test("datePicker: a right click on a day neither moves the cursor nor chooses it"):
+    val state  = DatePickerState(LocalDate.of(2026, 7, 14), () => LocalDate.of(2026, 10, 19))
+    var chosen = Option.empty[LocalDate]
+    val pilot  = startApp(datePicker(state, date => chosen = Some(date)))
+    // the 15th sits at x = 6, y = 4 (see the min/max test above)
+    pilot.clickWith(6, 4, MouseButton.Right).waitForIdle()
+    assert(state.cursor == LocalDate.of(2026, 7, 14))
+    assert(chosen.isEmpty)
+    quitApp(pilot)
+
   test("timePicker: 23:59 plus a minute wraps to 00:00"):
     val state = TimePickerState(LocalTime.of(23, 59), withSeconds = false)
     val pilot = startApp(timePicker(state))

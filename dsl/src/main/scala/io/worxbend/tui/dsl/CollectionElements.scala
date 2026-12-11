@@ -154,19 +154,19 @@ final case class MenuElement(
 
   private def handleMouse(event: MouseEvent, area: Rect): Boolean =
     event.kind match
-      case MouseEventKind.ScrollUp   =>
+      case MouseEventKind.ScrollUp                                 =>
         state.selectPrevious(items)
         true
-      case MouseEventKind.ScrollDown =>
+      case MouseEventKind.ScrollDown                               =>
         state.selectNext(items)
         true
-      case MouseEventKind.Down       =>
+      case MouseEventKind.Down if event.button == MouseButton.Left =>
         val row = event.position.y - (area.y + MenuBorderRows) + state.offset
         if row >= 0 && row < items.size && items(row).selectable then
           state.selected = Some(row)
           onSelect(row)
         true
-      case _                         => false
+      case _                                                       => false
 
 /** A multi-select list: Up/Down move the cursor, Space toggles membership of the cursor row; the wheel moves the cursor
   * on hover, as it does over a `list`.

@@ -41,6 +41,24 @@ final class KeyboardSelectionSpec extends AnyFunSuite with PilotFixture:
       assert(backend.clipboardContents.contains("hello world\ns"), backend.clipboardContents)
     }
 
+  test("Shift+Right on a focused log while a text node holds a selection selects the log's first cell at once"):
+    // the earlier selection's cell snapshot must not make the log's first frame look like a content change
+    val state   = io.worxbend.tui.widgets.LogState()
+    Seq("alpha", "beta").foreach(state.append)
+    val app     = new TuiApp:
+      override def config: RunnerConfig             = RunnerConfig(mouse = MouseCaptureMode.Buttons)
+      def view(using ReactiveScope, Theme): Element =
+        column(text("hello world").length(1), log(state).focusable.key("log").length(2), text("").fill)
+    val backend = HeadlessBackend(Size(16, 4))
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.drag(io.worxbend.tui.core.Position(0, 0), io.worxbend.tui.core.Position(4, 0)).waitForIdle()
+    pilot.waitUntil("copied")(backend.clipboardContents.contains("hello"))
+    pilot.press("tab").waitForIdle()
+    pilot.press("shift+right").waitForIdle()
+    assert(pilot.cellAt(0, 1).style.modifiers.hasAny(Modifiers.Reverse))
+    pilot.interrupt()
+    val _       = pilot.awaitTermination()
+
 /** A drag-selection that runs past the edge of a `scrollView` scrolls it, so the selection can reach rows below. */
 final class SelectionAutoScrollSpec extends AnyFunSuite with PilotFixture:
 

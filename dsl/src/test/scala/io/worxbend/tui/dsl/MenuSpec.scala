@@ -54,3 +54,12 @@ final class MenuSpec extends AnyFunSuite with PilotFixture:
     pilot.click(3, 3).waitForIdle() // y=3 is the separator row
     assert(chosen == -1)
     quitApp(pilot)
+
+  test("a right click on a menu row neither selects nor fires it"):
+    var chosen = -1
+    val state  = MenuState()
+    val pilot  = startApp(menu(items, state)(chosen = _))
+    pilot.clickWith(3, 2, MouseButton.Right).waitForIdle()
+    assert(state.selected != Some(1))
+    assert(chosen == -1)
+    quitApp(pilot)
