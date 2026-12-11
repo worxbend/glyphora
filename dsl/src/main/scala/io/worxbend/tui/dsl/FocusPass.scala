@@ -64,18 +64,171 @@ private[dsl] object FocusPass:
       onTargetPath: (InputTarget, List[Int]) => Unit = (_, _) => (),
       onTargetNode: (InputTarget, Element) => Unit = (_, _) => (),
   ): Element =
-    var counter        = 0
-    var pointerCounter = 0
-    var nodeCounter    = 0
+    val sinks = FocusPassSinks(onBoundsDemand, onMotionDemand, onCueDemand, onFocusPath, onTargetPath, onTargetNode)
+    FocusWalk(tracker, focusStyle, disabledStyle, theme, bounds, gestures, fullBounds, sinks).run(root)
+
+  /** The theme's component styles for `element`'s role: its `.variant(...)`, else the role its node type declares. */
+  private def componentOf(element: Element, theme: Theme): StateStyles =
+    element.props.variant.orElse(element.componentRole).fold(StateStyles.Empty)(theme.component)
+
+  /** Where [[decorate]] reports what it learned on the way down; each callback is described there. */
+  private final case class FocusPassSinks(
+      onBoundsDemand: () => Unit,
+      onMotionDemand: () => Unit,
+      onCueDemand: () => Unit,
+      onFocusPath: Option[Vector[Int]] => Unit,
+      onTargetPath: (InputTarget, List[Int]) => Unit,
+      onTargetNode: (InputTarget, Element) => Unit,
+  )
+
+  /** One [[decorate]] walk. Owns the walk's numbering and trails; built, run once and dropped on the calling (render)
+    * thread, so its mutable state is never shared.
+    */
+  private final class FocusWalk(
+      tracker: FocusTracker,
+      focusStyle: Style,
+      disabledStyle: Style,
+      theme: Theme,
+      bounds: Option[NodeBounds],
+      gestures: Option[PointerGestures],
+      fullBounds: Boolean,
+      sinks: FocusPassSinks,
+  ):
+    private var counter        = 0
+    private var pointerCounter = 0
+    private var nodeCounter    = 0
     // child positions from the root down to the node being transformed, innermost first, and the trail that led to the
     // focused node — the path key routing follows instead of searching the tree for it
-    var trail          = List.empty[Int]
-    var focusedTrail   = Option.empty[Vector[Int]]
+    private var trail          = List.empty[Int]
+    private var focusedTrail   = Option.empty[Vector[Int]]
     // the scroll views enclosing the node being transformed, innermost first, each gathering the visibility request it
     // will act on before it paints — the focused descendant's, or the first `.ensureVisible` mark's
-    var revealing      = List.empty[PendingReveal]
+    private var revealing      = List.empty[PendingReveal]
 
-    def themed(
+    def run(root: Element): Element =
+      val decorated = transform(
+        root,
+        ancestorInert = false,
+        ancestorDisabled = false,
+        inherited = Style.Default,
+        ancestorUnselectable = false,
+        ancestorAware = false,
+      )
+      sinks.onFocusPath(focusedTrail)
+      decorated
+
+    private def transform(
+        built: Element,
+        ancestorInert: Boolean,
+        ancestorDisabled: Boolean,
+        inherited: Style,
+        ancestorUnselectable: Boolean,
+        ancestorAware: Boolean,
+    ): Element =
+      val element      = resolved(built)
+      val cascade      = cascadeOf(element, inherited)
+      val inert        = ancestorInert || element.props.inert
+      // a node that reads where its subtree painted — the click-outside backdrop — needs every node under it recorded
+      val aware        = ancestorAware || (element match
+        case _: BoundsAwareElement => true
+        case _                     => false)
+      // `.selectable(false)` opts the whole subtree out of text selection
+      val unselectable = ancestorUnselectable || element.props.selectable.contains(false)
+      val disabled     = ancestorDisabled || element.props.disabled
+      val path         = trail
+      val nodeId       = nodeCounter
+      nodeCounter += 1
+      val states       = componentOf(element, theme)
+      signalDemands(element, states)
+      val current      = inputWrapped(element, built, inert, disabled, states, inherited)
+      markVisible(element, inert, nodeId)
+      val children     = transformChildren(element, current, inert, disabled, cascade, unselectable, aware)
+      recordWrapped(element, current, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
+        .withChildren(children)
+
+    /** A node a themed factory built against the ambient default theme takes this frame's theme instead; a `withStyle`
+      * scope is marked applied, because the cascade it asks for happens right here, on the way down.
+      */
+    private def resolved(built: Element): Element =
+      LateBinding.resolve(built, theme) match
+        case scope: StyleScopeElement => scope.copy(applied = true)
+        case other                    => other
+
+    private def cascadeOf(element: Element, inherited: Style): Style =
+      element match
+        case scope: StyleScopeElement => inherited.patch(element.props.style).patch(scope.cascade)
+        case _                        => inherited.patch(element.props.style)
+
+    private def signalDemands(element: Element, states: StateStyles): Unit =
+      if bounds.isEmpty then
+        element match
+          case _: BoundsAwareElement => sinks.onBoundsDemand()
+          case _                     => ()
+      // a hover cue, a pressed cue or a pointer shape asked for by name needs all-motion tracking; a theme component
+      // with a hovered or pressed style asks for the same as an explicit `.hoverStyle`/`.pressedStyle` does
+      val hoverCue = element.props.hoverStyle.isDefined || states.hovered != Style.Default
+      val pressCue = element.props.pressedStyle.isDefined || states.pressed != Style.Default
+      // a pressed cue asks too: once the button comes back up the control returns to hovered or plain, and only
+      // motion reports say which
+      if hoverCue || pressCue || element.props.pointerShape.isDefined then sinks.onMotionDemand()
+      // a hover or pressed cue is what makes a change of hovered/pressed target change the next frame
+      if hoverCue || pressCue then sinks.onCueDemand()
+
+    /** The themed node, wrapped as a focus target, a pointer target, or not at all. */
+    private def inputWrapped(
+        element: Element,
+        built: Element,
+        inert: Boolean,
+        disabled: Boolean,
+        states: StateStyles,
+        inherited: Style,
+    ): Element =
+      if inert then themed(element, focused = false, disabled, None, states, inherited)
+      else if element.props.focusable && !disabled then focusWrapped(element, built, disabled, states, inherited)
+      // a node that only asks for a pointer shape is a pointer target too: the shape is resolved by hit-testing, so a
+      // `link` with no handler still has to record where it painted. A disabled control is one as well — it is out of
+      // the tab order, but a press on it must land on it (and do nothing) rather than on whatever is drawn beneath.
+      else if element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
+        element.builtinMouseHandler.isDefined || element.pointerShape.isDefined
+      then pointerWrapped(element, built, disabled, states, inherited)
+      else themed(element, focused = false, disabled, None, states, inherited)
+
+    private def focusWrapped(
+        element: Element,
+        built: Element,
+        disabled: Boolean,
+        states: StateStyles,
+        inherited: Style,
+    ): Element =
+      val index  = counter
+      counter += 1
+      val target = InputTarget.Focus(index)
+      if index == tracker.focusedIndex then
+        focusedTrail = Some(trail.reverse.toVector)
+        revealing.foreach(_.focus(RevealProbe.focusId(index)))
+      sinks.onTargetPath(target, trail)
+      sinks.onTargetNode(target, built)
+      TrackedElement(
+        themed(element, focused = index == tracker.focusedIndex, disabled, Some(target), states, inherited),
+        index,
+        tracker,
+      )
+
+    private def pointerWrapped(
+        element: Element,
+        built: Element,
+        disabled: Boolean,
+        states: StateStyles,
+        inherited: Style,
+    ): Element =
+      val id     = pointerCounter
+      pointerCounter += 1
+      val target = InputTarget.Pointer(id)
+      sinks.onTargetPath(target, trail)
+      if !disabled then sinks.onTargetNode(target, built)
+      PointerElement(themed(element, focused = false, disabled, Some(target), states, inherited), id, tracker)
+
+    private def themed(
         element: Element,
         focused: Boolean,
         disabled: Boolean,
@@ -100,90 +253,33 @@ private[dsl] object FocusPass:
         )
       )
 
-    def transform(
-        built: Element,
-        ancestorInert: Boolean,
-        ancestorDisabled: Boolean,
-        inherited: Style,
-        ancestorUnselectable: Boolean = false,
-        ancestorAware: Boolean = false,
-    ): Element =
-      // a node a themed factory built against the ambient default theme takes this frame's theme instead; a `withStyle`
-      // scope is marked applied, because the cascade it asks for happens right here, on the way down
-      val element      = LateBinding.resolve(built, theme) match
-        case scope: StyleScopeElement => scope.copy(applied = true)
-        case other                    => other
-      val cascade      = element match
-        case scope: StyleScopeElement => inherited.patch(element.props.style).patch(scope.cascade)
-        case _                        => inherited.patch(element.props.style)
-      val inert        = ancestorInert || element.props.inert
-      // a node that reads where its subtree painted — the click-outside backdrop — needs every node under it recorded
-      val aware        = ancestorAware || (element match
-        case _: BoundsAwareElement => true
-        case _                     => false)
-      // `.selectable(false)` opts the whole subtree out of text selection
-      val unselectable = ancestorUnselectable || element.props.selectable.contains(false)
-      val disabled     = ancestorDisabled || element.props.disabled
-      val nodeId       = nodeCounter
-      nodeCounter += 1
-      if bounds.isEmpty then
-        element match
-          case _: BoundsAwareElement => onBoundsDemand()
-          case _                     => ()
-      // a hover cue, a pressed cue or a pointer shape asked for by name needs all-motion tracking; a theme component
-      // with a hovered or pressed style asks for the same as an explicit `.hoverStyle`/`.pressedStyle` does
-      val states       = componentOf(element, theme)
-      val hoverCue     = element.props.hoverStyle.isDefined || states.hovered != Style.Default
-      val pressCue     = element.props.pressedStyle.isDefined || states.pressed != Style.Default
-      // a pressed cue asks too: once the button comes back up the control returns to hovered or plain, and only
-      // motion reports say which
-      if hoverCue || pressCue || element.props.pointerShape.isDefined then onMotionDemand()
-      // a hover or pressed cue is what makes a change of hovered/pressed target change the next frame
-      if hoverCue || pressCue then onCueDemand()
-      val current      =
-        if inert then themed(element, focused = false, disabled, None, states, inherited)
-        else if element.props.focusable && !disabled then
-          val index  = counter
-          counter += 1
-          val target = Some(InputTarget.Focus(index))
-          if index == tracker.focusedIndex then
-            focusedTrail = Some(trail.reverse.toVector)
-            revealing.foreach(_.focus(RevealProbe.focusId(index)))
-          onTargetPath(InputTarget.Focus(index), trail)
-          onTargetNode(InputTarget.Focus(index), built)
-          TrackedElement(
-            themed(element, focused = index == tracker.focusedIndex, disabled, target, states, inherited),
-            index,
-            tracker,
-          )
-        // a node that only asks for a pointer shape is a pointer target too: the shape is resolved by hit-testing, so a
-        // `link` with no handler still has to record where it painted. A disabled control is one as well — it is out of
-        // the tab order, but a press on it must land on it (and do nothing) rather than on whatever is drawn beneath.
-        else if element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
-          element.builtinMouseHandler.isDefined || element.pointerShape.isDefined
-        then
-          val id = pointerCounter
-          pointerCounter += 1
-          onTargetPath(InputTarget.Pointer(id), trail)
-          if !disabled then onTargetNode(InputTarget.Pointer(id), built)
-          PointerElement(
-            themed(element, focused = false, disabled, Some(InputTarget.Pointer(id)), states, inherited),
-            id,
-            tracker,
-          )
-        else themed(element, focused = false, disabled, None, states, inherited)
+    /** Hands an `.ensureVisible` mark to the enclosing scroll views, before the node's own view starts gathering. */
+    private def markVisible(element: Element, inert: Boolean, nodeId: Int): Unit =
       if element.props.ensureVisible && !inert then
         val id = RevealProbe.visibleId(element.props.focusKey.getOrElse(nodeId.toString))
         revealing.foreach(_.visible(id))
-      val enclosing    = revealing
-      val gathering    = element match
+
+    /** Transforms `current`'s children with the trail and the gathering scroll views kept in step, then restores both
+      * and hands a scroll view the reveal its subtree asked for. Inert trees still paint, including deferred portals:
+      * they keep theme and coordinate wrappers, but no input records.
+      */
+    private def transformChildren(
+        element: Element,
+        current: Element,
+        inert: Boolean,
+        disabled: Boolean,
+        cascade: Style,
+        unselectable: Boolean,
+        aware: Boolean,
+    ): Seq[Element] =
+      val enclosing = revealing
+      val gathering = element match
         case scroll: ScrollViewElement if !inert => Some(PendingReveal(scroll.followsFocus))
         case _                                   => None
       gathering.foreach(pending => revealing = pending :: revealing)
-      // Inert trees still paint, including deferred portals: keep theme and coordinate wrappers, but no input records.
-      val outer        = trail
-      var position     = 0
-      val children     =
+      val outer     = trail
+      var position  = 0
+      val children  =
         viewportWrapped(
           element,
           current.children.map { child =>
@@ -200,46 +296,54 @@ private[dsl] object FocusPass:
       element match
         case scroll: ScrollViewElement => scroll.state.pendingReveal = gathering.flatMap(_.chosen)
         case _                         => ()
-      def rolesOf(node: Element, g: PointerGestures, disabled: Boolean): PointerRoles =
-        // an unfocusable leaf takes the role only while a selection may need it — see `TextSelection.recordsLeaves`
-        val selectable = g.selection.enabled && !unselectable &&
-          (node.props.selectable.contains(true) || TextSelection.selectableByDefault(node)) &&
-          (node.props.focusable || g.leavesThisFrame)
-        PointerRoles(
-          selectable = selectable,
-          drag = if disabled then None else node.props.dragPayload,
-          drop = if disabled then None else node.props.dropTarget,
-          dragSelects = selectable && TextSelection.selectsOnDrag(node),
-        )
-      val roles        =
-        gestures.fold(PointerRoles.Empty)(g => if inert then PointerRoles.Empty else rolesOf(element, g, disabled))
+      children
+
+    private def rolesFor(element: Element, inert: Boolean, disabled: Boolean, unselectable: Boolean): PointerRoles =
+      gestures.fold(PointerRoles.Empty)(g =>
+        if inert then PointerRoles.Empty else rolesOf(element, g, disabled, unselectable)
+      )
+
+    private def rolesOf(node: Element, g: PointerGestures, disabled: Boolean, unselectable: Boolean): PointerRoles =
+      // an unfocusable leaf takes the role only while a selection may need it — see `TextSelection.recordsLeaves`
+      val selectable = g.selection.enabled && !unselectable &&
+        (node.props.selectable.contains(true) || TextSelection.selectableByDefault(node)) &&
+        (node.props.focusable || g.leavesThisFrame)
+      PointerRoles(
+        selectable = selectable,
+        drag = if disabled then None else node.props.dragPayload,
+        drop = if disabled then None else node.props.dropTarget,
+        dragSelects = selectable && TextSelection.selectsOnDrag(node),
+      )
+
+    /** `current` with its bounds record and reveal mark, both under any input wrapper. Runs after the children, so
+      * `nodeCounter - 1` is the node's last descendant id.
+      */
+    private def recordWrapped(
+        element: Element,
+        current: Element,
+        nodeId: Int,
+        roles: PointerRoles,
+        aware: Boolean,
+        inert: Boolean,
+        path: List[Int],
+    ): Element =
       // a selection holds on to the node by its key, or else by its path of child positions — both survive nodes being
       // added elsewhere in the tree, which a pre-order id does not
-      val anchor       =
-        Option.when(roles.selectable)(TextSelection.anchorFor(element.props.focusKey, outer))
+      val anchor      = Option.when(roles.selectable)(TextSelection.anchorFor(element.props.focusKey, path))
       // narrow recording keeps what a reader asks for by name or by role: keyed nodes, containers, input targets, nodes
       // with a pointer role, and everything under a bounds-aware node; full recording keeps every node
-      val inputTarget  = current match
+      val inputTarget = current match
         case _: TrackedElement | _: PointerElement => true
         case _                                     => false
-      val wanted       = fullBounds || aware || inputTarget || element.props.focusKey.isDefined ||
+      val wanted      = fullBounds || aware || inputTarget || element.props.focusKey.isDefined ||
         element.children.nonEmpty || !roles.isEmpty
-      val recorded     = bounds.filter(_ => wanted).orElse(gestures.filter(_ => !roles.isEmpty).map(_.recorder)) match
+      val recorded    = bounds.filter(_ => wanted).orElse(gestures.filter(_ => !roles.isEmpty).map(_.recorder)) match
         case Some(recorder) => boundsWrapped(current, nodeId, nodeCounter - 1, recorder, roles, gestures, anchor)
         case None           => current
-      val revealed     =
-        if element.props.ensureVisible && !inert then
-          revealWrapped(CaretOcclusionElement.around(recorded), element.props.focusKey.getOrElse(nodeId.toString))
-        else CaretOcclusionElement.around(recorded)
-      revealed.withChildren(children)
-
-    val decorated = transform(root, ancestorInert = false, ancestorDisabled = false, inherited = Style.Default)
-    onFocusPath(focusedTrail)
-    decorated
-
-  /** The theme's component styles for `element`'s role: its `.variant(...)`, else the role its node type declares. */
-  private def componentOf(element: Element, theme: Theme): StateStyles =
-    element.props.variant.orElse(element.componentRole).fold(StateStyles.Empty)(theme.component)
+      if element.props.ensureVisible && !inert then
+        revealWrapped(CaretOcclusionElement.around(recorded), element.props.focusKey.getOrElse(nodeId.toString))
+      else CaretOcclusionElement.around(recorded)
+  end FocusWalk
 
   /** `current` with a [[BoundsElement]] around the themed node — *under* an input wrapper, never over it, so the walks
     * in [[EventRouter]] that match on `TrackedElement`/`PointerElement` keep finding them at the node's own level.

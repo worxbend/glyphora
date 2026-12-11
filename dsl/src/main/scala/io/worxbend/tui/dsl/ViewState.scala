@@ -125,13 +125,15 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
 
   /** The innermost user key on the scope path — the `each` row or `keyed` scope a hook call sits in. */
   private[dsl] def innermostKey: Option[String] =
-    path.collectFirst { case segment if segment.startsWith("key:") => segment.stripPrefix("key:") }
+    path.collectFirst {
+      case segment if segment.startsWith(ViewState.KeySegment) => segment.stripPrefix(ViewState.KeySegment)
+    }
 
   /** Keeps ordinary eager state in covered navigation entries without evaluating their builders. Resource hooks and
     * deferred responsive hooks remain unvisited and are swept, matching the disappearance contract.
     */
   private[dsl] def retainCoveredScreens(ids: Set[Long]): Unit =
-    val keys = ids.map(id => s"screen:$id")
+    val keys = ids.map(ViewState.screenSegment)
     slots.valuesIterator.foreach { slot =>
       if !slot.deferred && !ViewState.isResource(slot.value) && slot.screen.exists(keys.contains) then
         slot.generation = generation
@@ -156,7 +158,7 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
     * and the `keyed` was needed — keeps the one path `keyed(item.id)` alone had, rather than nesting it as `id/id`.
     */
   private[dsl] def scoped[A](key: String)(body: => A): A =
-    val segment = s"key:$key"
+    val segment = ViewState.keySegment(key)
     if ordinal == 0 && eachKey.contains(key) then
       eachKey = None
       // Keep the body's hook numbering: restoring it to one would alias a second body hook with a later row hook.
@@ -164,12 +166,12 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
     else nested(segment)(body)
 
   private[dsl] def each[A](key: String)(body: => A): A =
-    nested(s"key:$key") {
+    nested(ViewState.keySegment(key)) {
       eachKey = Some(key)
       body
     }
 
-  private[dsl] def screen[A](id: Long)(body: => A): A = nested(s"screen:$id")(body)
+  private[dsl] def screen[A](id: Long)(body: => A): A = nested(ViewState.screenSegment(id))(body)
 
   private def nested[A](key: String)(body: => A): A =
     val savedPath    = path
@@ -187,7 +189,7 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
 
   /** Reserve one positional child at declaration time; its builder may run after keyed scopes have unwound. */
   private def capture(): List[String] =
-    val captured = s"deferred:$ordinal" :: path
+    val captured = s"${ViewState.DeferredSegment}$ordinal" :: path
     ordinal += 1
     captured
 
@@ -201,7 +203,7 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
     eachKey = None
     val occurrence   = occurrences.getOrElse(captured, 0)
     occurrences.update(captured, occurrence + 1)
-    path = s"occurrence:$occurrence" :: captured
+    path = s"${ViewState.OccurrenceSegment}$occurrence" :: captured
     ordinal = 0
     try body
     finally
@@ -229,13 +231,25 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
           ViewState.Slot(
             created,
             generation,
-            path.find(_.startsWith("screen:")),
-            path.exists(_.startsWith("deferred:")),
+            path.find(_.startsWith(ViewState.ScreenSegment)),
+            path.exists(_.startsWith(ViewState.DeferredSegment)),
           ),
         )
         created
 
 object ViewState:
+
+  /* Scope-path segment prefixes. Slot identity, `innermostKey`, covered-screen retention and deferred-slot sweeping all
+   * classify a segment by its prefix, so the kinds must stay distinct and every site must spell them the same way: a
+   * prefix that drifts at one site silently stops matching and sweeps state it should keep.
+   */
+  private val KeySegment        = "key:"
+  private val ScreenSegment     = "screen:"
+  private val DeferredSegment   = "deferred:"
+  private val OccurrenceSegment = "occurrence:"
+
+  private def keySegment(key: String): String = s"$KeySegment$key"
+  private def screenSegment(id: Long): String = s"$ScreenSegment$id"
 
   /** The identifier of one call site: its chain of enclosing keys, outermost first, plus its position in its scope.
     *

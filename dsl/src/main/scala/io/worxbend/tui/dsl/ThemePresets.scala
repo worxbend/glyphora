@@ -100,7 +100,11 @@ private[dsl] object ThemePresets:
       components = standardComponents(p.accent, p.background, p.error),
     )
 
-  private def hex(value: String): Color = Color.hex(value).getOrElse(Color.Reset)
+  /** Parses a static palette literal. A typo is a programmer error, so it fails object initialisation loudly instead of
+    * painting the terminal default.
+    */
+  private def hex(value: String): Color =
+    Color.hex(value).getOrElse(throw IllegalArgumentException(s"preset colour '$value' is not #rgb or #rrggbb"))
 
   /** Dracula — draculatheme.com. */
   val Dracula: Theme = fromPalette(

@@ -31,14 +31,10 @@ final case class FrameworkKeys(
     copySelection: KeySequence = KeySequence.of(KeyEvent(KeyCode.Char('c'), KeyModifiers.Ctrl | KeyModifiers.Shift)),
 ):
   require(pageStep > 0, s"pageStep must be positive, was $pageStep")
-  Seq(
-    menuBar      -> FrameworkKeys.MenuBar,
-    windowMove   -> FrameworkKeys.WindowMove,
-    windowResize -> FrameworkKeys.WindowResize,
-  )
-    .foreach((sequence, id) =>
-      require(sequence.steps.sizeIs <= 1, s"framework key '$id' takes a single key, not \"${sequence.spelling}\"")
-    )
+  FrameworkKeys.slots.foreach { slot =>
+    val problem = FrameworkKeys.singleKeyError(slot.id, slot.read(this))
+    require(problem.isEmpty, problem.mkString)
+  }
 
   /** Each framework key with its id and a description, in the order the framework tries them. The descriptions come
     * from the [[Messages]] table in force on the calling thread, so a translated app documents its keys in its own
@@ -47,18 +43,7 @@ final case class FrameworkKeys(
   def entries: Seq[KeymapEntry] =
     val labels                          = Messages.active
     def describe(id: BindingId): String = labels.frameworkKeyDescription(id)
-    Seq(
-      KeymapEntry(FrameworkKeys.FocusPrevious, focusPrevious, describe(FrameworkKeys.FocusPrevious)),
-      KeymapEntry(FrameworkKeys.FocusNext, focusNext, describe(FrameworkKeys.FocusNext)),
-      KeymapEntry(FrameworkKeys.CommandPalette, commandPalette, describe(FrameworkKeys.CommandPalette)),
-      KeymapEntry(FrameworkKeys.Quit, quit, describe(FrameworkKeys.Quit)),
-      KeymapEntry(FrameworkKeys.CloseModal, closeModal, describe(FrameworkKeys.CloseModal)),
-      KeymapEntry(FrameworkKeys.MenuBar, menuBar, describe(FrameworkKeys.MenuBar)),
-      KeymapEntry(FrameworkKeys.WindowMove, windowMove, describe(FrameworkKeys.WindowMove)),
-      KeymapEntry(FrameworkKeys.WindowResize, windowResize, describe(FrameworkKeys.WindowResize)),
-      KeymapEntry(FrameworkKeys.Inspector, inspector, describe(FrameworkKeys.Inspector)),
-      KeymapEntry(FrameworkKeys.CopySelection, copySelection, describe(FrameworkKeys.CopySelection)),
-    )
+    FrameworkKeys.slots.map(slot => KeymapEntry(slot.id, slot.read(this), describe(slot.id)))
 
   /** These keys with every id in `keymap` moved to its sequence; ids that name no framework key are ignored, so one
     * keymap can serve both this and `KeyBindings.rebind`. Throws `IllegalArgumentException` for a multi-key sequence
@@ -77,20 +62,9 @@ final case class FrameworkKeys(
     problem.toLeft(()).map(_ => rebound(keymap))
 
   private def rebound(keymap: Map[BindingId, KeySequence])(using leader: KeyLeader): FrameworkKeys =
-    def key(id: BindingId, current: KeySequence): KeySequence =
-      keymap.get(id).fold(current)(_.withLeader(leader.key))
-    copy(
-      focusNext = key(FrameworkKeys.FocusNext, focusNext),
-      focusPrevious = key(FrameworkKeys.FocusPrevious, focusPrevious),
-      commandPalette = key(FrameworkKeys.CommandPalette, commandPalette),
-      quit = key(FrameworkKeys.Quit, quit),
-      closeModal = key(FrameworkKeys.CloseModal, closeModal),
-      menuBar = key(FrameworkKeys.MenuBar, menuBar),
-      windowMove = key(FrameworkKeys.WindowMove, windowMove),
-      windowResize = key(FrameworkKeys.WindowResize, windowResize),
-      inspector = key(FrameworkKeys.Inspector, inspector),
-      copySelection = key(FrameworkKeys.CopySelection, copySelection),
-    )
+    FrameworkKeys.slots.foldLeft(this) { (keys, slot) =>
+      keymap.get(slot.id).fold(keys)(sequence => slot.write(keys, sequence.withLeader(leader.key)))
+    }
 
   /** These keys with each of `ids` bound to nothing ([[KeySequence.unbound]]): the action it named no longer fires —
     * `FrameworkKeys.default.unbind(FrameworkKeys.Inspector)` turns the F12 overlay off.
@@ -112,7 +86,7 @@ final case class FrameworkKeys(
   /** Whether `typed` is a proper prefix of one of the framework's sequences — the dispatch keeps waiting for the rest.
     */
   def continues(typed: Vector[KeyEvent]): Boolean =
-    Seq(focusPrevious, focusNext, commandPalette, quit, closeModal, inspector, copySelection).exists { key =>
+    FrameworkKeys.slots.filterNot(_.isSingleKey).map(_.read(this)).exists { key =>
       key.keys.sizeIs > typed.size && key.keys.lazyZip(typed).forall(FrameworkKeys.matches)
     }
 
@@ -131,8 +105,34 @@ object FrameworkKeys:
   /** F12 by default: cycles the inspector overlay — node card, card plus element tree, off. */
   val Inspector: BindingId = BindingId("framework.inspector")
 
+  /** One framework key's id, field accessors and whether an element reads it while handling one key (so it must stay a
+    * single key). The one table every per-key operation derives from, so adding a key is one line here plus the field.
+    */
+  private[dsl] final case class Slot(
+      id: BindingId,
+      read: FrameworkKeys => KeySequence,
+      write: (FrameworkKeys, KeySequence) => FrameworkKeys,
+      isSingleKey: Boolean,
+  )
+
+  /** Every framework key, in the order [[FrameworkKeys.entries]] lists them and dispatch tries them. Defined before
+    * [[default]], whose construction reads it.
+    */
+  private[dsl] val slots: Seq[Slot] = Seq(
+    Slot(FocusPrevious, _.focusPrevious, (keys, key) => keys.copy(focusPrevious = key), isSingleKey = false),
+    Slot(FocusNext, _.focusNext, (keys, key) => keys.copy(focusNext = key), isSingleKey = false),
+    Slot(CommandPalette, _.commandPalette, (keys, key) => keys.copy(commandPalette = key), isSingleKey = false),
+    Slot(Quit, _.quit, (keys, key) => keys.copy(quit = key), isSingleKey = false),
+    Slot(CloseModal, _.closeModal, (keys, key) => keys.copy(closeModal = key), isSingleKey = false),
+    Slot(MenuBar, _.menuBar, (keys, key) => keys.copy(menuBar = key), isSingleKey = true),
+    Slot(WindowMove, _.windowMove, (keys, key) => keys.copy(windowMove = key), isSingleKey = true),
+    Slot(WindowResize, _.windowResize, (keys, key) => keys.copy(windowResize = key), isSingleKey = true),
+    Slot(Inspector, _.inspector, (keys, key) => keys.copy(inspector = key), isSingleKey = false),
+    Slot(CopySelection, _.copySelection, (keys, key) => keys.copy(copySelection = key), isSingleKey = false),
+  )
+
   private[dsl] def singleKeyError(id: BindingId, sequence: KeySequence): Option[String] =
-    Option.when(Set(MenuBar, WindowMove, WindowResize).contains(id) && sequence.steps.sizeIs > 1)(
+    Option.when(slots.exists(slot => slot.id == id && slot.isSingleKey) && sequence.steps.sizeIs > 1)(
       s"framework key '$id' takes a single key, not \"${sequence.spelling}\""
     )
 
