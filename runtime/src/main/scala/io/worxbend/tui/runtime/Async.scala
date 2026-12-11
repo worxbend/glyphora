@@ -7,7 +7,6 @@ import java.util.concurrent.{
   RejectedExecutionException,
   ScheduledExecutorService,
   ScheduledThreadPoolExecutor,
-  ThreadFactory,
   ThreadPoolExecutor,
   TimeUnit,
 }
@@ -250,25 +249,14 @@ object Async:
     0L,
     TimeUnit.MILLISECONDS,
     new ArrayBlockingQueue[Runnable](WorkerBacklog),
-    daemonFactory("glyphora-async"),
+    ToolkitThreads.factory("glyphora-async"),
     new ThreadPoolExecutor.AbortPolicy(),
   )
 
   private[runtime] val scheduler: ScheduledExecutorService =
-    val executor = new ScheduledThreadPoolExecutor(1, daemonFactory("glyphora-timer"))
+    val executor = new ScheduledThreadPoolExecutor(1, ToolkitThreads.factory("glyphora-timer"))
     executor.setRemoveOnCancelPolicy(true)
     executor
-
-  private def daemonFactory(prefix: String): ThreadFactory =
-    new ThreadFactory:
-      private val counter                       = new java.util.concurrent.atomic.AtomicInteger(0)
-      def newThread(runnable: Runnable): Thread =
-        val thread = new Thread(
-          () => StdioCapture.withCurrentSystemStreams(runnable.run()),
-          s"$prefix-${counter.getAndIncrement()}",
-        )
-        thread.setDaemon(true)
-        thread
 
 /** How [[Async.run]] reports a failure of its background work. Provided as a `using` value so apps can install their
   * own (log, toast, set an error signal) without changing call sites.

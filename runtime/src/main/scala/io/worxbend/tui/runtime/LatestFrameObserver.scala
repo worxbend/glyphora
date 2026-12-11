@@ -33,9 +33,7 @@ final class LatestFrameObserver(observe: CompletedFrame => Unit, onError: Throwa
 
   private var pending: Option[CompletedFrame] = None
   private var closed                          = false
-  private val worker                          = new Thread(() => run(), "glyphora-frame-observer")
-  worker.setDaemon(true)
-  worker.start()
+  private val worker                          = ToolkitThreads.startDaemon("glyphora-frame-observer")(run())
 
   /** Offers one already-snapshotted frame, replacing any pending frame. Offers after close are ignored. */
   def apply(frame: CompletedFrame): Unit = monitor.synchronized {

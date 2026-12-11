@@ -245,6 +245,34 @@ final class StdioLifecycleSpec extends AnyFunSuite:
       finally release.countDown()
     }
 
+  test("a frame observer built before the run forwards its callback's Scala println to the active capture"):
+    withStreams { (out, _) =>
+      val printed  = CountDownLatch(1)
+      val ring     = LogRing(20)
+      val observer = LatestFrameObserver(
+        _ => { println("observer-line"); printed.countDown() },
+        error => throw error,
+      )
+      try
+        val area   = io.worxbend.tui.core.Rect(0, 0, 2, 1)
+        val result = TerminalRunner(
+          backend(ByteArrayOutputStream()),
+          RunnerConfig.Default.withCaptureStdio(CaptureStdio.Console(ring)),
+        ).run(
+          handle =>
+            observer(CompletedFrame(io.worxbend.tui.core.Buffer(area), area, 0L))
+            assert(printed.await(10, TimeUnit.SECONDS))
+            handle.quit()
+          ,
+          (_, _) => EventOutcome.Ignored,
+          paint,
+        )
+        assert(result == Right(()))
+        assert(ring.snapshot.map(_.message) == Vector("observer-line"))
+        assert(out.toString(UTF_8).isEmpty)
+      finally observer.close()
+    }
+
   test("process-lifetime timer and worker threads use the current Scala Console capture on sequential runs"):
     withStreams { (out, _) =>
       for runIndex <- 1 to 2 do

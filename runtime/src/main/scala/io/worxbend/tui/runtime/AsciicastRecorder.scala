@@ -46,11 +46,7 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
   private var previous: Option[Buffer] = None
   private var startedAt                = 0L
 
-  private val writer: Thread =
-    val thread = Thread(() => drain(), "glyphora-asciicast-writer")
-    thread.setDaemon(true)
-    thread.start()
-    thread
+  private val writer: Thread = ToolkitThreads.startDaemon("glyphora-asciicast-writer")(drain())
 
   /** Records `frame`: stamps it now and queues it for the writer thread, which writes the header on the first frame and
     * then the diff that moves the screen to this one.
