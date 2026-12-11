@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Modifiers, Rect}
+import io.worxbend.tui.core.{Buffer, Color, Modifiers, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, renderedInto, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -37,3 +37,8 @@ final class RadioGroupSpec extends AnyFunSuite:
       assert(trimmedLines(buffer) == Seq("( ) one", "( ) two"))
       assert(!isBold(buffer, 0) && !isBold(buffer, 1))
     }
+
+  test("the selected row layers the highlight over the group's style instead of replacing it"):
+    val buffer = rendered(RadioGroup(Seq("one", "two"), selected = 1, style = Style.Default.withBg(Color.Blue)), 12, 2)
+    assert(buffer.get(0, 1).style.bg.contains(Color.Blue))
+    assert(isBold(buffer, 1))

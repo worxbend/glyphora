@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.Modifiers
+import io.worxbend.tui.core.{Color, Modifiers, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{line, rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -40,3 +40,8 @@ final class PaginatorSpec extends AnyFunSuite:
     assert(buffer.get(2, 0).style.modifiers.hasAny(Modifiers.Bold))
     assert(!buffer.get(0, 0).style.modifiers.hasAny(Modifiers.Bold))
     assert(!buffer.get(4, 0).style.modifiers.hasAny(Modifiers.Bold))
+
+  test("the current page's dot layers the active style over the base style instead of replacing it"):
+    val buffer = rendered(Paginator(1, 3, style = Style.Default.withBg(Color.Blue)), 10, 1)
+    assert(buffer.get(2, 0).style.bg.contains(Color.Blue))
+    assert(buffer.get(2, 0).style.modifiers.hasAny(Modifiers.Bold))

@@ -96,7 +96,7 @@ private[widgets] object YamlLexer extends Lexer:
     val comments = ForwardSearch(line, " #")
     while i < n && state.isEmpty do
       val c = line.charAt(i)
-      if c == ' ' then
+      if c == ' ' || (c == ',' && nested > 0) then
         sink.plainChar(c)
         i += 1
       else if c == '#' && (i == 0 || prevChar(line, i) == ' ') then
@@ -110,49 +110,90 @@ private[widgets] object YamlLexer extends Lexer:
         nested -= 1
         sink.plainChar(c)
         i += 1
-      else if c == ',' && nested > 0 then
-        sink.plainChar(c)
-        i += 1
       else if c == '"' || c == '\'' then
-        val close = closingQuote(line, i + 1, c)
-        if close < 0 then
-          sink.emit(line.drop(i), theme.string)
-          state = Some(LexState(c.toString, depth = nested))
-          i = n
-        else
-          sink.emit(line.slice(i, close + 1), theme.string)
-          i = close + 1
+        quoted(line, i, c, nested, sink, theme) match
+          case Right(next) => i = next
+          case Left(open)  =>
+            state = Some(open)
+            i = n
       else if (c == '&' || c == '*') && i + 1 < n && line.charAt(i + 1) != ' ' then
-        val end = scanWhile(line, i, ch => ch != ' ' && !(nested > 0 && isFlowPunctuation(ch)))
-        sink.emit(line.slice(i, end), theme.function)
-        i = end
-      else if nested == 0 && (c == '|' || c == '>') &&
-        line.drop(i + 1).trim.forall(ch => ch == '-' || ch == '+' || ch.isDigit)
-      then
+        i = anchor(line, i, nested, sink, theme)
+      else if nested == 0 && isBlockIndicator(line, i, c) then
         sink.emit(line.slice(i, n), theme.keyword)
         state = Some(LexState(Block, indent = indent))
         i = n
-      else
-        keyEnd(line, i, inFlow = nested > 0) match
-          case Some(colon) if nested > 0 =>
-            sink.emit(line.slice(i, colon), theme.variable)
-            sink.plainChar(':')
-            i = colon + 1
-          case _                         =>
-            val end    = scalarEnd(line, i, comments, inFlow = nested > 0)
-            val scalar = line.slice(i, end)
-            val word   = scalar.stripTrailing
-            val style  =
-              if Literals.contains(word.toLowerCase(Locale.ROOT)) then Some(theme.keyword)
-              else if word.toDoubleOption.isDefined then Some(theme.number)
-              else None
-            style match
-              case Some(tokenStyle) =>
-                sink.emit(word, tokenStyle)
-                sink.plainText(scalar.drop(word.length))
-              case None             => sink.plainText(scalar)
-            i = math.max(end, i + 1)
+      else i = keyOrScalar(line, i, comments, nested, sink, theme)
     state.getOrElse(if nested > 0 then LexState(Flow, depth = nested) else LexState.Initial)
+
+  /** Emits the string opened by quote `c` at `start`. `Right` is the index past its closing quote; `Left` is the state
+    * an unterminated string carries onto the next line, `nested` flow collections deep.
+    */
+  private def quoted(
+      line: String,
+      start: Int,
+      c: Char,
+      nested: Int,
+      sink: SpanSink,
+      theme: SyntaxTheme,
+  ): Either[LexState, Int] =
+    val close = closingQuote(line, start + 1, c)
+    if close < 0 then
+      sink.emit(line.drop(start), theme.string)
+      Left(LexState(c.toString, depth = nested))
+    else
+      sink.emit(line.slice(start, close + 1), theme.string)
+      Right(close + 1)
+
+  /** Emits the `&anchor` or `*alias` at `start`, which ends at a space or, inside a flow collection, at its
+    * punctuation; answers the index past it.
+    */
+  private def anchor(line: String, start: Int, nested: Int, sink: SpanSink, theme: SyntaxTheme): Int =
+    val end = scanWhile(line, start, ch => ch != ' ' && !(nested > 0 && isFlowPunctuation(ch)))
+    sink.emit(line.slice(start, end), theme.function)
+    end
+
+  /** A `|` or `>` followed only by chomping and indentation indicators opens a block scalar. */
+  private def isBlockIndicator(line: String, at: Int, c: Char): Boolean =
+    (c == '|' || c == '>') && line.drop(at + 1).trim.forall(ch => ch == '-' || ch == '+' || ch.isDigit)
+
+  /** Emits a flow mapping's key and colon, or else a plain scalar; answers the index past what it emitted. */
+  private def keyOrScalar(
+      line: String,
+      start: Int,
+      comments: ForwardSearch,
+      nested: Int,
+      sink: SpanSink,
+      theme: SyntaxTheme,
+  ): Int =
+    keyEnd(line, start, inFlow = nested > 0) match
+      case Some(colon) if nested > 0 =>
+        sink.emit(line.slice(start, colon), theme.variable)
+        sink.plainChar(':')
+        colon + 1
+      case _                         => plainScalar(line, start, comments, nested, sink, theme)
+
+  /** Emits a plain scalar, styled as a keyword or a number when its trimmed text is one; trailing spaces stay plain. */
+  private def plainScalar(
+      line: String,
+      start: Int,
+      comments: ForwardSearch,
+      nested: Int,
+      sink: SpanSink,
+      theme: SyntaxTheme,
+  ): Int =
+    val end    = scalarEnd(line, start, comments, inFlow = nested > 0)
+    val scalar = line.slice(start, end)
+    val word   = scalar.stripTrailing
+    val style  =
+      if Literals.contains(word.toLowerCase(Locale.ROOT)) then Some(theme.keyword)
+      else if word.toDoubleOption.isDefined then Some(theme.number)
+      else None
+    style match
+      case Some(tokenStyle) =>
+        sink.emit(word, tokenStyle)
+        sink.plainText(scalar.drop(word.length))
+      case None             => sink.plainText(scalar)
+    math.max(end, start + 1)
 
   /** A plain scalar runs to the end of the line or to a ` #` comment — and, inside a flow collection, to the `,`, `]`
     * or `}` that ends it. `comments` is shared across the line, so a long flow sequence finds its comment once.

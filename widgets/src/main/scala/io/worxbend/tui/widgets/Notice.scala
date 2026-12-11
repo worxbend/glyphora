@@ -71,14 +71,26 @@ object Notice:
   /** Seconds precision: a notice is a human-facing log line, and milliseconds are noise at that scale. */
   private val Clock: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
+  /** A notice at level `Success` with the level's default icon. `style` is the accent applied to the icon (the case
+    * class's `accentStyle`), not the message text; build `Notice(...)` directly to style the message.
+    */
   def success(message: String, style: Style = Style.Default): Notice =
     Notice(message, NoticeLevel.Success, accentStyle = style)
 
+  /** A notice at level `Info` with the level's default icon. `style` is the accent applied to the icon (the case
+    * class's `accentStyle`), not the message text; build `Notice(...)` directly to style the message.
+    */
   def info(message: String, style: Style = Style.Default): Notice =
     Notice(message, NoticeLevel.Info, accentStyle = style)
 
+  /** A notice at level `Warning` with the level's default icon. `style` is the accent applied to the icon (the case
+    * class's `accentStyle`), not the message text; build `Notice(...)` directly to style the message.
+    */
   def warning(message: String, style: Style = Style.Default): Notice =
     Notice(message, NoticeLevel.Warning, accentStyle = style)
 
+  /** A notice at level `Error` with the level's default icon. `style` is the accent applied to the icon (the case
+    * class's `accentStyle`), not the message text; build `Notice(...)` directly to style the message.
+    */
   def error(message: String, style: Style = Style.Default): Notice =
     Notice(message, NoticeLevel.Error, accentStyle = style)

@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Alignment, Buffer, CharWidth, Line, Style}
+import io.worxbend.tui.core.{Alignment, Buffer, Line, Style}
 
 /** Shared span-aware single-row text rendering: writes a [[Line]]'s spans in order, clipping at a column budget,
   * layering each span's style over a base style.
@@ -83,16 +83,3 @@ private[widgets] object LineRenderer:
         // A half-fitting cluster ends the whole line, even if a later narrow character could fit.
         truncated = cursor.at - before < width
     cursor.at - x
-
-  /** Takes only the clusters needed for a write, including the first cluster that would half-fit. Its measured width
-    * lets the caller distinguish that stop from an exhausted span without measuring the rest of the source. The
-    * iterator is single-use and owned by this call; zero-width clusters are consumed but spend no column budget.
-    */
-  private[widgets] def boundedPrefix(clusters: Iterator[String], maxWidth: Int): (String, Int) =
-    val prefix = StringBuilder()
-    var used   = 0
-    while used < maxWidth && clusters.hasNext do
-      val cluster = clusters.next()
-      prefix.append(cluster)
-      used += CharWidth.of(cluster)
-    (prefix.result(), used)

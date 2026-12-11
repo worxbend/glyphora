@@ -2,7 +2,9 @@ package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{Buffer, CharWidth, Rect, Style, Widget}
 
-/** A vertical set of mutually exclusive options, one marked `(•)`. Stateless — selection lives with the app. */
+/** A vertical set of mutually exclusive options, one marked `(•)`. Stateless — selection lives with the app.
+  * `highlightStyle` is layered over `style` on the selected row, so a background set on the group stays unbroken.
+  */
 final case class RadioGroup(
     options: Seq[String],
     selected: Int,
@@ -15,6 +17,6 @@ final case class RadioGroup(
       options.take(area.height).zipWithIndex.foreach { (label, index) =>
         val isSelected = index == selected
         val marker     = if isSelected then "(•) " else "( ) "
-        val rowStyle   = if isSelected then highlightStyle else style
+        val rowStyle   = if isSelected then style.patch(highlightStyle) else style
         buffer.setString(area.x, area.y + index, CharWidth.substringByWidth(marker + label, area.width), rowStyle)
       }

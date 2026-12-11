@@ -160,16 +160,3 @@ private[widgets] object LinearMotion:
         levels(at) = math.max(levels(at), trail.intensityAt(k, lit))
         k += 1
       levels
-
-  /** Where the head alone sits, for a caller that draws no trail — a scroll thumb, or a one-slot marker. */
-  def headAt(
-      elapsed: FiniteDuration,
-      period: FiniteDuration,
-      slots: Int,
-      path: LinearPath,
-      flow: LinearFlow,
-  ): Int =
-    if slots <= 0 then 0
-    else
-      val cycle = path.cycleLength(slots)
-      path.positionAt(Animation.step(elapsed, period, cycle), slots, flow)

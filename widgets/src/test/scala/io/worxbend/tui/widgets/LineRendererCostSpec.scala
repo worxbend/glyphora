@@ -1,29 +1,12 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Alignment, Buffer, CharWidth, Line, Rect, Span, Style}
+import io.worxbend.tui.core.{Alignment, Buffer, Line, Rect, Span, Style}
 
 import org.scalatest.funsuite.AnyFunSuite
 
 import java.lang.management.ManagementFactory
 
 final class LineRendererCostSpec extends AnyFunSuite:
-
-  test("the rendering prefix reads only the viewport and its first non-fitting cluster") {
-    for clusterCount <- Seq(1000, 100000); symbol <- Seq("a", "漢", "👩‍💻", "a\u0301"); budget <- Seq(1, 3, 8) do
-      var reads              = 0
-      val width              = CharWidth.of(symbol)
-      val limit              = (budget + width - 1) / width
-      val clusters           = new Iterator[String]:
-        def hasNext: Boolean = reads < clusterCount
-        def next(): String   =
-          reads += 1
-          assert(reads <= limit, s"read invisible cluster $reads beyond a $budget-column viewport")
-          symbol
-      val (prefix, measured) = LineRenderer.boundedPrefix(clusters, budget)
-      assert(reads == limit)
-      assert(prefix == symbol * limit)
-      assert(measured == width * limit)
-  }
 
   test("a premeasured single-span viewport does not scan its invisible ASCII tail") {
     val bean                               = ManagementFactory.getThreadMXBean
