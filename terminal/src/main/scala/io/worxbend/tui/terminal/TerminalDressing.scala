@@ -37,19 +37,7 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
     * operations ([[JLine3Backend.enableRawMode]], [[JLine3Backend.hideCursor]]) write them from outside this monitor.
     */
   def releaseTerminal(): TerminalRelease = backend.screenOwnership.synchronized:
-    val state    =
-      TerminalState(
-        backend.isRawMode,
-        backend.alternateScreenActive,
-        backend.cursorHidden,
-        backend.cursorShape,
-        backend.mouseCaptureActive,
-        backend.cursorBlinkSuppressed,
-        backend.keyEventTypesActive,
-        backend.pointerShape,
-        backend.taskbarState,
-        backend.inputActive,
-      )
+    val state    = backend.modeSnapshot
     val failures = Seq.newBuilder[BackendError]
 
     def undress(active: Boolean, step: => Either[BackendError, Unit]): Unit =
@@ -128,7 +116,11 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
 
 private[terminal] object TerminalDressing:
 
-  /** Which terminal modes were active at a given moment, so they can be restored in the same shape. */
+  /** Which terminal modes were active at a given moment, so they can be restored in the same shape.
+    *
+    * No field has a default: a new mode added here must then be named at every construction site, so a snapshot that
+    * forgets it fails to compile instead of silently never restoring the mode after Ctrl+Z.
+    */
   final case class TerminalState(
       raw: Boolean,
       alternateScreen: Boolean,
@@ -137,16 +129,28 @@ private[terminal] object TerminalDressing:
       mouse: Option[MouseCaptureMode],
       cursorBlinkSuppressed: Boolean,
       keyEventTypes: Boolean,
-      pointerShape: PointerShape = PointerShape.Default,
-      taskbarState: TaskbarState = TaskbarState.Cleared,
-      inputReading: Boolean = false,
+      pointerShape: PointerShape,
+      taskbarState: TaskbarState,
+      inputReading: Boolean,
   )
 
   object TerminalState:
     /** Nothing was dressed up: cooked mode, primary screen, visible, blinking cursor of the user's own shape, no mouse
       * capture, the user's own pointer, no progress shown.
       */
-    val Undressed: TerminalState = TerminalState(false, false, false, CursorShape.Default, None, false, false)
+    val Undressed: TerminalState =
+      TerminalState(
+        raw = false,
+        alternateScreen = false,
+        cursorHidden = false,
+        cursorShape = CursorShape.Default,
+        mouse = None,
+        cursorBlinkSuppressed = false,
+        keyEventTypes = false,
+        pointerShape = PointerShape.Default,
+        taskbarState = TaskbarState.Cleared,
+        inputReading = false,
+      )
 
   /** The outcome of handing the terminal back: the modes that were undressed (so they can be re-dressed) and the first
     * step that failed while doing it, if any.

@@ -2,14 +2,34 @@ package io.worxbend.tui.terminal
 
 import io.worxbend.tui.core.KeyCode
 
-/** The legacy `CSI n ~` key vocabulary — the numbered navigation and function keys every terminal predating the kitty
-  * protocol emits.
+/** The legacy CSI key vocabulary — the letter finals shared with SS3 and the numbered `CSI n ~` navigation and function
+  * keys every terminal predating the kitty protocol emits.
   *
   * A lookup table only: no input is read and no state is held, so it is safe to call from any thread. It sits beside
   * [[KittyKeys]] rather than inside [[InputDecoder]] because both are specification transcriptions that a reader checks
   * against an external table, not part of how bytes are pulled off the wire.
   */
 private[terminal] object CsiKeys:
+
+  /** The key a letter final byte names, shared by the CSI (`CSI 1 ; 5 A`) and SS3 (`ESC O A`) forms: the arrows,
+    * Home/End and F1-F4. `None` for any other final. One table, so the two forms cannot disagree about a key.
+    *
+    * `R` is listed as F3 although a `CSI … R` may also be a cursor-position report; telling the two apart is the
+    * decoder's job, done before it consults this table.
+    */
+  def letterKey(finalByte: Int): Option[KeyCode] =
+    finalByte match
+      case 'A' => Some(KeyCode.Up)
+      case 'B' => Some(KeyCode.Down)
+      case 'C' => Some(KeyCode.Right)
+      case 'D' => Some(KeyCode.Left)
+      case 'H' => Some(KeyCode.Home)
+      case 'F' => Some(KeyCode.End)
+      case 'P' => Some(KeyCode.F(1))
+      case 'Q' => Some(KeyCode.F(2))
+      case 'R' => Some(KeyCode.F(3))
+      case 'S' => Some(KeyCode.F(4))
+      case _   => None
 
   /** The key named by the first parameter of a `CSI n ~` sequence, or `None` when the number names nothing. */
   def tildeKey(code: Int): Option[KeyCode] =

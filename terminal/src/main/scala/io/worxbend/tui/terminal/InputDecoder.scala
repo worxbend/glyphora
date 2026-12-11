@@ -105,7 +105,7 @@ private[terminal] final class InputDecoder(
   /** The reply round trips' half of the decoder's state: answers awaited, answers received, and the events deferred
     * while waiting. See [[ReplyCapture]].
     */
-  private val replies = ReplyCapture()
+  private val replies = ReplyCapture(nanoTime)
 
   /** How many deferred events have been dropped because the queue was full. See [[ReplyCapture.deferredDrops]]. */
   private[terminal] def deferredDrops: Long = replies.deferredDrops
@@ -503,21 +503,23 @@ private[terminal] final class InputDecoder(
     // *column*, and the modifier extraction below rejects any second parameter above 16 — so a report from anywhere
     // right of column 16 would never have reached a case at all.
     else if replies.isAwaitingCursorReport && finalByte == 'R' then
-      parameterNumbers(params).foreach(replies.captureCursorReport)
+      parameterNumbers(parameterFields(params)).foreach(replies.captureCursorReport)
       None
     // XTWINOPS answers `CSI 4 ; height ; width t`. Caught here, before the key path, because `t` is not a key on any
     // terminal and a reply must never be dispatched into whatever has focus.
-    else parameterNumbers(params).flatMap(replies.captureTextAreaReport)
+    else parameterNumbers(parameterFields(params)).flatMap(replies.captureTextAreaReport)
 
   /** A CSI key sequence: the modifier, when the sequence carries one, is the second parameter. */
   private def decodeCsiModifiedKey(params: String, finalByte: Int): Option[Event] =
-    parameterNumbers(params).flatMap { numbers =>
+    val fields = parameterFields(params)
+    parameterNumbers(fields).flatMap { numbers =>
+      val eventType = kittyEventType(fields)
       numbers.drop(1).headOption match
-        case Some(code) => modifiersFromCode(code).flatMap(decodeCsiKey(numbers, params, finalByte, _))
-        case None       => decodeCsiKey(numbers, params, finalByte, KeyModifiers.None)
+        case Some(code) => modifiersFromCode(code).flatMap(decodeCsiKey(numbers, eventType, finalByte, _))
+        case None       => decodeCsiKey(numbers, eventType, finalByte, KeyModifiers.None)
     }
 
-  /** The numeric parameters of a CSI sequence, in order.
+  /** The numeric parameters of a CSI sequence, in order, read from its [[parameterFields]].
     *
     * One reading of the parameter string for every sequence shape, because the two that existed disagreed: the mouse
     * one accepted neither an empty field nor a sub-parameter, so an SGR report written as `CSI <0:1;10;5M` — legal, and
@@ -532,8 +534,7 @@ private[terminal] final class InputDecoder(
     * every later one a slot left — `CSI 113;4294967297u` lost its modifier and arrived as a bare `q` — so a sequence
     * with an unreadable field decodes to no event at all.
     */
-  private def parameterNumbers(params: String): Option[Seq[Int]] =
-    val fields  = parameterFields(params)
+  private def parameterNumbers(fields: Seq[String]): Option[Seq[Int]] =
     val numbers = fields.flatMap(_.takeWhile(_ != ':').toIntOption)
     Option.when(numbers.length == fields.length)(numbers)
 
@@ -550,21 +551,21 @@ private[terminal] final class InputDecoder(
     if params.isEmpty then Seq.empty
     else params.split(';').toSeq.map(field => if field.isEmpty then "1" else field)
 
-  /** Decodes a CSI key sequence, then applies the kitty event type the sequence carried.
+  /** Decodes a CSI key sequence, then applies the kitty event type ([[kittyEventType]]) the sequence carried.
     *
-    * The event type is read once, here, rather than inside the arm for the kitty `u` form. A terminal asked for event
-    * types by [[Backend.enableKeyEventTypes]] reports them on *every* key it sends, and the keys that kept their legacy
-    * shapes — `CSI 1;1:3B` for a released Down arrow, `CSI 3;1:3~` for a released Delete — carry it in the same
+    * The event type is applied once, here, rather than inside the arm for the kitty `u` form. A terminal asked for
+    * event types by [[Backend.enableKeyEventTypes]] reports them on *every* key it sends, and the keys that kept their
+    * legacy shapes — `CSI 1;1:3B` for a released Down arrow, `CSI 3;1:3~` for a released Delete — carry it in the same
     * sub-parameter of the same parameter. Reading it in one place is what keeps an arrow release from arriving as a
     * second press, which made a list scroll two rows per keystroke in an application that opted in.
     */
   private def decodeCsiKey(
       numbers: Seq[Int],
-      params: String,
+      eventType: Int,
       finalByte: Int,
       modifiers: KeyModifiers,
   ): Option[Event] =
-    decodeCsiKeyPress(numbers, finalByte, modifiers).map(withEventType(_, kittyEventType(params)))
+    decodeCsiKeyPress(numbers, finalByte, modifiers).map(withEventType(_, eventType))
 
   /** The event a CSI key sequence names, always as a press; [[decodeCsiKey]] turns it into a release when the sequence
     * said so.
@@ -575,17 +576,8 @@ private[terminal] final class InputDecoder(
       modifiers: KeyModifiers,
   ): Option[Event] =
     finalByte match
-      case 'A'                                            => key(KeyCode.Up, modifiers)
-      case 'B'                                            => key(KeyCode.Down, modifiers)
-      case 'C'                                            => key(KeyCode.Right, modifiers)
-      case 'D'                                            => key(KeyCode.Left, modifiers)
-      case 'H'                                            => key(KeyCode.Home, modifiers)
-      case 'F'                                            => key(KeyCode.End, modifiers)
-      // kitty reports F1/F2/F4 as `CSI 1 P/Q/S`, and F3 as `CSI 1 R`, matching the SS3 forms in `decodeSs3`
-      case 'P'                                            => key(KeyCode.F(1), modifiers)
-      case 'Q'                                            => key(KeyCode.F(2), modifiers)
-      case 'S'                                            => key(KeyCode.F(4), modifiers)
-      case 'R' if isFunctionKey3(numbers)                 => key(KeyCode.F(3), modifiers)
+      // `CSI 1 R` is F3 only when it cannot be a cursor report; see `isFunctionKey3`
+      case 'R' if !isFunctionKey3(numbers)                => None
       case 'Z'                                            => key(KeyCode.Tab, modifiers | KeyModifiers.Shift)
       case 'I'                                            => Some(Event.FocusGained)
       case 'O'                                            => Some(Event.FocusLost)
@@ -595,7 +587,8 @@ private[terminal] final class InputDecoder(
         paste = Some(progress)
         decodePaste(progress)
       case '~'                                            => decodeTilde(numbers, modifiers)
-      case _                                              => None
+      // arrows, Home/End and kitty's `CSI 1 P/Q/R/S` F1-F4: the same letters as the SS3 forms in `decodeSs3`
+      case letter                                         => CsiKeys.letterKey(letter).flatMap(key(_, modifiers))
 
   /** A `CSI ? 997 ; state n` colour-scheme report: folded into the probe while one is listening, and an event
     * otherwise.
@@ -619,8 +612,9 @@ private[terminal] final class InputDecoder(
     * The two collide: F3 (modified) is `CSI 1 ; modifier R`, a CPR is `CSI row ; column R`, and a CPR must never
     * surface as a key. They are told apart by F3's first parameter always being 1 and its second always being a
     * plausible xterm modifier code — rejecting every two-parameter form instead, as this used to, drops Ctrl+F3 and
-    * Shift+F3 while their F1/F2/F4 neighbours work. A report of row 1 at a column of 16 or less stays ambiguous and is
-    * read as F3; glyphora never requests a CPR, so nothing it sends can produce one.
+    * Shift+F3 while their F1/F2/F4 neighbours work. A report of row 1 at a column of 16 or less is ambiguous on its
+    * contents alone; it reaches this check only when no cursor query is armed and none timed out within the grace
+    * window [[ReplyCapture.isAwaitingCursorReport]] keeps open, so it is read as F3.
     */
   private def isFunctionKey3(numbers: Seq[Int]): Boolean =
     numbers match
@@ -659,15 +653,15 @@ private[terminal] final class InputDecoder(
     *
     * Kitty writes `modifiers:eventType` in the *second* CSI parameter. [[parameterNumbers]] deliberately drops
     * everything after a `:`, because a sub-parameter it cannot read must not shift the positional parameters after it;
-    * this reads that one field back without disturbing that reading, which is why it takes the raw parameter text
-    * rather than the numbers.
+    * this reads that one field back without disturbing that reading, which is why it takes the positional fields rather
+    * than the numbers.
     *
     * Missing, unparseable, or any value other than [[KittyRelease]] reads as a press. That is the safe default twice
     * over: it is what a terminal without the flag would have sent, and kitty's auto-repeat (`:2`) is deliberately a
     * press here — see [[Event.KeyRelease]] for why a repeat is not an event of its own.
     */
-  private def kittyEventType(params: String): Int =
-    parameterFields(params).lift(1).flatMap(_.split(':').toSeq.lift(1)).flatMap(_.toIntOption).getOrElse(KittyPress)
+  private def kittyEventType(fields: Seq[String]): Int =
+    fields.lift(1).flatMap(_.split(':').toSeq.lift(1)).flatMap(_.toIntOption).getOrElse(KittyPress)
 
   /** Rewrites a kitty "base key plus a Shift bit" report into the single legacy encoding, so a key spec has one
     * spelling that works on every terminal.
@@ -704,12 +698,13 @@ private[terminal] final class InputDecoder(
     * legitimately contain `ESC` (bracketed paste does not guarantee control-free text, and terminals differ on what
     * they filter), and any speculative read that cannot push back would swallow the real terminator's own `ESC [`.
     *
-    * [[PasteLimit]] caps how much of the payload is *kept*, never how much is read. Stopping the loop at the cap left
-    * the rest of the payload — and its terminator — in the buffer, where the following `decode` calls read it as
-    * ordinary keystrokes and dispatch it into whatever has focus: a `q` quits, an Enter submits. Past the cap the text
-    * is truncated but the terminator is still consumed, so the stream stays aligned. [[PasteDrainLimit]] bounds each
-    * batch, so a paste whose terminator never arrives cannot spin here forever. At a budget boundary its retained
-    * prefix is delivered once; subsequent calls keep discarding in bounded batches until the stream is aligned again.
+    * [[PasteProgress.PasteLimit]] caps how much of the payload is *kept*, never how much is read. Stopping the loop at
+    * the cap left the rest of the payload — and its terminator — in the buffer, where the following `decode` calls read
+    * it as ordinary keystrokes and dispatch it into whatever has focus: a `q` quits, an Enter submits. Past the cap the
+    * text is truncated but the terminator is still consumed, so the stream stays aligned.
+    * [[PasteProgress.PasteDrainLimit]] bounds each batch, so a paste whose terminator never arrives cannot spin here
+    * forever. At a budget boundary its retained prefix is delivered once; subsequent calls keep discarding in bounded
+    * batches until the stream is aligned again.
     *
     * The two negative answers the reader can give are told apart here, exactly as [[decodeOnce]] tells them apart for
     * an event's first byte — and for the same reason, one sequence deeper. [[EndOfStream]] is permanent: no later read
@@ -730,7 +725,7 @@ private[terminal] final class InputDecoder(
     // inside the terminator, or while draining oversized input, resumes exactly where it stopped.
     try
       var done = false
-      while !done && progress.batchRead < PasteDrainLimit && progress.stalls < PasteStallLimit do
+      while !done && progress.batchRead < PasteProgress.PasteDrainLimit && progress.stalls < PasteStallLimit do
         val c = next(PasteTimeoutMillis)
         if c == EndOfStream then
           ended = true
@@ -750,68 +745,6 @@ private[terminal] final class InputDecoder(
         Some(event)
     catch case _: InterruptedIOException => None
 
-  /** Mutable progress confined to the decoder's one reading thread, retained only until this paste completes. */
-  private final class PasteProgress:
-    val content   = StringBuilder()
-    val tail      = StringBuilder()
-    var read      = 0
-    var batchRead = 0
-    var stalls    = 0
-    var delivered = false
-    var capped    = false
-
-    /** Folds one arrived character into the payload and the rolling tail, answering whether it completed the
-      * terminator.
-      */
-    def consume(c: Int): Boolean =
-      stalls = 0
-      batchRead += 1
-      // Payload accounting stops when its one event is delivered, so an endless drain cannot overflow it.
-      if !delivered then
-        read += 1
-        if keepsPasteChar(c.toChar) then content.append(c.toChar)
-      tail.append(c.toChar)
-      if tail.length > PasteEnd.length then tail.deleteCharAt(0)
-      if isTerminator(tail) then
-        if !delivered then trimTerminator(content, read)
-        true
-      else false
-
-    /** Whether `c` still fits under [[PasteLimit]] without splitting a surrogate pair: a high surrogate in the last
-      * free slot would lose its low half to the cap and leave an unpaired surrogate, which corrupts any string the
-      * payload is appended to.
-      */
-    private def keepsPasteChar(c: Char): Boolean =
-      // latched: once a high surrogate is refused, its low half must be refused too, though it would still fit
-      capped = capped ||
-        content.length >= PasteLimit ||
-        (content.length == PasteLimit - 1 && Character.isHighSurrogate(c))
-      !capped
-
-  /** Drops whatever part of the paste terminator was appended to `content`.
-    *
-    * `charsRead` counts everything consumed from the wire, the terminator included, while `content` holds only what
-    * fitted under [[PasteLimit]] — so the terminator's own characters are in `content` exactly when the payload stayed
-    * under the cap, and only that many of them are trimmed off the end.
-    */
-  private def trimTerminator(content: StringBuilder, charsRead: Int): Unit =
-    val payloadChars        = charsRead - PasteEnd.length
-    val terminatorCharsKept = math.max(0, content.length - payloadChars)
-    content.setLength(content.length - terminatorCharsKept)
-
-  /** Whether the rolling tail *is* the paste terminator. Compared character by character so that a payload the size of
-    * a file costs no allocation per byte.
-    */
-  private def isTerminator(tail: StringBuilder): Boolean =
-    tail.length == PasteEnd.length && {
-      var offset = 0
-      var same   = true
-      while same && offset < PasteEnd.length do
-        if tail.charAt(offset) != PasteEnd.charAt(offset) then same = false
-        offset += 1
-      same
-    }
-
   /** SS3 sequences (`ESC O x`): F1-F4, Home/End, the DECCKM application-mode cursor keys, and the DECKPAM application
     * keypad.
     *
@@ -825,19 +758,15 @@ private[terminal] final class InputDecoder(
     * terminal happens to speak.
     */
   private def decodeSs3(): Option[Event] =
-    requeuingOnWake('O'.toInt)(nextInSequence()) match
-      case 'P' => key(KeyCode.F(1))
-      case 'Q' => key(KeyCode.F(2))
-      case 'R' => key(KeyCode.F(3))
-      case 'S' => key(KeyCode.F(4))
-      case 'H' => key(KeyCode.Home)
-      case 'F' => key(KeyCode.End)
-      // application cursor keys: what a terminal sends once DECCKM (`CSI ?1h`) is on, e.g. under tmux `xterm-keys`
-      case 'A' => key(KeyCode.Up)
-      case 'B' => key(KeyCode.Down)
-      case 'C' => key(KeyCode.Right)
-      case 'D' => key(KeyCode.Left)
-      // application keypad (DECKPAM). The finals are those in XTerm's `ctlseqs.ms`, "PC-Style Function Keys".
+    val finalByte = requeuingOnWake('O'.toInt)(nextInSequence())
+    // F1-F4, Home/End and the application cursor keys DECCKM (`CSI ?1h`) turns on, e.g. under tmux `xterm-keys`
+    CsiKeys.letterKey(finalByte).fold(decodeSs3Keypad(finalByte))(key(_))
+
+  /** The application keypad (DECKPAM) finals of an SS3 sequence. The finals are those in XTerm's `ctlseqs.ms`,
+    * "PC-Style Function Keys".
+    */
+  private def decodeSs3Keypad(finalByte: Int): Option[Event] =
+    finalByte match
       case 'M' => key(KeyCode.Enter)     // keypad Enter
       case 'j' => key(KeyCode.Char('*'))
       case 'k' => key(KeyCode.Char('+'))
@@ -857,11 +786,11 @@ private[terminal] final class InputDecoder(
     * decoder's one reading of a CSI parameter string; what the numbers mean is [[MouseReports]]'s.
     */
   private def decodeSgrMouse(params: String, isPress: Boolean): Option[Event] =
-    parameterNumbers(params).flatMap(MouseReports.sgr(_, isPress))
+    parameterNumbers(parameterFields(params)).flatMap(MouseReports.sgr(_, isPress))
 
   /** urxvt mouse report `CSI b ; x ; y M` (DEC mode 1015); see [[MouseReports.urxvt]] for the format. */
   private def decodeUrxvtMouse(params: String): Option[Event] =
-    parameterNumbers(params).flatMap(MouseReports.urxvt)
+    parameterNumbers(parameterFields(params)).flatMap(MouseReports.urxvt)
 
   /** Legacy X10 mouse report `CSI M b x y`: three raw bytes read straight off the wire, which is why this half stays in
     * the decoder — [[MouseReports.x10]] owns the arithmetic on them, including the range check that rejects a
@@ -1014,9 +943,7 @@ private[terminal] object InputDecoder:
   private val Bel                = 7
   private val Esc                = 0x1b
   private val PasteTimeoutMillis = 200L
-  private val PasteLimit         = 1 << 20
   private val PasteStart         = 200
-  private val PasteEnd           = "\u001b[201~"
   private val MaxParamLength     = 64
 
   /** The kitty keyboard protocol's event-type sub-parameter values. Only the release is acted on: a repeat is reported
@@ -1024,11 +951,6 @@ private[terminal] object InputDecoder:
     */
   private val KittyPress   = 1
   private val KittyRelease = 3
-
-  /** How many paste characters one batch may consume before yielding, without abandoning resynchronization. A wake
-    * preserves the unfinished batch's budget, so repeated wakes cannot postpone its boundary indefinitely.
-    */
-  private val PasteDrainLimit = PasteLimit * 16
 
   /** How many consecutive empty reads — [[PasteTimeoutMillis]] apiece — a paste waits through before yielding its
     * retained prefix and continuing in discard-only mode.

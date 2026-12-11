@@ -150,11 +150,13 @@ trait Backend:
   /** Asks the terminal where its cursor currently is, and waits up to `timeout` for the answer.
     *
     * A round trip, not a lookup: the request is a Device Status Report (`ESC[6n`) written to the terminal, and the
-    * reply comes back on the same stream the user's keystrokes travel on. That has three consequences a caller must
-    * know about.
+    * reply comes back on the same stream the user's keystrokes travel on. That has four consequences a caller must know
+    * about.
     *
     *   - It must run on the render thread, the one thread allowed to read input. A query racing a [[readEvent]] would
     *     hand the reply to the key decoder, where it decodes to nothing and is dropped.
+    *   - It needs raw mode. In cooked mode the tty echoes the reply and line-buffers it, so a terminal backend refuses
+    *     the query with [[BackendError.NotInRawMode]] and writes nothing.
     *   - A key pressed while the query is in flight arrives before the reply. Those keys are held and delivered by the
     *     following [[readEvent]] calls in the order they were typed — up to a bounded queue (256 events per query; past
     *     that the oldest are dropped, which only a terminal flooding input during an unbounded-timeout query can reach)

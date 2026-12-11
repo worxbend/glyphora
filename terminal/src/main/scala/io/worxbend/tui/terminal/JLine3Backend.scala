@@ -555,13 +555,19 @@ final class JLine3Backend private (
     * A terminal that does not implement the report never answers, so the timeout expiring is reported as an unsupported
     * terminal rather than as an I/O failure: nothing broke, the terminal simply cannot say. The round trip itself —
     * request under the monitor, reply read outside it — is [[ReplyQueries.cursorPosition]].
+    *
+    * Outside raw mode the query is refused with [[BackendError.NotInRawMode]] before anything is written, as
+    * [[windowSize]] skips its pixel query: the tty would echo the reply onto the screen and line-buffer it, so there is
+    * no reader to receive it and the wait would only spend the timeout — forever, under `Duration.Inf`.
     */
   override def queryCursorPosition(timeout: Duration): Either[BackendError, Position] =
     Backend.requirePositiveTimeout(timeout)
-    Backend.attempt(queries.cursorPosition(timeout)).flatMap {
-      case Some(position) => Right(position)
-      case None           => Left(BackendError.UnsupportedTerminal("the terminal did not report its cursor position"))
-    }
+    if !isRawMode then Left(BackendError.NotInRawMode)
+    else
+      Backend.attempt(queries.cursorPosition(timeout)).flatMap {
+        case Some(position) => Right(position)
+        case None           => Left(BackendError.UnsupportedTerminal("the terminal did not report its cursor position"))
+      }
 
   override def scrollRegionUp(region: RowRange, lines: Int): Either[BackendError, Unit] =
     scrollRegion(region, lines, ScrollDirection.Up)
@@ -729,6 +735,24 @@ final class JLine3Backend private (
 
   /** Whether raw mode is currently on, which is exactly "we are holding someone's cooked attributes to put back". */
   private[terminal] def isRawMode: Boolean = cookedAttributes.nonEmpty
+
+  /** Every mode this backend has switched on, read field by field from its own state, for [[TerminalDressing]] to
+    * undress and later restore. Each flag is volatile on its own and the snapshot is not atomic across them; its one
+    * caller, [[TerminalDressing.releaseTerminal]], reads it under `screenOwnership` and explains why that suffices.
+    */
+  private[terminal] def modeSnapshot: TerminalDressing.TerminalState =
+    TerminalDressing.TerminalState(
+      raw = isRawMode,
+      alternateScreen = alternateScreenActive,
+      cursorHidden = cursorHidden,
+      cursorShape = cursorShape,
+      mouse = mouseCaptureActive,
+      cursorBlinkSuppressed = cursorBlinkSuppressed,
+      keyEventTypes = keyEventTypesActive,
+      pointerShape = pointerShape,
+      taskbarState = taskbarState,
+      inputReading = inputActive,
+    )
 
   /** SIGWINCH: outdate the cached pixel geometry and queue a coalesced resize for the next poll. `forced` (SIGCONT)
     * delivers the resize even when the size is unchanged, so the repaint after a suspend still happens.

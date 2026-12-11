@@ -45,6 +45,47 @@ final class CursorReportSpec extends AnyFunSuite:
     assert(input.readCursorReport(50.millis) == Some(Position(2, 2)))
     assert(input.decode(10) == Some(Event.Key(KeyEvent(KeyCode.F(3), KeyModifiers.Ctrl))))
 
+  test("a reply that arrives just after the query timed out is not delivered as F3"):
+    // on a slow link `ESC[1;1R` can land after the deadline; outside the armed window it reads as F3, so a key the
+    // user never pressed reached the app. The grace window after a timed-out query still reads it as a reply.
+    var now   = 0L
+    val reply = csi("1;1R").iterator
+    val input = InputDecoder(
+      read = _ =>
+        if now == 0L then
+          now = 30L * 1_000_000L // the first read outlasts the 20 ms deadline
+          ScriptedInput.NothingAvailable
+        else if reply.hasNext then reply.next()
+        else ScriptedInput.NothingAvailable,
+      nanoTime = () => now,
+    )
+    assert(input.readCursorReport(20.millis).isEmpty)
+    assert(input.decode(10).isEmpty)
+
+  test("once the late-reply grace window has passed, the same bytes are F3 again"):
+    var now   = 0L
+    val f3    = csi("1;1R").iterator
+    val input = InputDecoder(
+      read = _ =>
+        if now == 0L then
+          now = 30L * 1_000_000L
+          ScriptedInput.NothingAvailable
+        else if f3.hasNext then f3.next()
+        else ScriptedInput.NothingAvailable,
+      nanoTime = () => now,
+    )
+    assert(input.readCursorReport(20.millis).isEmpty)
+    now += 2_000L * 1_000_000L // two seconds later: well past any late reply
+    assert(input.decode(10) == Some(Event.Key(KeyEvent(KeyCode.F(3), KeyModifiers.None))))
+
+  test("a backend not in raw mode refuses the query and writes nothing"):
+    // in cooked mode the tty echoes the reply onto the screen and line-buffers it, so no reader could receive it
+    WiredTerminal.using("xterm-256color") { harness =>
+      harness.forget()
+      assert(harness.backend.queryCursorPosition(50.millis) == Left(BackendError.NotInRawMode))
+      assert(harness.written.isEmpty)
+    }
+
   test("a terminal that never answers reports nothing rather than hanging"):
     // the ordinary outcome on a terminal with no support for the report, not a defect — hence a timeout and not a
     // blocking read

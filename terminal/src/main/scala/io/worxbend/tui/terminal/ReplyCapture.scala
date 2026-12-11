@@ -13,9 +13,10 @@ import scala.collection.mutable
   * round trip collects it.
   *
   * Render-thread-confined, like the decoder that owns it: exactly one instance per decoder, touched only by the thread
-  * that decodes.
+  * that decodes. `nanoTime` is the decoder's own monotonic clock, so the late-reply window is measured on the same
+  * clock as the deadline it extends.
   */
-private[terminal] final class ReplyCapture:
+private[terminal] final class ReplyCapture(nanoTime: () => Long):
 
   import ReplyCapture.*
 
@@ -37,6 +38,14 @@ private[terminal] final class ReplyCapture:
 
   /** Whether a `CSI … R` currently means a cursor-position report rather than the F3 key. */
   private var awaitingCursorReport = false
+
+  /** When the grace window after a timed-out cursor query closes, or `None` when no such window is open.
+    *
+    * A query that times out is often answered anyway, a moment later — a slow SSH hop, a busy multiplexer. Without the
+    * window that late `CSI 1 ; column R` is read as F3 (see [[InputDecoder]]'s `isFunctionKey3`), a key the user never
+    * pressed. For [[LateCursorReportGraceNanos]] after the timeout a `CSI … R` is still read, and dropped, as a reply.
+    */
+  private var lateCursorReportDeadline: Option[Long] = None
 
   /** Where the awaited cursor report said the cursor was, once one arrives. */
   private var reportedCursor: Option[Position] = None
@@ -83,16 +92,24 @@ private[terminal] final class ReplyCapture:
       deferredDropped += 1
     deferred.enqueue(event)
 
-  /** Whether a cursor-position query is outstanding, so a `CSI row ; column R` is its answer and not F3. */
-  def isAwaitingCursorReport: Boolean = awaitingCursorReport
+  /** Whether a `CSI row ; column R` is a cursor report and not F3: a query is outstanding, or one timed out within the
+    * last [[LateCursorReportGraceNanos]] and its answer may still be on the way.
+    */
+  def isAwaitingCursorReport: Boolean =
+    awaitingCursorReport || lateCursorReportDeadline.exists(deadline => nanoTime() - deadline < 0)
 
   /** Arms the cursor-position round trip: forgets any earlier report and reads `CSI … R` as the answer. */
   def armCursorReport(): Unit =
     awaitingCursorReport = true
     reportedCursor = None
+    lateCursorReportDeadline = None
 
-  /** Ends the cursor-position round trip, so `CSI … R` is the F3 key again. */
-  def disarmCursorReport(): Unit = awaitingCursorReport = false
+  /** Ends the cursor-position round trip. Answered, `CSI … R` is the F3 key again at once; unanswered, it stays a reply
+    * for the grace window, so the answer that arrives late is dropped instead of delivered as F3.
+    */
+  def disarmCursorReport(): Unit =
+    awaitingCursorReport = false
+    if reportedCursor.isEmpty then lateCursorReportDeadline = Some(nanoTime() + LateCursorReportGraceNanos)
 
   /** The cursor position the armed round trip received, or `None` while none has arrived. */
   def cursorReport: Option[Position] = reportedCursor
@@ -157,6 +174,7 @@ private[terminal] final class ReplyCapture:
     * space every other part of glyphora uses. Both conversions happen here, once.
     */
   def captureCursorReport(numbers: Seq[Int]): Unit =
+    lateCursorReportDeadline = None
     numbers match
       case Seq(row, column) if row >= 1 && column >= 1 => reportedCursor = Some(Position(column - 1, row - 1))
       case _                                           => ()
@@ -197,6 +215,11 @@ private[terminal] object ReplyCapture:
     * tenth of a second.
     */
   val DeferredQueueLimit: Int = 256
+
+  /** How long after a cursor query times out a `CSI … R` is still read as its late answer: one second. Long enough for
+    * a slow link to deliver the reply, short enough that a real F3 pressed afterwards is a key again.
+    */
+  private val LateCursorReportGraceNanos = 1_000_000_000L
 
   /** The leading parameter of the XTWINOPS reply that carries the text area's pixel size (`CSI 4 ; h ; w t`). Every
     * other leading value is a different XTWINOPS answer — `8` is the size in characters, `9` the screen size — and is
