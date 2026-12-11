@@ -29,3 +29,18 @@ final class PieChartSpec extends AnyFunSuite:
     pie.render(Rect(10, 0, 10, 3), buffer)
     // the legend cannot fit next to a disc, but it must not paint to the left of x = 10 either
     assert(trimmedLines(buffer).forall(line => line.take(10).isBlank))
+
+  test("a NaN slice leaves later sectors in their own colours"):
+    val data   = Seq(("a", 1.0), ("b", Double.NaN), ("c", 1.0), ("d", 1.0))
+    val buffer = rendered(PieChart(data, showLegend = false), 12, 7)
+    val colors = (for
+      y <- 0 until 7
+      x <- 0 until 12
+      cell = buffer.get(x, y)
+      if cell.symbol == "█"
+    yield cell.style.fg).distinct
+    assert(colors.size == 3)
+
+  test("a negative slice reads 0% in the legend"):
+    val lines = trimmedLines(rendered(PieChart(Seq(("a", 3.0), ("b", -1.0))), 30, 9))
+    assert(lines.exists(_.endsWith("■ b 0%")))

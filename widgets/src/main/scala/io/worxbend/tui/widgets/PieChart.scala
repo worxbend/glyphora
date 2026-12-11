@@ -13,7 +13,7 @@ final case class PieChart(
 ) extends Widget:
 
   def render(area: Rect, buffer: Buffer): Unit =
-    val total = data.map((_, value) => value).filter(_ > 0).sum
+    val total = data.map((_, value) => weight(value)).sum
     if !area.isEmpty && total > 0 then
       val legendWidth = if showLegend then LegendFit.width(data.map((label, _) => label), LegendPadding) else 0
       // a legend wider than the area would otherwise push the disc — and the legend's own left edge — outside it
@@ -24,7 +24,7 @@ final case class PieChart(
       val centerX     = area.x + discWidth / 2.0
       val centerY     = area.y + area.height / 2.0
       // the running total after each sector, so a point's angle can be looked up by the first edge it falls before
-      val cumulative  = data.scanLeft(0.0) { case (runningTotal, (_, value)) => runningTotal + math.max(0, value) }.tail
+      val cumulative  = data.scanLeft(0.0) { case (runningTotal, (_, value)) => runningTotal + weight(value) }.tail
       var y           = area.y
       while y < area.bottom do
         var x = area.x
@@ -48,9 +48,12 @@ final case class PieChart(
   /** Columns a legend entry needs beyond its label: the `■ ` swatch and the widest ` 100%` suffix. */
   private val LegendPadding = 7
 
+  /** A slice's share of the disc: negative and NaN values (`NaN > 0` is false) take none. */
+  private def weight(value: Double): Double = if value > 0 then value else 0.0
+
   private def renderLegend(area: Rect, buffer: Buffer, discWidth: Int, total: Double): Unit =
     data.take(area.height).zipWithIndex.foreach { case ((label, value), index) =>
-      val percent = math.round(value / total * 100)
+      val percent = math.round(weight(value) / total * 100)
       val entry   = s"■ $label $percent%"
       val x       = area.x + discWidth + 1
       buffer.setString(

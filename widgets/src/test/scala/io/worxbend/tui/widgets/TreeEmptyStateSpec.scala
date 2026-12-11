@@ -70,3 +70,10 @@ final class TreeEmptyStateSpec extends AnyFunSuite:
       assert(state.directoriesToLoad == Vector(root))
       assert(state.loadState(root) == DirectoryLoadState.Unloaded)
     }
+
+  test("reading an unloaded directory tree leaves its version unchanged"):
+    val state   = DirectoryTreeState(root)
+    val version = state.version
+    val _       = state.directoriesToLoad
+    val _       = state.directoriesToLoad
+    assert(state.version == version)

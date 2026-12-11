@@ -5,7 +5,7 @@ import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, NoSuchFileException, Path}
 
 final class DirectoryTreeSpec extends AnyFunSuite:
 
@@ -146,3 +146,24 @@ final class DirectoryTreeSpec extends AnyFunSuite:
     val state = DirectoryTreeState(root)
     state.loadVisible()
     assert(state.visiblePaths().size == 500)
+
+  test("rows under the empty relative root indent one step per level"):
+    val root    = Path.of("")
+    val branch  = Path.of("a")
+    val leaf    = branch.resolve("b")
+    val state   = DirectoryTreeState(root)
+    val entries = Vector(DirectoryEntry(branch, true, branch))
+    assert(state.install(state.beginLoad(root), Right(DirectoryListing(root, root, entries))))
+    assert(
+      state.install(
+        state.beginLoad(branch),
+        Right(DirectoryListing(branch, branch, Vector(DirectoryEntry(leaf, false, leaf)))),
+      )
+    )
+    state.expanded += branch
+    assert(trimmedLines(rendered(tree, state, 25, 3)).take(2) == Seq("▾ a/", "    b"))
+
+  test("a directory entry whose real path cannot be resolved keeps a normalized identity"):
+    val directory = fixture().resolve("src/./util")
+    val entry     = DirectoryListing.entryOf(directory, path => throw new NoSuchFileException(path.toString))
+    assert(entry == DirectoryEntry(directory, true, directory.toAbsolutePath.normalize))

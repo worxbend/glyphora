@@ -130,9 +130,10 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
   /** Retains only the current snapshot/expansion generation; acquisition changes and direct set mutations retire it. */
   private def view: View =
     val visible = cachedView
-    if visible.paths.isEmpty then
-      selected = None
-      offset = 0
+    if visible.paths.isEmpty && (selectedValue.nonEmpty || offsetValue != 0) then
+      selectedValue = None
+      offsetValue = 0
+      touch()
     visible
 
   private def cachedView: View = cached match
@@ -190,7 +191,7 @@ final case class DirectoryTree(
       )
 
   private def rowText(path: Path, isDirectory: Boolean, state: DirectoryTreeState): String =
-    val depth  = path.getNameCount - state.root.getNameCount - 1
+    val depth  = state.root.relativize(path).getNameCount - 1
     val indent = "  ".repeat(math.max(0, depth))
     val name   = path.getFileName.toString
     if isDirectory then

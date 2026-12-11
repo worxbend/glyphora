@@ -1,5 +1,6 @@
 package io.worxbend.tui.widgets
 
+import java.io.IOException
 import java.nio.file.{Files, Path}
 import java.util.Locale
 import scala.jdk.CollectionConverters.*
@@ -23,15 +24,23 @@ object DirectoryListing:
         val entries = stream
           .iterator()
           .asScala
-          .map { path =>
-            val isDirectory = Files.isDirectory(path)
-            DirectoryEntry(path, isDirectory, if isDirectory then path.toRealPath() else path)
-          }
+          .map(entryOf(_, _.toRealPath()))
           .toVector
           .sortBy(entry => (!entry.isDirectory, entry.path.getFileName.toString.toLowerCase(Locale.ROOT)))
         Right(DirectoryListing(directory, identity, entries))
       finally stream.close()
     catch case NonFatal(error) => Left(error)
+
+  /** One entry's metadata. A directory that vanishes or is renamed between `Files.list` and `realPath` keeps a
+    * normalized absolute identity rather than failing every sibling in the listing.
+    */
+  private[widgets] def entryOf(path: Path, realPath: Path => Path): DirectoryEntry =
+    val isDirectory = Files.isDirectory(path)
+    DirectoryEntry(path, isDirectory, if isDirectory then identityOf(path, realPath) else path)
+
+  private def identityOf(directory: Path, realPath: Path => Path): Path =
+    try realPath(directory)
+    catch case _: IOException => directory.toAbsolutePath.normalize
 
 /** Observable acquisition state; failure stays failed until explicitly retried or invalidated. */
 enum DirectoryLoadState:
