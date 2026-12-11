@@ -245,3 +245,8 @@ final class KeyEventParseSpec extends AnyFunSuite:
 
   test("toString renders a code point above the BMP as its character"):
     assert(KeyEvent.charAt(0x1f600).toString == "KeyEvent(Char(😀), None)")
+
+  test("parse accepts every modifier KeyModifiers names, lower-cased"):
+    KeyModifiers.All.names.foreach: name =>
+      val parsed = KeyEvent.parse(s"${name.toLowerCase(Locale.ROOT)}+f5")
+      assert(parsed.map(_.modifiers.names) == Right(Seq(name)), name)

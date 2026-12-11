@@ -60,3 +60,9 @@ final class RgbaImageSpec extends AnyFunSuite:
   test("fromColors refuses an image with no pixels"):
     assert(RgbaImage.fromColors(Seq.empty).isLeft)
     assert(RgbaImage.fromColors(Seq(Seq.empty)).isLeft)
+
+  test("fromColors reports an image too large for one array as Left, naming the size"):
+    // one shared row: the sizes alone overflow the byte budget, so no pixel is ever converted
+    val row   = Vector.fill[Color.Rgb](20000)(Color.Rgb(0, 0, 0))
+    val error = RgbaImage.fromColors(Seq.fill(40000)(row))
+    assert(error.left.exists(_.contains("20000x40000")))

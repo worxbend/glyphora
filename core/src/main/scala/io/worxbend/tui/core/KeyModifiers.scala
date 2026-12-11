@@ -45,8 +45,10 @@ object KeyModifiers:
       */
     def show: String = FlagBits.show(m, Named)
 
-  /** Every modifier paired with its name, in bit order: the single table [[names]] and [[show]] both read. */
-  private val Named: Seq[(KeyModifiers, String)] = Seq(
+  /** Every modifier paired with its name, in bit order: the single table [[names]], [[show]] and the key-spec parser
+    * ([[KeyEvent.parse]]) all read.
+    */
+  private[core] val Named: Seq[(KeyModifiers, String)] = Seq(
     Shift -> "Shift",
     Ctrl  -> "Ctrl",
     Alt   -> "Alt",

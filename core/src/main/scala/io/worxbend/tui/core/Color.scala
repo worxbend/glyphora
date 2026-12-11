@@ -494,8 +494,10 @@ object Color:
   private val GrayscaleStart: Int = 8
   private val GrayscaleStep: Int  = 10
 
-  /** The first sixteen palette entries, in xterm order — what `Indexed(0)`..`Indexed(15)` name. */
-  private val AnsiPalette: Vector[Color] =
+  /** The first sixteen palette entries, in xterm order — what `Indexed(0)`..`Indexed(15)` name, and what SGR 30–37
+    * (40–47) and 90–97 (100–107) index in [[AnsiParser]], so the parser and [[paletteRgb]] cannot disagree.
+    */
+  private[core] val AnsiPalette: Vector[Color] =
     Vector(
       Black,
       Red,

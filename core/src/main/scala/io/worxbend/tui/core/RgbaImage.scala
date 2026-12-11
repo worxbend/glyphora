@@ -86,12 +86,15 @@ object RgbaImage:
     RgbaImage(width, height, bytes)
 
   /** An opaque image from rows of colours — the shape the half-block `Image` widget takes. Ragged rows are padded with
-    * black; `Left` when there are no pixels at all. Channels outside `0..255` are clamped on the way in, the same way
-    * [[Color.approximateRgb]] reads an unchecked [[Color.Rgb]], so the stored pixel matches every other reader.
+    * black; `Left` when there are no pixels at all, or when the image needs more bytes than one array can hold.
+    * Channels outside `0..255` are clamped on the way in, the same way [[Color.approximateRgb]] reads an unchecked
+    * [[Color.Rgb]], so the stored pixel matches every other reader.
     */
   def fromColors(rows: Seq[Seq[Color.Rgb]]): Either[String, RgbaImage] =
     val width = rows.map(_.size).maxOption.getOrElse(0)
+    val bytes = width.toLong * rows.size * 4
     if rows.isEmpty || width == 0 then Left("an image needs at least one pixel")
+    else if bytes > MaxBytes then Left(s"an image of ${width}x${rows.size} is too large: $bytes bytes")
     else
       // indexed once up front: a List row read per pixel would make the conversion quadratic in the row length
       val indexed = rows.iterator.map(_.toIndexedSeq).toIndexedSeq

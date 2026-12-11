@@ -259,13 +259,13 @@ final class AnsiParser:
   /** The single-parameter colour codes: the 16 named foregrounds and backgrounds and the three "default" resets. */
   private def applyPlainColor(code: Int): Unit =
     code match
-      case _ if code >= 30 && code <= 37   => fg = Some(Named(code - 30))
+      case _ if code >= 30 && code <= 37   => fg = Some(Color.AnsiPalette(code - 30))
       case 39                              => fg = None
-      case _ if code >= 40 && code <= 47   => bg = Some(Named(code - 40))
+      case _ if code >= 40 && code <= 47   => bg = Some(Color.AnsiPalette(code - 40))
       case 49                              => bg = None
       case 59                              => underlineColor = None
-      case _ if code >= 90 && code <= 97   => fg = Some(Named(code - 90 + 8))
-      case _ if code >= 100 && code <= 107 => bg = Some(Named(code - 100 + 8))
+      case _ if code >= 90 && code <= 97   => fg = Some(Color.AnsiPalette(code - 90 + 8))
+      case _ if code >= 100 && code <= 107 => bg = Some(Color.AnsiPalette(code - 100 + 8))
       case _                               => () // unknown or unsupported: dropped
 
   /** The `4` family: `4` and `4:1` are the plain underline, `4:0` turns every underline off, `4:2`–`4:5` pick a styled
@@ -439,26 +439,6 @@ object AnsiParser:
 
   private val Esc: Char = '\u001b'
   private val Bel: Char = '\u0007'
-
-  /** The sixteen named colours in SGR order: 30–37 (and 40–47) index the first eight, 90–97 (and 100–107) the rest. */
-  private val Named: Vector[Color] = Vector(
-    Color.Black,
-    Color.Red,
-    Color.Green,
-    Color.Yellow,
-    Color.Blue,
-    Color.Magenta,
-    Color.Cyan,
-    Color.White,
-    Color.BrightBlack,
-    Color.BrightRed,
-    Color.BrightGreen,
-    Color.BrightYellow,
-    Color.BrightBlue,
-    Color.BrightMagenta,
-    Color.BrightCyan,
-    Color.BrightWhite,
-  )
 
   /** Where the parser is in the escape grammar between two characters — and so between two chunks. */
   private enum State:

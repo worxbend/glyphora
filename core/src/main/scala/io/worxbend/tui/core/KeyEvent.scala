@@ -221,8 +221,9 @@ object KeyEvent:
   /** `InputDecoder` reports the kitty protocol's F13-F35 block, so a spec must be able to name those keys too. */
   private val MaxFunctionKey = 35
 
-  private val ModifierNames: Map[String, KeyModifiers] =
-    Map("ctrl" -> KeyModifiers.Ctrl, "alt" -> KeyModifiers.Alt, "shift" -> KeyModifiers.Shift)
+  /** The spec spelling of every modifier, derived from [[KeyModifiers.Named]] so a modifier added there parses too. */
+  private val ModifierNames: Seq[(String, KeyModifiers)] =
+    KeyModifiers.Named.map((flag, name) => name.toLowerCase(Locale.ROOT) -> flag)
 
   /** The Ctrl combinations a terminal cannot report as themselves, keyed by the character's code point: the name the
     * key actually arrives under, and the spec to bind instead.

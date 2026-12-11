@@ -367,11 +367,24 @@ final class Buffer(val area: Rect):
     val clipped = region.intersection(area)
     if !clipped.isEmpty then
       val memoized = MemoizedStyleTransform(transform)
-      foreachIndex(clipped): (_, _, index) =>
-        if !continuations(index) then
-          val cell   = cells(index)
-          val styled = memoized(cell.style)
-          if styled != cell.style then cells(index) = cell.copy(style = styled)
+      restyleCells(clipped)(cell => memoized(cell.style))
+
+  /** The in-place restyle walk behind [[mapStyle]] and the colour effects: every cell of `region` inside `area` gets
+    * `styled(cell)` as its style, its symbol untouched.
+    *
+    * The one owner of the two invariants an in-place style write leans on. Continuation cells are skipped, because they
+    * hold [[Cell.Empty]] and take their colour from the cell that owns them (see [[setStyle]]). And only the style
+    * changes, so the symbol's width and the continuation layout stay valid without going through [[set]]. A cell whose
+    * style comes back unchanged is not rewritten, so an unchanged frame allocates nothing.
+    *
+    * `inline` with an `inline` function parameter, like [[foreachIndex]] it expands to: no closure per cell.
+    */
+  private[core] inline def restyleCells(region: Rect)(inline styled: Cell => Style): Unit =
+    foreachIndex(region): (_, _, index) =>
+      if !continuations(index) then
+        val cell = cells(index)
+        val next = styled(cell)
+        if next != cell.style then cells(index) = cell.copy(style = next)
 
   /** Copies `region` of `source` into this buffer with the region's top-left landing at `at`.
     *
