@@ -314,7 +314,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     val wasRaw = rawMode
     alternateScreen = false // observable to `body` so tests can assert the terminal was handed back
     rawMode = false
-    try Right(body)
+    try Backend.attempt(body)
     finally
       alternateScreen = wasAlt
       rawMode = wasRaw

@@ -388,7 +388,8 @@ trait Backend:
   /** Temporarily hands the real terminal back so `body` can own it — leave the alternate screen, drop raw mode and
     * mouse capture, run `body` (e.g. launch `$EDITOR`), then restore the app's screen and force a full repaint. Must
     * run on the render thread. The default just runs `body` without touching the terminal, so headless/basic backends
-    * stay correct.
+    * stay correct; it lets an exception from `body` propagate. `JLine3Backend` and [[HeadlessBackend]] instead report a
+    * non-fatal one as `Left(BackendError.Io)`.
     */
   def suspend[A](body: => A): Either[BackendError, A] =
     Right(body)

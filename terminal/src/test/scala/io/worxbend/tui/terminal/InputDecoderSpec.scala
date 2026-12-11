@@ -170,6 +170,12 @@ final class InputDecoderSpec extends AnyFunSuite:
     assert(buttonOf("<1;10;5M") == MouseButton.Middle)
     assert(buttonOf("<2;10;5M") == MouseButton.Right)
 
+  test("an extra-button press (back, button byte 128) is dropped rather than read as a left click"):
+    assert(decoder(csi("<128;10;5M")*).decode(10).isEmpty)
+
+  test("an extra-button release (forward, button byte 129) is dropped rather than read as a middle click"):
+    assert(decoder(csi("<129;10;5m")*).decode(10).isEmpty)
+
   test("an SGR release still names its button, unlike the legacy encoding"):
     assert(
       decoded(csi("<2;3;3m")*) ==

@@ -27,6 +27,12 @@ private[terminal] object MouseReports:
     */
   private val WheelBit = 64
 
+  /** Bit 7 of a mouse report's button byte: set for xterm's extra buttons 8-11 (a mouse's side "back"/"forward"
+    * buttons, bytes 128-131). [[MouseButton]] has no name for them, and reading only the low two bits would turn a back
+    * press into a left click on whatever sits under the pointer, so such a report is dropped.
+    */
+  private val ExtraButtonBit = 128
+
   /** The low two bits of a mouse report's button byte, which name the button involved. */
   private val ButtonMask = 3
 
@@ -107,8 +113,14 @@ private[terminal] object MouseReports:
 
   /** The [[Event.Mouse]] a button byte and a zero-based position describe, with the button byte carrying no format
     * bias: SGR's parameter has none to start with, and [[urxvt]] and [[x10]] subtract [[X10Bias]] before calling.
+    *
+    * `None` for an extra-button report ([[ExtraButtonBit]]), which names a button this ADT cannot express.
     */
   def event(buttonBits: Int, x: Int, y: Int, isPress: Boolean): Option[Event] =
+    if (buttonBits & ExtraButtonBit) != 0 then None
+    else Some(Event.Mouse(mouseEvent(buttonBits, x, y, isPress)))
+
+  private def mouseEvent(buttonBits: Int, x: Int, y: Int, isPress: Boolean): MouseEvent =
     val kind      =
       if (buttonBits & WheelBit) != 0 then wheelKind(buttonBits)
       else if (buttonBits & MotionBit) != 0 then
@@ -122,7 +134,7 @@ private[terminal] object MouseReports:
     // a mouse report carries the same shift/alt/ctrl bitmask as a CSI modifier parameter, shifted up by two positions
     val modifiers = InputDecoder.modifiersFromBits(buttonBits >> MouseModifierShift)
     val pressed   = pressedButton(buttonBits)
-    Some(Event.Mouse(MouseEvent(Position(math.max(0, x), math.max(0, y)), kind, modifiers, pressed)))
+    MouseEvent(Position(math.max(0, x), math.max(0, y)), kind, modifiers, pressed)
 
   /** Which button the report names.
     *
