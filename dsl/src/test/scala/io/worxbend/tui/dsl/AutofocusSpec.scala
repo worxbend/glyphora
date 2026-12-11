@@ -75,17 +75,17 @@ final class AutofocusSpec extends AnyFunSuite with PilotFixture:
   test("autofocus opts a non-interactive element into the tab order the way focusable does"):
     val element = text("read me").autofocus
     assert(element.props.focusable && element.props.autofocus)
-    assert(FocusPass.autofocusRequest(column(text("a"), element)).contains(AutofocusRequest(0, None)))
+    assert(FocusOracle.autofocusRequest(column(text("a"), element)).contains(AutofocusRequest(0, None)))
 
   test("the first request in the tab order wins when two elements ask"):
     val tree = column(text("a").autofocus.key("a"), text("b").autofocus.key("b"))
-    assert(FocusPass.autofocusRequest(tree).contains(AutofocusRequest(0, Some("a"))))
+    assert(FocusOracle.autofocusRequest(tree).contains(AutofocusRequest(0, Some("a"))))
 
   test("a request counts only focusables, so its index is a tab-order position"):
     val tree  = column(text("plain"), text("also plain"), text("wants focus").autofocus.key("k"))
-    assert(FocusPass.autofocusRequest(tree).contains(AutofocusRequest(0, Some("k"))))
+    assert(FocusOracle.autofocusRequest(tree).contains(AutofocusRequest(0, Some("k"))))
     val mixed = column(text("first").focusable, text("wants focus").autofocus.key("k"))
-    assert(FocusPass.autofocusRequest(mixed).contains(AutofocusRequest(1, Some("k"))))
+    assert(FocusOracle.autofocusRequest(mixed).contains(AutofocusRequest(1, Some("k"))))
 
   test("a tree with no request answers None"):
-    assert(FocusPass.autofocusRequest(column(text("a"), text("b").focusable)).isEmpty)
+    assert(FocusOracle.autofocusRequest(column(text("a"), text("b").focusable)).isEmpty)

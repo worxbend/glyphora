@@ -43,10 +43,11 @@ object Breakpoint:
 
 /** What the focus pass and the version watch need from a resolved tree, collected by the very walk that resolved it.
   *
-  * Each field is what one of the separate walks the frame used to make answers — [[FocusPass.focusKeys]],
-  * [[FocusPass.autofocusRequest]], [[FocusScope.of]] and [[StateWatch.collect]] — and `FramePassSpec` holds the fused
-  * walk to exactly their answers. `states` are the versioned states the tree paints, each once, in pre-order; their
-  * versions are read after the paint, not here, because a render may itself adjust a state.
+  * Each field is what one of the separate walks the frame used to make answers — the focus keys, the autofocus request
+  * and the focus scopes, whose reference walks now live test-side in `FocusOracle`, and [[StateWatch.collect]] — and
+  * `FramePassSpec` holds the fused walk to exactly their answers. `states` are the versioned states the tree paints,
+  * each once, in pre-order; their versions are read after the paint, not here, because a render may itself adjust a
+  * state.
   */
 private[dsl] final case class FrameAnalysis(
     focusKeys: Vector[Option[String]],

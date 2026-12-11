@@ -346,7 +346,7 @@ final class FocusSpec extends AnyFunSuite with PilotFixture:
     val field    = TextInputState()
     val composed = layers(FocusPass.suppressFocus(responsive(_ => column(input(field)))), text("dialog"))
     val resolved = ResponsivePass.resolve(composed, Size(40, 8))
-    assert(FocusPass.focusKeys(resolved).isEmpty)
+    assert(FocusOracle.focusKeys(resolved).isEmpty)
     assert(!EventRouter.dispatchKey(resolved, KeyEvent(KeyCode.Char('x'), KeyModifiers.None)))
     assert(field.value == "")
 
@@ -383,7 +383,7 @@ final class FocusSpec extends AnyFunSuite with PilotFixture:
     val tracker = FocusTracker()
     // content twice the viewport height, so there is somewhere to scroll to
     val root    = scrollView(column(input(TextInputState())), contentHeight = 8, scroll)
-    tracker.reconcile(FocusPass.focusKeys(root), FocusPass.autofocusRequest(root))
+    tracker.reconcile(FocusOracle.focusKeys(root), FocusOracle.autofocusRequest(root))
     tracker.focusTo(focusedIndex)
     val tree    = FocusPass.decorate(root, tracker, Style.Default)
     val area    = Rect(0, 0, 20, 4)
@@ -407,8 +407,8 @@ final class FocusSpec extends AnyFunSuite with PilotFixture:
     // the node itself: a control handed straight to it got neither a focus index nor a recorded area.
     val tracker = FocusTracker()
     val root    = FilledElement(button("press me")(()), Style.Default)
-    assert(FocusPass.focusKeys(root).size == 1)
-    tracker.reconcile(FocusPass.focusKeys(root), FocusPass.autofocusRequest(root))
+    assert(FocusOracle.focusKeys(root).size == 1)
+    tracker.reconcile(FocusOracle.focusKeys(root), FocusOracle.autofocusRequest(root))
     val tree    = FocusPass.decorate(root, tracker, Style.Default)
     val area    = Rect(0, 0, 20, 1)
     tree.widget.render(area, Buffer(area))
@@ -440,7 +440,7 @@ final class FocusSpec extends AnyFunSuite with PilotFixture:
     // its area before the button inside it, so the button carries the greater paint sequence.
     val tracker = FocusTracker()
     val root    = scrollView(column(button("press me")(())), contentHeight = 2, ScrollViewState())
-    tracker.reconcile(FocusPass.focusKeys(root), FocusPass.autofocusRequest(root))
+    tracker.reconcile(FocusOracle.focusKeys(root), FocusOracle.autofocusRequest(root))
     val tree    = FocusPass.decorate(root, tracker, Style.Default)
     val area    = Rect(0, 0, 20, 4)
     tree.widget.render(area, Buffer(area))

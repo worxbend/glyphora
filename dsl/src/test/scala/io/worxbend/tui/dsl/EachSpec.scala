@@ -28,29 +28,29 @@ final class EachSpec extends AnyFunSuite:
 
   test("the keys reach the focus pass in depth-first order"):
     val tree = column(each(processes)(_.pid.toString)(row)*)
-    assert(FocusPass.focusKeys(tree) == Vector(Some("1"), Some("42"), Some("7")))
+    assert(FocusOracle.focusKeys(tree) == Vector(Some("1"), Some("42"), Some("7")))
 
   test("focus follows the item when one is inserted above it"):
     val tracker = FocusTracker()
     val before  = column(each(processes)(_.pid.toString)(row)*)
-    tracker.reconcile(FocusPass.focusKeys(before), FocusPass.autofocusRequest(before))
+    tracker.reconcile(FocusOracle.focusKeys(before), FocusOracle.autofocusRequest(before))
     tracker.focusTo(1) // the editor
     // A deliberate move forgets the remembered key, so reconcile once more to re-derive it from the new index.
-    tracker.reconcile(FocusPass.focusKeys(before), FocusPass.autofocusRequest(before))
+    tracker.reconcile(FocusOracle.focusKeys(before), FocusOracle.autofocusRequest(before))
     assert(tracker.focusedKey.contains("42"))
 
     val grown = column(each(Process(99, "daemon") +: processes)(_.pid.toString)(row)*)
-    tracker.reconcile(FocusPass.focusKeys(grown), FocusPass.autofocusRequest(grown))
+    tracker.reconcile(FocusOracle.focusKeys(grown), FocusOracle.autofocusRequest(grown))
     assert(tracker.focusedIndex == 2, "the editor moved down one, and focus should have moved with it")
     assert(tracker.focusedKey.contains("42"))
 
   test("without keys the same insertion leaves focus on the position, not the item"):
     val tracker = FocusTracker()
     val before  = column(processes.map(row)*)
-    tracker.reconcile(FocusPass.focusKeys(before), FocusPass.autofocusRequest(before))
+    tracker.reconcile(FocusOracle.focusKeys(before), FocusOracle.autofocusRequest(before))
     tracker.focusTo(1)
     val grown   = column((Process(99, "daemon") +: processes).map(row)*)
-    tracker.reconcile(FocusPass.focusKeys(grown), FocusPass.autofocusRequest(grown))
+    tracker.reconcile(FocusOracle.focusKeys(grown), FocusOracle.autofocusRequest(grown))
     assert(tracker.focusedIndex == 1, "this is the behaviour `each` exists to replace")
 
   test("an empty list produces no children and splices cleanly"):

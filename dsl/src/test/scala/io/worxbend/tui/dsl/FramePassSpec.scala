@@ -51,18 +51,18 @@ final class FramePassSpec extends AnyFunSuite:
     Seq(Size(80, 24), Size(30, 10)).foreach { size =>
       val frame = framed(tangled, size)
       val tree  = frame.tree
-      assert(frame.analysis.focusKeys == FocusPass.focusKeys(tree), s"at $size")
-      assert(frame.analysis.autofocus == FocusPass.autofocusRequest(tree), s"at $size")
-      assert(frame.analysis.scopes == FocusScope.of(tree), s"at $size")
+      assert(frame.analysis.focusKeys == FocusOracle.focusKeys(tree), s"at $size")
+      assert(frame.analysis.autofocus == FocusOracle.autofocusRequest(tree), s"at $size")
+      assert(frame.analysis.scopes == FocusOracle.scopes(tree), s"at $size")
       assert(frame.analysis.states.map(identity) == StateWatch.collect(tree).map(_._1), s"at $size")
     }
 
   test("the analysis of an unresolved tree matches the separate walks over the same tree"):
     val tree     = tangled
     val analysis = FrameAnalysis.of(tree)
-    assert(analysis.focusKeys == FocusPass.focusKeys(tree))
-    assert(analysis.autofocus == FocusPass.autofocusRequest(tree))
-    assert(analysis.scopes == FocusScope.of(tree))
+    assert(analysis.focusKeys == FocusOracle.focusKeys(tree))
+    assert(analysis.autofocus == FocusOracle.autofocusRequest(tree))
+    assert(analysis.scopes == FocusOracle.scopes(tree))
 
   test("keys reach the focused element through the path retained by decoration, across wrappers and scroll views"):
     val pressed    = scala.collection.mutable.ArrayBuffer.empty[String]

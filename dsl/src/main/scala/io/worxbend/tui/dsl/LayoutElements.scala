@@ -228,7 +228,7 @@ final case class PanelElement(
     * they are written over the border and clipped to it, so they never widen the box.
     */
   private[dsl] override def intrinsicWidth(height: Int): Option[Int] =
-    val chrome = borderCells(w.Borders.Left) + borderCells(w.Borders.Right) + padding.horizontalCells
+    val chrome = chromeCells.width
     constrainedWidth(
       Option
         .when(content.nonEmpty)(
@@ -242,28 +242,25 @@ final case class PanelElement(
     * [[constrainedHeight]] has found no explicit constraint of the caller's own to honour instead.
     */
   private def framedHeight(width: Int): Option[Int] =
-    // Every drawn border side eats one cell across its own axis, and the padding eats whatever it was asked for on
-    // top of that. Counting the sides that are actually drawn, rather than assuming all four, is what keeps a
-    // `.borders(Borders.Top)` panel from reserving two rows it never paints. A caption on a side with no border
-    // reserves the outermost row too — the same rule `w.Block.inner` applies — so the measurement can never hand a
-    // scrollView a height that leaves the panel's last content row unreachable.
-    val chrome      = borderCells(w.Borders.Left) + borderCells(w.Borders.Right) + padding.horizontalCells
-    val topInset    = rowsAbove(w.Borders.Top, w.TitlePosition.Top)
-    val bottomInset = rowsAbove(w.Borders.Bottom, w.TitlePosition.Bottom)
-    val rows        = topInset + bottomInset + padding.verticalCells
-    val gaps        = spacing * math.max(0, content.size - 1)
-    measuredHeights(content, math.max(0, width - chrome)).map(_.sum + gaps + rows)
+    val chrome = chromeCells
+    val gaps   = spacing * math.max(0, content.size - 1)
+    measuredHeights(content, math.max(0, width - chrome.width)).map(_.sum + gaps + chrome.height)
 
-  /** One cell if that side of the frame is drawn, none if it is not — the column rule `w.Block.inner` applies. */
-  private def borderCells(side: w.Borders): Int = if borders.hasAny(side) then 1 else 0
-
-  /** How many rows one horizontal edge of the frame costs the content: one for a border, one for a caption with no
-    * border under it, and one — not two — when there is both. The same rule `w.Block.inner` applies, computed here from
-    * the same `blockTitles` the render hands the block, so a titled borderless panel measures the row its caption is
-    * written on.
+  /** The columns and rows the frame costs the content: borders, captions with no border under them, and padding.
+    *
+    * Read off `block.inner` itself rather than restated here, so measurement and render share one inset rule — a
+    * `.borders(Borders.Top)` panel reserves only the row it paints, and a titled borderless panel measures the row its
+    * caption is written on. The probe is large enough that `inner`'s clamp to an empty rect never applies.
     */
-  private def rowsAbove(side: w.Borders, position: w.TitlePosition): Int =
-    if borders.hasAny(side) || blockTitles.exists(_.position == position) then 1 else 0
+  private def chromeCells: Size =
+    val probe = Rect(0, 0, PanelProbeCells, PanelProbeCells)
+    val inner = block.inner(probe)
+    Size(probe.width - inner.width, probe.height - inner.height)
+
+/** The side of the square [[PanelElement]] measures its chrome against: far past any real padding plus border, so the
+  * probe's inner rect is never clamped empty.
+  */
+private val PanelProbeCells = 1 << 30
 
 private[dsl] object PanelSlots:
 
