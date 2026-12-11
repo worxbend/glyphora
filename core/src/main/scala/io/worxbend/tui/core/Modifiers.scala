@@ -50,6 +50,14 @@ object Modifiers:
     */
   val All: Modifiers = Named.foldLeft(Modifiers.None) { case (accumulated, (flag, _)) => accumulated | flag }
 
+  /** Fails fast when a hand-written per-flag table elsewhere in `core` (an SGR code list, a style word list) leaves a
+    * flag of [[All]] out — otherwise a new flag would be dropped silently by whatever renders through that table.
+    * `owner` names the table in the message.
+    */
+  private[core] def requireCovered(flags: Iterable[Modifiers], owner: String): Unit =
+    val missing = All.without(flags.foldLeft(Modifiers.None)(_ | _))
+    require(missing.isEmpty, s"$owner has no entry for ${missing.show}")
+
   // the extension bodies are one-line forwarders to [[FlagBits]], the bitset kernel shared with [[KeyModifiers]];
   // the docs stay here because they are the published API's contract
   extension (m: Modifiers)

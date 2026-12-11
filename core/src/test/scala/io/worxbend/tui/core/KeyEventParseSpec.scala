@@ -250,3 +250,9 @@ final class KeyEventParseSpec extends AnyFunSuite:
     KeyModifiers.All.names.foreach: name =>
       val parsed = KeyEvent.parse(s"${name.toLowerCase(Locale.ROOT)}+f5")
       assert(parsed.map(_.modifiers.names) == Right(Seq(name)), name)
+
+  test("a char key outside the Unicode range produces no text instead of throwing"):
+    assert(KeyCode.Char(0x110000).text.isEmpty)
+
+  test("a key event with a negative code point prints the raw number instead of throwing"):
+    assert(KeyEvent(KeyCode.Char(-1), KeyModifiers.None).toString == "KeyEvent(Char(invalid -1), None)")

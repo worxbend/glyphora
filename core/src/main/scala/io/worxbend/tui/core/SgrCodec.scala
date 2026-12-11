@@ -199,3 +199,6 @@ private[tui] object SgrCodec:
       Modifiers.Hidden                         -> "28",
       Modifiers.CrossedOut                     -> "29",
     )
+
+  Modifiers.requireCovered(ModifierCodes.map(_._1), "SgrCodec.ModifierCodes")
+  Modifiers.requireCovered(ResetCodes.map(_._1), "SgrCodec.ResetCodes")

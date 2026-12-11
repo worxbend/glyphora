@@ -55,12 +55,13 @@ private[core] final class FrameDiff(
       val changed   = nextDirectives(index) == Buffer.AlwaysUpdateCode ||
         !previous.sameCell(previousCells(index), candidate) ||
         vacatedContinuation(index, start) ||
-        released(index)
+        released(index) ||
+        releasedReservedColumn(index, end)
       if changed && !nextContinuations(index) && nextDirectives(index) != Buffer.SkipCode then
         emit(originX + index - start, y, candidate)
         // the reserved column exists only for a two-column cluster, so this is the pair the workaround is about
         if trailingCellPolicy == TrailingCellPolicy.Clear && index + 1 < end && nextContinuations(index + 1)
-          && CharWidth.hasEmojiPresentationSelector(candidate.symbol)
+          && nextDirectives(index + 1) != Buffer.SkipCode && CharWidth.hasEmojiPresentationSelector(candidate.symbol)
         then emit(originX + index + 1 - start, y, Cell(" ", candidate.style))
       index += 1
 
@@ -115,6 +116,14 @@ private[core] final class FrameDiff(
     */
   private def released(index: Int): Boolean =
     previousDirectives(index) == Buffer.SkipCode && nextDirectives(index) != Buffer.SkipCode
+
+  /** Whether `index` owns a two-column grapheme whose reserved column was just [[released]].
+    *
+    * The reserved column itself is never emitted — it is a continuation — so the release has to repaint its owner,
+    * which redraws both columns. Without this the terminal kept the image's last slice in the right half.
+    */
+  private def releasedReservedColumn(index: Int, rowEnd: Int): Boolean =
+    index + 1 < rowEnd && nextContinuations(index + 1) && released(index + 1)
 
 private[core] object FrameDiff:
 

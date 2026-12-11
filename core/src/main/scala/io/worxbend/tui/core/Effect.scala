@@ -130,7 +130,7 @@ object Effect:
               val sourceX = x - shiftX
               val sourceY = y - shiftY
               val cell    = if area.contains(sourceX, sourceY) then snapshot.get(sourceX, sourceY) else Cell.Empty
-              buffer.set(x, y, cell)
+              setInside(buffer, area, x, y, cell)
               x -= 1
             y += 1
 
@@ -236,7 +236,15 @@ object Effect:
           val symbol = steps(step)
           area.foreachPosition: (x, y) =>
             val cell = buffer.get(x, y)
-            if !cell.isBlank then buffer.set(x, y, cell.copy(symbol = symbol))
+            if !cell.isBlank then setInside(buffer, area, x, y, cell.copy(symbol = symbol))
+
+  /** Writes `cell` at `(x, y)` without letting it reach past `area`: a two-column cluster on the area's last column
+    * would claim the column to its right, outside the effect's area, so it becomes a blank in its own style instead —
+    * the same edge rule [[Buffer.fill]] and [[Buffer.blit]] apply.
+    */
+  private[core] def setInside(buffer: Buffer, area: Rect, x: Int, y: Int, cell: Cell): Unit =
+    if x == area.right - 1 && CharWidth.ofCluster(cell.symbol) == 2 then buffer.set(x, y, Cell(" ", cell.style))
+    else buffer.set(x, y, cell)
 
   /** Light shade to full block — the default ramp for [[evolve]]. */
   val ShadeSymbols: Seq[String] = Seq("░", "▒", "▓", "█")
@@ -455,7 +463,7 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
             val fresh = evaluate(level, rendered, scratch, area)
             cache.evaluated(level) = Some(fresh)
             fresh
-        buffer.set(x, y, cells((y - area.y) * area.width + (x - area.x)))
+        Effect.setInside(buffer, area, x, y, cells((y - area.y) * area.width + (x - area.x)))
         x -= 1
       y -= 1
     // a finished run will not ask again; the cells are an area's worth per step, so do not keep them around

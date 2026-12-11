@@ -20,6 +20,11 @@ private[core] object StyleSyntax:
     "crossed-out" -> Modifiers.CrossedOut,
   )
 
+  Modifiers.requireCovered(Attributes.map(_._2), "StyleSyntax.Attributes")
+
+  /** Every attribute word, in the order [[render]] writes them — what [[MarkupLiteral]]'s error message lists. */
+  private[core] def attributeWords: Seq[String] = Attributes.map(_._1)
+
   private val Underlines: Seq[(String, UnderlineStyle)] = Seq(
     "straight-underline" -> UnderlineStyle.Straight,
     "double-underline"   -> UnderlineStyle.Double,

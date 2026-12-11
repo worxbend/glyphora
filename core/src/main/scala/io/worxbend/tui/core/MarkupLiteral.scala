@@ -82,7 +82,7 @@ object MarkupLiteral:
   )
 
   private val Vocabulary: String =
-    "an attribute (bold, dim, italic, underline, blink, rapid-blink, reverse, hidden, crossed-out or strike, " +
+    s"an attribute (${StyleSyntax.attributeWords.mkString(", ")} or strike, " +
       "underline=double|curly|dotted|dashed), " +
       "a colour (red, bright red, bright_cyan, #ff8800, ansi(208)) for the foreground, 'on <colour>' for the background, " +
       "fg=<colour>, bg=<colour>, link=<url>, or [/] (or [/name]) to close the innermost tag"
@@ -175,7 +175,7 @@ object MarkupLiteral:
 
     /** A tag `body` that runs into hole `index`, which must stand as the whole value of its last `key=` word. */
     private def openHoleTag(body: String, index: Int): Either[String, Unit] =
-      val key = body.trim.split("\\s+").lastOption.filter(_.endsWith("="))
+      val key = tagWords(body).lastOption.filter(_.endsWith("="))
       if index == parts.length - 1 then Left(s"the tag [$body is never closed with ]")
       else
         key match
@@ -193,7 +193,7 @@ object MarkupLiteral:
                     "a value is text, not markup"
                 )
               case Some(hole) =>
-                val words = body.trim.split("\\s+").toList.dropRight(1).filter(_.nonEmpty)
+                val words = tagWords(body).dropRight(1)
                 openTag(words.mkString(" "), Some(hole(index)), body).map(_ => pending = Some(body))
 
     private def steps: List[Attribute] = stack.toList.flatten
@@ -209,7 +209,7 @@ object MarkupLiteral:
       written.remove(written.length - 1)
 
     private def openTag(body: String, trailingHole: Option[Attribute], asWritten: String): Either[String, Unit] =
-      val words = body.trim.split("\\s+").toList.filter(_.nonEmpty)
+      val words = tagWords(body)
       if words == List("/") then
         if stack.isEmpty then Left("[/] closes nothing: there is no open tag before it")
         else Right(closeTag())
@@ -258,7 +258,10 @@ object MarkupLiteral:
 
   /** A tag's words as the error messages and the named-close check compare them: lower case, single-spaced. */
   private def normalizedTag(body: String): String =
-    body.trim.split("\\s+").filter(_.nonEmpty).mkString(" ").toLowerCase(java.util.Locale.ROOT)
+    tagWords(body).mkString(" ").toLowerCase(java.util.Locale.ROOT)
+
+  /** A tag body split into its whitespace-separated words, with no empty word for a blank body. */
+  private def tagWords(body: String): List[String] = body.trim.split("\\s+").toList.filter(_.nonEmpty)
 
   /** Whether a named close `[/name]` names the open tag written as `open` (both normalised): the same words, or — for a
     * tag that is a single `key=value` word, `[link=…]`, `[fg=…]` — the key alone.
@@ -428,8 +431,11 @@ object MarkupLiteral:
       case Some(c) => '{ Some(${ encodeColor(c) }) }
       case None    => '{ None }
 
-  /** `Modifiers` is an opaque `Int`, so the held flags are ORed back together out of the public constants. */
-  private def encodeModifiers(modifiers: Modifiers)(using Quotes): Expr[Modifiers] =
+  /** `Modifiers` is an opaque `Int`, so the held flags are ORed back together out of the public constants. A flag
+    * missing from the table aborts the expansion instead of silently encoding as unset.
+    */
+  private def encodeModifiers(modifiers: Modifiers)(using q: Quotes): Expr[Modifiers] =
+    import q.reflect.report
     val flags: List[(Modifiers, Expr[Modifiers])] = List(
       Modifiers.Bold       -> '{ Modifiers.Bold },
       Modifiers.Dim        -> '{ Modifiers.Dim },
@@ -441,6 +447,8 @@ object MarkupLiteral:
       Modifiers.Hidden     -> '{ Modifiers.Hidden },
       Modifiers.CrossedOut -> '{ Modifiers.CrossedOut },
     )
+    val unencodable                               = modifiers.without(flags.foldLeft(Modifiers.None)(_ | _._1))
+    if !unencodable.isEmpty then report.errorAndAbort(s"markup cannot encode modifiers ${unencodable.show}")
     flags.filter((flag, _) => modifiers.hasAny(flag)).foldLeft('{ Modifiers.None }) { (acc, entry) =>
       val one = entry._2
       '{ $acc | $one }

@@ -15,10 +15,13 @@ final case class KeyEvent(code: KeyCode, modifiers: KeyModifiers):
     */
   override def toString: String = s"KeyEvent($codeText, ${modifiers.show})"
 
-  /** The key itself, with a [[KeyCode.Char]]'s code point rendered as the character it stands for. */
+  /** The key itself, with a [[KeyCode.Char]]'s code point rendered as the character it stands for. An invalid code
+    * point prints as its raw number: `toString` feeds logs and test failures, so it must not throw.
+    */
   private def codeText: String = code match
-    case KeyCode.Char(codePoint) => s"Char(${Character.toString(codePoint)})"
-    case other                   => other.toString
+    case KeyCode.Char(codePoint) if !Character.isValidCodePoint(codePoint) => s"Char(invalid $codePoint)"
+    case KeyCode.Char(codePoint)                                           => s"Char(${Character.toString(codePoint)})"
+    case other                                                             => other.toString
 
 object KeyEvent:
 

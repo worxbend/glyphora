@@ -35,7 +35,9 @@ enum KeyCode:
     */
   case Modifier(key: ModifierKey)
 
-  /** The text this key produces: the code point as a string for [[Char]], empty for every named key. */
+  /** The text this key produces: the code point as a string for [[Char]], empty for every named key and for a [[Char]]
+    * whose code point is not a valid Unicode one (negative or above U+10FFFF), which no decoder produces.
+    */
   def text: String = this match
-    case Char(codePoint) => Character.toString(codePoint)
+    case Char(codePoint) => if Character.isValidCodePoint(codePoint) then Character.toString(codePoint) else ""
     case _               => ""

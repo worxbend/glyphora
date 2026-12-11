@@ -162,3 +162,15 @@ final class StyleModifierSpec extends AnyFunSuite:
   test("the factories layer the way the builders they replace do"):
     assert(Style.Default.patch(Style.fg(Color.Red)) == Style.fg(Color.Red))
     assert(Style.fg(Color.Red).patch(Style.bg(Color.Blue)) == Style.of(Color.Red, Color.Blue))
+
+  test("every modifier survives a render and parse round trip"):
+    val all = Style.mods(Modifiers.All)
+    assert(Style.parse(Style.render(all)) == Right(all))
+
+  test("the absolute SGR for every modifier carries every attribute code"):
+    assert(SgrCodec.absolute(Style.mods(Modifiers.All), AnsiColors.TrueColor) == "\u001b[0;1;2;3;4;5;6;7;8;9m")
+
+  test("requireCovered names the flag a per-flag table leaves out"):
+    val error = intercept[IllegalArgumentException]:
+      Modifiers.requireCovered(Seq(Modifiers.All.without(Modifiers.RapidBlink)), "Table")
+    assert(error.getMessage.contains("Table has no entry for RapidBlink"))

@@ -2,7 +2,7 @@ package io.worxbend.tui.core
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import scala.concurrent.duration.{Duration, DurationInt}
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration}
 
 final class EffectSpec extends AnyFunSuite:
 
@@ -251,3 +251,32 @@ final class EffectSpec extends AnyFunSuite:
     val effect = Effect.delay((100 * 365).days, Effect.fadeIn((200 * 365).days))
     assert(effect.duration == Duration.Inf)
     assert(!effect.isDone(1.second))
+
+  private def wideAtEdgeFrame(): Buffer =
+    val buffer = Buffer(Rect(0, 0, 6, 1))
+    buffer.setString(0, 0, "ab漢", Style.Default)
+    buffer.setString(4, 0, "XY", Style.Default)
+    buffer
+
+  test("slideIn never lets a wide glyph on the area's last column spill past it"):
+    val buffer = wideAtEdgeFrame()
+    Effect.slideIn(MotionDirection.Left, 4.seconds, Easing.Linear).process(3.seconds, buffer, Rect(0, 0, 4, 1))
+    assert(buffer.get(3, 0) == Cell(" ", Style.Default))
+    assert(buffer.get(4, 0).symbol == "X")
+
+  test("evolve never lets a wide symbol on the area's last column spill past it"):
+    // column 3 is the area's last and holds text, so evolve writes its symbol there
+    val buffer = Buffer(Rect(0, 0, 6, 1))
+    buffer.setString(0, 0, "ab cXY", Style.Default)
+    Effect.evolve(Seq("漢"), 1.second).process(Duration.Zero, buffer, Rect(0, 0, 4, 1))
+    assert(buffer.get(3, 0) == Cell(" ", Style.Default))
+    assert(buffer.get(4, 0).symbol == "X")
+
+  test("patterned never copies a wide glyph on the area's last column past it"):
+    val buffer     = wideAtEdgeFrame()
+    val wideAtEdge = new Effect:
+      def duration: Duration                                                 = 1.second
+      def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
+        buffer.set(area.right - 1, area.y, Cell("漢", Style.Default))
+    Effect.patterned((progress, _, _, _) => progress)(wideAtEdge).process(Duration.Zero, buffer, Rect(0, 0, 4, 1))
+    assert(buffer.get(4, 0).symbol == "X")

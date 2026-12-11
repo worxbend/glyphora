@@ -165,3 +165,18 @@ final class BufferDiffDirectiveSpec extends AnyFunSuite:
     val out      = Seq.newBuilder[Position]
     previous.diff(next, (x, y, _) => out += Position(x, y), TrailingCellPolicy.Clear)
     assert(out.result().forall(_.x >= 2))
+
+  test("a skipped reserved column keeps the trailing-cell blank off an image"):
+    val previous = frame("ab")
+    val next     = Buffer(Rect(0, 0, 6, 2))
+    next.setString(0, 0, "⚠️", Style.Default)
+    next.setDiffDirective(Rect(1, 0, 1, 1), DiffDirective.Skip)
+    val out      = Seq.newBuilder[Position]
+    previous.diff(next, (x, y, _) => out += Position(x, y), TrailingCellPolicy.Clear)
+    assert(out.result() == Seq(Position(0, 0)))
+
+  test("releasing a wide glyph's reserved column repaints the glyph that owns it"):
+    val previous = frame("漢")
+    previous.setDiffDirective(Rect(1, 0, 1, 1), DiffDirective.Skip)
+    val next     = frame("漢")
+    assert(positionsOf(previous, next) == Seq(Position(0, 0)))
