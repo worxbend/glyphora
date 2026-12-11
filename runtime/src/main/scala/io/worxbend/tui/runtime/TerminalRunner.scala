@@ -64,7 +64,9 @@ final class TerminalRunner(
       config.onTaskError.getOrElse(failures),
     )
 
-    val capture = installCapture(loop)
+    val installed = installCapture(loop)
+    val capture   = installed.map(_.capture)
+    val batch     = installed.flatMap(_.batch)
 
     val outcome                             = new RunOutcome
     var setupIncomplete                     = true
@@ -97,7 +99,7 @@ final class TerminalRunner(
                     loop,
                     configWith(opened),
                     capture,
-                    () => { opened.foreach(_.flush()); printAboveBatch.foreach(_.flush()) },
+                    () => { opened.foreach(_.flush()); batch.foreach(_.flush()) },
                   )
                 outcome.recordResult(report(loopOutcome, failures.collected))
                 // One final bounded batch per queue, not a drain-until-empty: self-requeueing producers cannot postpone
@@ -120,8 +122,7 @@ final class TerminalRunner(
         // last, once the terminal is the shell's again: the partial line this flushes belongs under the restored prompt,
         // not on an alternate screen that is about to be discarded
         // a batch whose flush the closed loop discarded: its lines belong under the prompt too, before the partial line
-        release(printAboveBatch.foreach(_.drainToFallback()))
-        printAboveBatch = None
+        release(batch.foreach(_.drainToFallback()))
         release(capture.foreach(_.restore()))
 
     capture match
@@ -247,7 +248,7 @@ final class TerminalRunner(
     * loop is closed or its queue is full, so no line is lost. A `printAbove` the backend refuses is dropped here rather
     * than ending the loop: the next frame's own draw reports a broken backend.
     */
-  private def installCapture(loop: RenderThread.RenderLoop): Option[StdioCapture] =
+  private def installCapture(loop: RenderThread.RenderLoop): Option[InstalledCapture] =
     config.captureStdio.getOrElse(CaptureStdio.Off) match
       case CaptureStdio.Off           => None
       case CaptureStdio.PrintAbove    =>
@@ -262,20 +263,20 @@ final class TerminalRunner(
             (line, stderr) => (if stderr then capture.priorErr else capture.priorOut).println(line),
           )
         capture.install()
-        printAboveBatch = Some(batch)
-        Some(capture)
+        Some(InstalledCapture(capture, Some(batch)))
       case CaptureStdio.Console(ring) =>
         val capture = StdioCapture(
           line => ring.log(LogLevel.Info, "stdout", line),
           line => ring.log(LogLevel.Warning, "stderr", line),
         )
         capture.install()
-        Some(capture)
+        Some(InstalledCapture(capture, None))
 
-  /** The `PrintAbove` batch of the current run, if any: drained to the original stream at teardown, where a flush the
-    * closing loop discarded would otherwise lose its lines. Set and read on the render thread.
+  /** The streams one run swapped in, plus its `PrintAbove` batch if any. Kept per run, not on the runner, so a nested
+    * run on the same instance cannot overwrite or clear the outer run's batch before the outer teardown drains it to
+    * the original stream.
     */
-  private var printAboveBatch: Option[PrintAboveBatch] = None
+  private final case class InstalledCapture(capture: StdioCapture, batch: Option[PrintAboveBatch])
 
 object TerminalRunner:
   /** Releases an already-owned backend when application preparation failed before a runner existed. No terminal modes

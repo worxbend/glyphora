@@ -98,16 +98,12 @@ object Async:
   def run[A](work: => A)(onResult: A => Unit)(using
       onError: AsyncErrorHandler = AsyncErrorHandler.toRenderThread()
   ): Unit =
-    val target   = captureTarget()
-    val delivery = target.reserve()
-    val errors   = onError.forInvocation(target, delivery.enqueue)
+    val delivery = captureTarget().reserve()
+    val errors   = onError.forInvocation(delivery.enqueue)
     try
       onWorker {
         try
-          val outcome: Either[Throwable, A] =
-            try Right(work)
-            catch case NonFatal(error) => Left(error)
-          outcome match
+          attempt(work) match
             case Right(value) => delivery.enqueue(() => onResult(value))
             case Left(error)  => errors.handle(error)
         finally delivery.releaseIfUnused()
@@ -128,9 +124,7 @@ object Async:
     try
       onWorker {
         try
-          val outcome: Either[Throwable, A] =
-            try Right(work)
-            catch case NonFatal(error) => Left(error)
+          val outcome = attempt(work)
           delivery.enqueue(() => onDone(outcome))
         finally delivery.releaseIfUnused()
       }
@@ -144,7 +138,7 @@ object Async:
     * `RejectedExecutionException` synchronously on owner overload.
     */
   def after(delay: FiniteDuration)(body: => Unit): Cancelable =
-    scheduleCancelable(body, repeat = false)(task => scheduler.schedule(task, delay.toMillis, TimeUnit.MILLISECONDS))
+    scheduleCancelable(body, repeat = false)(scheduleOnce(_, delay))
 
   /** The floor for a repeating interval: `scheduleAtFixedRate` rejects a non-positive period. */
   private val MinIntervalMillis: Long = 1L
@@ -158,10 +152,35 @@ object Async:
     * the wake failed stays accepted. A tick that finds its owner closed retires the timer (see the class notes).
     */
   def every(interval: FiniteDuration)(body: => Unit): Cancelable =
+    scheduleCancelable(body, repeat = true)(scheduleRepeating(_, interval))
+
+  /** Arms `task` once on the shared timer thread, `delay` from now. Shared with [[TaskScope]]. */
+  private[runtime] def scheduleOnce(task: Runnable, delay: FiniteDuration): Future[?] =
+    scheduler.schedule(task, delay.toMillis, TimeUnit.MILLISECONDS)
+
+  /** Arms `task` every `interval` on the shared timer thread, first firing one interval out, with the interval floored
+    * at [[MinIntervalMillis]]. Shared with [[TaskScope]], so both timer entry points round the same way.
+    */
+  private[runtime] def scheduleRepeating(task: Runnable, interval: FiniteDuration): Future[?] =
     val millis = math.max(MinIntervalMillis, interval.toMillis)
-    scheduleCancelable(body, repeat = true)(task =>
-      scheduler.scheduleAtFixedRate(task, millis, millis, TimeUnit.MILLISECONDS)
-    )
+    scheduler.scheduleAtFixedRate(task, millis, millis, TimeUnit.MILLISECONDS)
+
+  /** One timer firing's hand-off to the owner: a repeating tick coalesces through `enqueueRepeating`, a one-shot
+    * enqueues once, and a throwing dispatch goes to [[reportDispatchFailure]] rather than ending a periodic task inside
+    * its own future. Shared with [[TaskScope]], whose timers run on the same scheduler.
+    */
+  private[runtime] def dispatchTick(delivery: RenderThread.RenderLoop#Delivery, repeat: Boolean)(
+      body: () => Unit
+  ): Unit =
+    try
+      if repeat then delivery.enqueueRepeating(body)
+      else delivery.enqueue(body)
+    catch case NonFatal(error) => reportDispatchFailure(error)
+
+  /** `work`'s value, or its non-fatal failure as a `Left`; a fatal error still propagates. */
+  private[runtime] def attempt[A](work: => A): Either[Throwable, A] =
+    try Right(work)
+    catch case NonFatal(error) => Left(error)
 
   /** Execute rather than submit: escaping failures (including a throwing error policy) must reach the worker's
     * uncaught-exception handler, not disappear inside an unobserved Future.
@@ -202,11 +221,7 @@ object Async:
       scheduled.set(
         schedule(() =>
           if target.isClosed then retire()
-          else
-            try
-              if repeat then delivery.enqueueRepeating(() => body)
-              else delivery.enqueue(() => body)
-            catch case NonFatal(error) => reportDispatchFailure(error)
+          else dispatchTick(delivery, repeat)(() => body)
         )
       )
       () => retire()
@@ -261,17 +276,12 @@ object Async:
 trait AsyncErrorHandler:
   def handle(error: Throwable): Unit
 
-  /** Binds a reporting policy to the runner arming this invocation. Worker-side policies keep their behavior. */
-  private[runtime] def forInvocation(target: RenderThread.RenderLoop): AsyncErrorHandler =
-    val _ = target
-    this
-
-  private[runtime] def forInvocation(
-      target: RenderThread.RenderLoop,
-      enqueue: (() => Unit) => Unit,
-  ): AsyncErrorHandler =
+  /** Binds a reporting policy to one `Async.run` invocation, where `enqueue` posts to the runner that armed it.
+    * Worker-side policies keep their behavior.
+    */
+  private[runtime] def forInvocation(enqueue: (() => Unit) => Unit): AsyncErrorHandler =
     val _ = enqueue
-    forInvocation(target)
+    this
 
 object AsyncErrorHandler:
   /** Rethrows on the worker thread, where the JVM's default uncaught-exception handler prints the stack trace to
@@ -296,31 +306,19 @@ object AsyncErrorHandler:
     * between runners. Direct calls to `handle` retain the loop captured when the policy was constructed.
     */
   def toRenderThread(): AsyncErrorHandler =
-    bound(Async.captureTarget(), error => throw error)
+    val target = Async.captureTarget()
+    Reporting(error => throw error, error => target.enqueue(() => throw error))
 
   /** Reports on the runner arming each `Async.run`, not the worker's globally resolved destination. Safe to share as a
     * long-lived given. A direct `handle` outside `Async.run` uses ordinary render-thread routing.
     */
   def onRenderThread(report: Throwable => Unit): AsyncErrorHandler =
-    new AsyncErrorHandler:
-      def handle(error: Throwable): Unit = RenderThread.runLater(report(error))
-      override private[runtime] def forInvocation(target: RenderThread.RenderLoop): AsyncErrorHandler =
-        bound(target, report)
-      override private[runtime] def forInvocation(
-          target: RenderThread.RenderLoop,
-          enqueue: (() => Unit) => Unit,
-      ): AsyncErrorHandler                                                                            =
-        val _ = target
-        error => enqueue(() => report(error))
+    Reporting(report, error => RenderThread.runLater(report(error)))
 
-  private def bound(target: RenderThread.RenderLoop, report: Throwable => Unit): AsyncErrorHandler =
-    new AsyncErrorHandler:
-      def handle(error: Throwable): Unit = target.enqueue(() => report(error))
-      override private[runtime] def forInvocation(owner: RenderThread.RenderLoop): AsyncErrorHandler =
-        bound(owner, report)
-      override private[runtime] def forInvocation(
-          owner: RenderThread.RenderLoop,
-          enqueue: (() => Unit) => Unit,
-      ): AsyncErrorHandler                                                                           =
-        val _ = owner
-        error => enqueue(() => report(error))
+  /** A policy that runs `report` on a render thread: `direct` routes a plain `handle` call, and each `Async.run`
+    * invocation rebinds it to post `report` to the runner that armed that call.
+    */
+  private final class Reporting(report: Throwable => Unit, direct: Throwable => Unit) extends AsyncErrorHandler:
+    def handle(error: Throwable): Unit                                                            = direct(error)
+    override private[runtime] def forInvocation(enqueue: (() => Unit) => Unit): AsyncErrorHandler =
+      error => enqueue(() => report(error))

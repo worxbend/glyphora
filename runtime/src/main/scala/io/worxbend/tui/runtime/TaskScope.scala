@@ -1,6 +1,6 @@
 package io.worxbend.tui.runtime
 
-import java.util.concurrent.{Future, TimeUnit}
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.collection.mutable
 import scala.concurrent.duration.FiniteDuration
@@ -62,9 +62,8 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
       Async.onWorker {
         if task.active then
           val result =
-            try Right(work)
+            try Async.attempt(work)
             catch
-              case NonFatal(error)  => Left(error)
               case error: Throwable =>
                 task.cancel()
                 throw error
@@ -79,18 +78,13 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
 
   /** One owner-thread callback after the delay, guarded even if already queued when cancelled. */
   def after(delay: FiniteDuration)(body: => Unit): Cancelable =
-    schedule(body, repeat = false)(callback =>
-      Async.scheduler.schedule(callback, delay.toMillis, TimeUnit.MILLISECONDS)
-    )
+    schedule(body, repeat = false)(Async.scheduleOnce(_, delay))
 
   /** Repeated owner-thread callbacks. Intervals below one millisecond are rounded up; ticks while delivery is pending
     * or running coalesce, rather than accumulating for replay.
     */
   def every(interval: FiniteDuration)(body: => Unit): Cancelable =
-    val millis = math.max(1L, interval.toMillis)
-    schedule(body, repeat = true)(callback =>
-      Async.scheduler.scheduleAtFixedRate(callback, millis, millis, TimeUnit.MILLISECONDS)
-    )
+    schedule(body, repeat = true)(Async.scheduleRepeating(_, interval))
 
   private def schedule(body: => Unit, repeat: Boolean)(submitTimer: Runnable => Future[?]): Cancelable =
     val task = register(None)
@@ -100,14 +94,9 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
       task.install(
         submitTimer(() =>
           // a firing that finds the task inactive (owner retired, scope closed, or cancelled under a racing close)
-          // retires it rather than firing on; a throwing wake is reported instead of ending the periodic task inside
-          // its own future — see `Async.scheduleCancelable`, whose runnable makes the same two moves
+          // retires it rather than firing on
           if !task.active then task.cancel()
-          else
-            try
-              if repeat then delivery.enqueueRepeating(() => task.deliver(body, repeat))
-              else delivery.enqueue(() => task.deliver(body, repeat))
-            catch case NonFatal(error) => Async.reportDispatchFailure(error)
+          else Async.dispatchTick(delivery, repeat)(() => task.deliver(body, repeat))
         )
       )
     catch
