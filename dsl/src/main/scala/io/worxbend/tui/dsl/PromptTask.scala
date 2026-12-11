@@ -230,7 +230,11 @@ private final class TaskApp[A](
       .daemon()
       .name(s"glyphora-task-$label")
       .unstarted { () =>
-        val result = Try(work(log, post, () => cancelled.get()))
+        // Try treats InterruptedException as fatal and rethrows it: work that does not catch the cancel's interrupt
+        // itself would die with a trace on stderr instead of winding down
+        val result =
+          try Try(work(log, post, () => cancelled.get()))
+          catch case interrupted: InterruptedException => Failure(interrupted)
         produced = Some(result)
         if !cancelled.get() then
           val _ = loop.execute(complete(Some(result)))

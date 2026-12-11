@@ -3,6 +3,8 @@ package io.worxbend.tui.dsl
 import io.worxbend.tui.core.Rect
 import io.worxbend.tui.runtime.{Async, Cancelable, TaskScope}
 
+import java.util.concurrent.RejectedExecutionException
+
 /** The value of a [[useTask]]: still running, finished with a value, or failed.
   *
   * `Loading` is also the answer on a host with no render loop to deliver a result to — a `Console.print` or a
@@ -78,7 +80,10 @@ def useMemo[A](deps: Any*)(compute: => A): A =
   * when the call stops being reached — a result that arrives after its node has gone is never delivered. Cancellation
   * follows `TaskScope`'s contract: best effort, the work itself is not interrupted.
   *
-  * On a host without a render loop (print mode, `Snapshot.render`) nothing is started and the answer stays `Loading`.
+  * On a host without a render loop (print mode, `Snapshot.render`) nothing is started and the answer stays `Loading`. A
+  * start the render owner refuses — its callback capacity exhausted, or its task scope already closed — answers
+  * [[Loadable.Failed]] with that `RejectedExecutionException` or `IllegalStateException` instead of throwing out of the
+  * view; the next change of `deps` tries again.
   */
 def useTask[A](deps: Any*)(work: => A): Loadable[A] =
   val store   = ViewState.current
@@ -145,11 +150,20 @@ private[dsl] final class TaskCell[A](var deps: Seq[Any]) extends ViewState.HookR
     launches += 1
     val stamp = launches
     if scope.isEmpty then scope = Async.scopeIfRunning()
-    running = scope.map(_.runCatching(work()) { result =>
-      if alive && stamp == launches then
-        value = result.fold(Loadable.Failed(_), Loadable.Ready(_))
-        requestFrame()
-    })
+    running =
+      try
+        scope.map(_.runCatching(work()) { result =>
+          if alive && stamp == launches then
+            value = result.fold(Loadable.Failed(_), Loadable.Ready(_))
+            requestFrame()
+        })
+      catch
+        case refused @ (_: RejectedExecutionException | _: IllegalStateException) =>
+          // refused at submission (owner overloaded, or its scope retired): answer it here rather than out of the
+          // view, and drop the scope so the next launch takes whatever render owner is current then
+          scope = None
+          value = Loadable.Failed(refused)
+          None
 
   def dispose(): Unit =
     alive = false

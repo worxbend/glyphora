@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind, Position, Style}
+import io.worxbend.tui.core.{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind, Position, Style}
 import io.worxbend.tui.terminal.PointerShape
 
 /** Named key constants and constructors, so handlers read `onKey(Key.Up){ … }` instead of matching raw
@@ -159,15 +159,16 @@ extension [E <: Element](element: E)
       element.props.copy(onMouseContext = Some(context => handler(context) || previous.exists(_(context))))
     )
 
-  /** A mouse press inside this element (`MouseEventKind.Down`).
+  /** A left-button press inside this element (`MouseEventKind.Down` with `MouseButton.Left`).
     *
     * This is the same press the framework's own click-to-activate behavior reacts to, and a handler here runs first, so
-    * a click bound this way consumes the press and the built-in behavior does not also fire.
+    * a click bound this way consumes the press and the built-in behavior does not also fire. A right or middle press is
+    * left to bubble, so a `contextMenu` around the element still opens on it.
     */
-  def onClick(handler: => Unit): element.Self = bindMouse(element)(Set(MouseEventKind.Down))(_ => handler)
+  def onClick(handler: => Unit): element.Self = bindLeftPress(element)(_ => handler)
 
   /** As [[onClick]], but the handler is told which cell was pressed. */
-  def onClickAt(handler: Position => Unit): element.Self = bindMouse(element)(Set(MouseEventKind.Down))(handler)
+  def onClickAt(handler: Position => Unit): element.Self = bindLeftPress(element)(handler)
 
   /** The pointer moved over this element with no button held (`MouseEventKind.Moved`).
     *
@@ -219,10 +220,19 @@ extension [E <: Element](element: E)
 private def bindMouse[E <: Element](
     element: E
 )(kinds: Set[MouseEventKind])(handler: Position => Unit): element.Self =
+  bindMouseWhen(element)(event => kinds.contains(event.kind))(handler)
+
+/** [[bindMouse]] for a left-button press only, the press the built-in click-to-activate behaviors answer to. */
+private def bindLeftPress[E <: Element](element: E)(handler: Position => Unit): element.Self =
+  bindMouseWhen(element)(event => event.kind == MouseEventKind.Down && event.button == MouseButton.Left)(handler)
+
+private def bindMouseWhen[E <: Element](
+    element: E
+)(claims: MouseEvent => Boolean)(handler: Position => Unit): element.Self =
   val previous = element.props.onMouse
   element.withProps(
     element.props.copy(onMouse = Some { (event: MouseEvent) =>
-      if kinds.contains(event.kind) then
+      if claims(event) then
         handler(event.position)
         true
       else previous.exists(_(event))

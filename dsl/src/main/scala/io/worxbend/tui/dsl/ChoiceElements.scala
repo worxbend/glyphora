@@ -300,7 +300,9 @@ private[dsl] final case class DropdownScrimElement(
       case _                   => false
   }
 
-/** Mutually exclusive options: Up/Down move the selection while focused. */
+/** Mutually exclusive options: Up/Down move the selection while focused, and a left click on an option's row selects
+  * it. A right or middle press is left to bubble, so a `contextMenu` around the group still opens.
+  */
 final case class RadioGroupElement(
     options: Seq[String],
     selected: Int,
@@ -310,9 +312,9 @@ final case class RadioGroupElement(
   type Self = RadioGroupElement
   override def debugName: String = "radioGroup"
   def widget: Widget             = w.RadioGroup(options, selected, props.style, focusStyled(props).bold)
-  private[dsl] def withProps(props: ElementProps): RadioGroupElement     = copy(props = props)
-  private[dsl] override def claim: SizeClaim                             = SizeClaim.rows(math.max(1, options.size))
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
+  private[dsl] def withProps(props: ElementProps): RadioGroupElement         = copy(props = props)
+  private[dsl] override def claim: SizeClaim                                 = SizeClaim.rows(math.max(1, options.size))
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     if options.isEmpty then None
     else
       Some(
@@ -321,6 +323,16 @@ final case class RadioGroupElement(
           case KeyEvent(KeyCode.Up, _)   => onSelect(math.max(selected - 1, 0))
         })
       )
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
+    Option.when(options.nonEmpty)(selectClickedOption)
+
+  /** The group draws one option per row from the top of its area, as many as fit. */
+  private def selectClickedOption(event: MouseEvent, area: Rect): Boolean =
+    val row = event.position.y - area.y
+    val hit = event.kind == MouseEventKind.Down && event.button == MouseButton.Left &&
+      row >= 0 && row < math.min(options.size, area.height)
+    if hit then onSelect(row)
+    hit
 
 /** A value slider: Left/Right adjust by `range.step`, Home/End jump to the bounds, while focused.
   *
@@ -550,9 +562,10 @@ final case class DatePickerElement(
         case KeyEvent(KeyCode.PageUp, _)    => state.moveMonths(-1)
         case KeyEvent(KeyCode.PageDown, _)  => state.moveMonths(1)
         case KeyEvent(KeyCode.Char('t'), _) => state.goToToday()
-      }).orElse(keys { case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) =>
-        state.select()
-        onSelect(state.cursor)
+      }).orElse(keys {
+        case event @ KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) =>
+          state.select()
+          onSelect(state.cursor)
       })
     )
 

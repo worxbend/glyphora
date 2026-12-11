@@ -111,7 +111,7 @@ final case class TreeElement(
   private[dsl] def withProps(props: ElementProps): TreeElement               = copy(props = props)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys { case KeyEvent(KeyCode.Enter, _) => state.toggle(nodes) }
+      keys { case event @ KeyEvent(KeyCode.Enter, _) if isPlainTyping(event) => state.toggle(nodes) }
         .orElse(selectionKeys(() => state.selectNext(nodes), () => state.selectPrevious(nodes)))
     )
 
@@ -143,8 +143,9 @@ final case class MenuElement(
       case _                           => SizeClaim.Fill
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys { case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) =>
-        state.selected.filter(index => items.lift(index).exists(_.selectable)).foreach(onSelect)
+      keys {
+        case event @ KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) =>
+          state.selected.filter(index => items.lift(index).exists(_.selectable)).foreach(onSelect)
       }.orElse(selectionKeys(() => state.selectNext(items), () => state.selectPrevious(items)))
     )
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some(handleMouse)
@@ -200,7 +201,7 @@ final case class SelectionListElement(
   private[dsl] def withProps(props: ElementProps): SelectionListElement      = copy(props = props)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys { case KeyEvent(KeyCode.Char(' '), _) => state.selected.foreach(onToggle) }
+      keys { case event @ KeyEvent(KeyCode.Char(' '), _) if isPlainTyping(event) => state.selected.foreach(onToggle) }
         .orElse(selectionKeys(() => state.selectNext(items.size), () => state.selectPrevious(items.size)))
         .orElse(
           selectionJumpKeys(
@@ -277,7 +278,7 @@ final case class DirectoryTreeElement(
   private[dsl] def withProps(props: ElementProps): DirectoryTreeElement      = copy(props = props)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys { case KeyEvent(KeyCode.Enter, _) => state.toggle() }
+      keys { case event @ KeyEvent(KeyCode.Enter, _) if isPlainTyping(event) => state.toggle() }
         .orElse(selectionKeys(() => state.selectNext(), () => state.selectPrevious()))
     )
 
@@ -518,7 +519,7 @@ final case class TreeTableElement[K](
     Some(wheelScrolls(() => state.selectPrevious(nodes), () => state.selectNext(nodes)))
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(
-      keys { case KeyEvent(KeyCode.Enter, _) => state.toggle(nodes) }
+      keys { case event @ KeyEvent(KeyCode.Enter, _) if isPlainTyping(event) => state.toggle(nodes) }
         .orElse(unmodified(keys {
           case KeyEvent(KeyCode.Right, _) if !state.selected.exists(state.expanded.contains) => state.toggle(nodes)
           case KeyEvent(KeyCode.Left, _) if state.selected.exists(state.expanded.contains)   => state.toggle(nodes)

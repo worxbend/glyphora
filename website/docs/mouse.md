@@ -158,7 +158,7 @@ named builder for each kind, the mouse-side counterpart of `.onKey`:
 
 ```scala
 row(text(label), text(count))
-  .onClick { select(row) }                          // a press (MouseEventKind.Down)
+  .onClick { select(row) }                          // a left press (MouseEventKind.Down)
   .onScroll(up = zoom.update(_ + 1), down = zoom.update(_ - 1))
 
 panel("Canvas")(canvasView)
@@ -313,7 +313,7 @@ panel("Canvas")(canvasView)
 
 | Builder | Fires on |
 |---|---|
-| `.onClick` | a button press (`Down`), with no argument |
+| `.onClick` | a left-button press (`Down`), with no argument — a right or middle press keeps bubbling, so a `contextMenu` still opens |
 | `.onClickAt` | the same press, told which cell it landed on |
 | `.onScroll` | a wheel turn — both directions are taken together, because a wheel that scrolls one way only is a bug |
 | `.onDrag` | motion with a button held (`Drag`) |

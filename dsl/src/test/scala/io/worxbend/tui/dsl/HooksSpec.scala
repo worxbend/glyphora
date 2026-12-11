@@ -134,6 +134,23 @@ final class HooksSpec extends AnyFunSuite with PilotFixture:
     pilot.interrupt()
     val _       = pilot.awaitTermination()
 
+  test("a useTask the owner refuses to start answers Failed instead of ending the run"):
+    // more starts in one view evaluation than the owner admits callbacks for: the render thread cannot drain
+    // deliveries while it is still evaluating, so the starts past capacity are refused synchronously
+    val backend = HeadlessBackend(Size(30, 3))
+    val starts  = 1100
+    val app     = new TuiApp:
+      def view(using ReactiveScope, Theme): Element =
+        val answers = (0 until starts).map(index => useTask(index)(index))
+        val refused = answers.count:
+          case Loadable.Failed(_) => true
+          case _                  => false
+        text(s"refused:${refused > 0}")
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitUntil("the refused starts on screen")(pilot.screenLines.headOption.exists(_.startsWith("refused:true")))
+    pilot.interrupt()
+    assert(pilot.awaitTermination())
+
   test("a useTask whose node disappears before it completes is never delivered"):
     val backend             = HeadlessBackend(Size(30, 3))
     val release             = CountDownLatch(1)

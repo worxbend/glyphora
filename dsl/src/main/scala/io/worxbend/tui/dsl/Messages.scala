@@ -3,6 +3,7 @@ package io.worxbend.tui.dsl
 import io.worxbend.tui.widgets.NoticeLevel
 
 import scala.util.DynamicVariable
+import scala.util.matching.Regex
 
 /** Every word and marker the framework draws on its own, in one table an application can translate.
   *
@@ -243,11 +244,21 @@ final case class Messages(
   /** [[composerPasted]] with `{lines}` filled in. */
   def pastedLines(lines: Int): String = composerPasted.replace("{lines}", lines.toString)
 
-  /** `template` with each `{name}` replaced by its value — how the prompts fill in their validation messages. */
+  /** `template` with each `{name}` replaced by its value — how the prompts fill in their validation messages. One pass
+    * over the template, so a value that itself contains `{name}` (typed input, say) is written as it is, never
+    * expanded. A placeholder with no value stays as written.
+    */
   private[dsl] def filled(template: String, values: (String, Any)*): String =
-    values.foldLeft(template)((text, entry) => text.replace(s"{${entry._1}}", entry._2.toString))
+    val lookup = values.toMap
+    Messages.Placeholder.replaceAllIn(
+      template,
+      found => Regex.quoteReplacement(lookup.get(found.group(1)).fold(found.matched)(_.toString)),
+    )
 
 object Messages:
+
+  /** A `{name}` placeholder in a message template; group 1 is the name. */
+  private val Placeholder: Regex = """\{(\w+)\}""".r
 
   /** The English descriptions of the framework keys, by id. */
   val FrameworkKeyDescriptions: Map[BindingId, String] = Map(

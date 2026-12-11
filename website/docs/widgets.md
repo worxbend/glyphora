@@ -1541,7 +1541,7 @@ def controls(using ReactiveScope): Element =
 
 | Element | Draws | Keys |
 |---|---|---|
-| `radioGroup(options, selected)` | one row per option, `(•)` beside the chosen one and `( )` beside the rest | Up/Down move the selection, which *is* the choice — there is no separate confirm step |
+| `radioGroup(options, selected)` | one row per option, `(•)` beside the chosen one and `( )` beside the rest | Up/Down or a left click on a row move the selection, which *is* the choice — there is no separate confirm step |
 | `slider(value, range)` | `├───●──────┤` sized to its area | Left/Right move by `range.step`, Home/End jump to the ends; clicking or dragging the track jumps to that position |
 | `paginator(current, total)` | dots (`● ○ ○`) while they fit, `page/total` otherwise | Left/Right change page |
 

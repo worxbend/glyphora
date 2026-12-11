@@ -34,6 +34,24 @@ final class FormControlsSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines(2).startsWith("(•) large"))
     quitApp(pilot)
 
+  test("radioGroup selects the option a left click lands on"):
+    val selected = Signal(0)
+    val pilot    = startApp(radioGroup(Seq("small", "medium", "large"), selected))
+    pilot.click(1, 2).waitForIdle()
+    assert(selected.peek == 2)
+    assert(pilot.screenLines(2).startsWith("(•) large"))
+    quitApp(pilot)
+
+  test("radioGroup declines a right press and a click below its last option"):
+    val selected                                      = Signal(0)
+    val node                                          = RadioGroupElement(Seq("small", "medium"), 0, selected.set)
+    val area                                          = io.worxbend.tui.core.Rect(0, 0, 20, 4)
+    def down(y: Int, button: MouseButton): MouseEvent =
+      MouseEvent(io.worxbend.tui.core.Position(1, y), MouseEventKind.Down, KeyModifiers.None, button)
+    assert(node.builtinMouseHandler.exists(handle => !handle(down(1, MouseButton.Right), area)))
+    assert(node.builtinMouseHandler.exists(handle => !handle(down(3, MouseButton.Left), area)))
+    assert(selected.peek == 0)
+
   test("slider adjusts by step and clamps at the bounds"):
     val value = Signal(50)
     val pilot = startApp(slider(value, SliderRange.of(0, 100, step = 10)))

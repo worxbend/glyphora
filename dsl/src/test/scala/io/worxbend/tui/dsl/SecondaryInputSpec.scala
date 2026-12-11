@@ -137,3 +137,49 @@ final class SecondaryInputSpec extends AnyFunSuite:
     assert(declinesKey(lazyList(5, 1, w.LazyListState())(_ => text("row")), Key.End.alt))
     assert(declinesKey(treeTable(table, tree), Key.Right.alt))
     assert(hex.selected.isEmpty)
+
+  test("Ctrl+Enter on a tree or treeTable is unconsumed and toggles nothing"):
+    val nodes = Seq(w.TreeNode("a", Seq(w.TreeNode("b"))))
+    val tree  = w.TreeState()
+    tree.selectNext(nodes)
+    val rows  = w.TreeState()
+    rows.selectNext(nodes)
+    val table = w.TreeTable[Seq[Int]](nodes, Seq("name"), _ => Seq("x"), Seq())
+    assert(declinesKey(TreeElement(nodes, tree), Key.Enter.ctrl))
+    assert(declinesKey(treeTable(table, rows), Key.Enter.alt))
+    assert(tree.expanded.isEmpty)
+    assert(rows.expanded.isEmpty)
+
+  test("Ctrl+Enter or Ctrl+Space on a menu fires no item"):
+    val chosen = mutable.ListBuffer.empty[Int]
+    val node   = MenuElement(Seq(MenuEntry.Item("Open")), w.MenuState(Some(0)), chosen += _)
+    assert(declinesKey(node, Key.Enter.ctrl))
+    assert(declinesKey(node, Key.char(' ').ctrl))
+    assert(chosen.isEmpty)
+
+  test("Ctrl+Space on a selectionList toggles no row"):
+    val toggled = mutable.ListBuffer.empty[Int]
+    val state   = w.ListState(Some(0))
+    assert(declinesKey(SelectionListElement(Seq("a", "b"), Set.empty, toggled += _, state), Key.char(' ').ctrl))
+    assert(toggled.isEmpty)
+
+  test("Alt+Enter on a directoryTree is unconsumed"):
+    val state = w.DirectoryTreeState(java.nio.file.Path.of("/nonexistent-glyphora-root"))
+    assert(declinesKey(DirectoryTreeElement(state), Key.Enter.alt))
+
+  test("Ctrl+Enter or Ctrl+Space on a datePicker commits no date"):
+    val date   = w.DatePickerState(java.time.LocalDate.of(2026, 1, 15))
+    val chosen = mutable.ListBuffer.empty[java.time.LocalDate]
+    val node   = DatePickerElement(date, chosen += _)
+    assert(declinesKey(node, Key.Enter.ctrl))
+    assert(declinesKey(node, Key.char(' ').ctrl))
+    assert(chosen.isEmpty)
+
+  test("Ctrl+Enter on an inspect root folds nothing"):
+    val value = List.fill(20)("a value long enough that the list cannot be drawn inline")
+    val state = w.InspectState()
+    assert(inspect(value, state).builtinKeyHandler.exists(_(Key.Home)))
+    val root  = state.selected
+    assert(declinesKey(inspect(value, state), Key.Enter.ctrl))
+    assert(root.exists(path => !state.isCollapsed(path)))
+    assert(!declinesKey(inspect(value, state), Key.Enter), "a plain Enter still folds the root")

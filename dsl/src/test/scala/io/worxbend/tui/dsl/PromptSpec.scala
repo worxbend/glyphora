@@ -36,6 +36,11 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     val exhausted       = Prompt.answers(Nil, _ => ())
     assert(intercept[IllegalArgumentException](Prompt.confirm("Go?")(using exhausted)).getMessage.contains("Go?"))
 
+  test("a rejected select answer that reads like a placeholder is echoed as typed, not expanded"):
+    given PromptSession = Prompt.answers(Seq("{options}"), _ => ())
+    val error           = intercept[IllegalArgumentException](Prompt.select("Pick", Seq("red", "green")))
+    assert(error.getMessage.contains("'{options}' is not one of: red, green"), error.getMessage)
+
   test("scripted select, multiSelect, confirm and number parse their answers the way the controls would"):
     given PromptSession = Prompt.answers(Seq("beta", "1, gamma", "y", "", "42"), _ => ())
     assert(Prompt.select("Pick", Seq("alpha", "beta", "gamma")) == Some("beta"))
@@ -238,6 +243,24 @@ final class PromptSpec extends AnyFunSuite with PilotFixture:
     assert(result.get.contains(None))
     worker.get.foreach(_.join(5_000L))
     assert(!worker.get.exists(_.isAlive), "the loader kept running items after answering None")
+
+  test("task: work that does not catch the interrupt winds down without an uncaught-exception trace"):
+    val backend         = HeadlessBackend(Size(40, 8))
+    val worker          = AtomicReference(Option.empty[Thread])
+    val uncaught        = AtomicReference(Option.empty[Throwable])
+    val (pilot, result) = asking(backend) {
+      Prompt.task("Sleeping") { _ =>
+        Thread.currentThread().setUncaughtExceptionHandler((_, error) => uncaught.set(Some(error)))
+        worker.set(Some(Thread.currentThread()))
+        Thread.sleep(60_000)
+      }
+    }
+    pilot.waitUntil("the work to start")(worker.get.isDefined)
+    backend.postEvent(Event.EndOfInput)
+    assert(pilot.awaitTermination())
+    worker.get.foreach(_.join(5_000L))
+    assert(result.get.contains(None))
+    assert(uncaught.get.isEmpty, s"the worker died with ${uncaught.get}")
 
   test("task: a backend failure after Ctrl-C answers None instead of rethrowing the interrupt"):
     val backend         = HeadlessBackend(Size(40, 8))

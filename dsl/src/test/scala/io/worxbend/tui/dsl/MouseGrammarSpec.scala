@@ -30,6 +30,14 @@ final class MouseGrammarSpec extends AnyFunSuite with PilotFixture:
     }
     assert(clicks == 1)
 
+  test("onClick and onClickAt decline a right or middle press, so a contextMenu still opens on it"):
+    var clicks = 0
+    val el     = text("x").onClick { clicks += 1 }.onClickAt(_ => clicks += 1)
+    Seq(MouseButton.Right, MouseButton.Middle).foreach { button =>
+      assert(!deliver(el, MouseEvent(Position(0, 0), MouseEventKind.Down, KeyModifiers.None, button)), s"$button")
+    }
+    assert(clicks == 0)
+
   /** The positions a handler is told are the absolute terminal cells the `MouseEvent` carried, not coordinates relative
     * to the element — an element that wants its own coordinate space subtracts its area's origin itself.
     */

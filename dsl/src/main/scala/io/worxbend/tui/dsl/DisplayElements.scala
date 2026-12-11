@@ -907,7 +907,9 @@ final case class InspectElement(
         case KeyEvent(KeyCode.Left, _) if current.isExpandable(here) && !s.isCollapsed(here) => s.collapse(here)
         case KeyEvent(KeyCode.Left, _) if here.nonEmpty                                      => s.select(here.init)
       }).orElse(keys {
-        case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if current.isExpandable(here) => s.toggle(here)
+        case event @ KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)
+            if isPlainTyping(event) && current.isExpandable(here) =>
+          s.toggle(here)
       })
     }
 
