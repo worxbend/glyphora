@@ -86,9 +86,19 @@ object BufferAssertions:
     * line's own style goes over it and each span's over that.
     */
   def buffered(rows: Seq[Line], base: Style): Buffer =
-    val width  = rows.map(_.width).maxOption.getOrElse(0)
-    val buffer = Buffer(Rect(0, 0, width, rows.size))
-    rows.zipWithIndex.foreach((line, y) => buffer.setLine(0, y, line, width, base))
+    var width  = 0
+    var height = 0
+    rows.foreach { line =>
+      val lineWidth = line.width
+      if lineWidth > width then width = lineWidth
+      height += 1
+    }
+    val buffer = Buffer(Rect(0, 0, width, height))
+    var y      = 0
+    rows.foreach { line =>
+      buffer.setLine(0, y, line, width, base)
+      y += 1
+    }
     buffer
 
   /** Fails unless `actual` renders exactly like `expected`: the same area first, then the same symbol *and* the same
@@ -137,7 +147,7 @@ object BufferAssertions:
       actual.area == expected.area,
       s"cellDifferences needs two buffers of the same area, got ${actual.area} and ${expected.area}",
     )
-    val differences = Seq.newBuilder[(Position, Cell, Cell)]
+    val differences = Vector.newBuilder[(Position, Cell, Cell)]
     var y           = expected.area.y
     while y < expected.area.bottom do
       var x = expected.area.x
@@ -165,13 +175,15 @@ object BufferAssertions:
       expected: Buffer,
       differences: Seq[(Position, Cell, Cell)],
   ): String =
+    val total   = differences.size
     val message = StringBuilder()
-    message ++= s"$prefix${differences.size} of ${expected.area.area} cells differ"
-    differences.take(MaxReportedDifferences).zipWithIndex.foreach {
-      case ((position, actualCell, expectedCell), index) =>
-        message ++= s"\n  ${index + 1}. (${position.x},${position.y}) actual $actualCell expected $expectedCell"
-    }
-    if differences.size > MaxReportedDifferences then
-      message ++= s"\n  … and ${differences.size - MaxReportedDifferences} more"
+    message ++= s"$prefix$total of ${expected.area.area} cells differ"
+    val iter    = differences.iterator
+    var index   = 0
+    while iter.hasNext && index < MaxReportedDifferences do
+      val (position, actualCell, expectedCell) = iter.next()
+      index += 1
+      message ++= s"\n  $index. (${position.x},${position.y}) actual $actualCell expected $expectedCell"
+    if total > MaxReportedDifferences then message ++= s"\n  … and ${total - MaxReportedDifferences} more"
     message ++= s"\nactual:\n${text(actual)}\nexpected:\n${text(expected)}"
     message.result()

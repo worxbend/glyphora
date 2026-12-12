@@ -144,3 +144,17 @@ final class EditBufferSelectionSpec extends AnyFunSuite:
     assert(state.value == "")
     state.yank()
     assert(state.value == "ab\ncd")
+
+  test("EditBuffer exposes lineCount and supports both primary EditBufferMode and legacy boolean constructors"):
+    final class LegacyBuffer(initial: String, multiline: Boolean) extends EditBuffer(initial, multiline, KillRing())
+    val single: EditBuffer = LegacyBuffer("a\nb", multiline = false)
+    val multi: EditBuffer  = LegacyBuffer("a\nb", multiline = true)
+    assert(single.lineCount == 1)
+    assert(single.lineText(0) == "ab")
+    assert(multi.lineCount == 2)
+    assert((0 until multi.lineCount).map(multi.lineText) == Seq("a", "b"))
+
+    val input: EditBuffer = TextInputState("x\ny")
+    val area: EditBuffer  = TextAreaState("x\ny")
+    assert(input.lineCount == 1)
+    assert(area.lineCount == 2)

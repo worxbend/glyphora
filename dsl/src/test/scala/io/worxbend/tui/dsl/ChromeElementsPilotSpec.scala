@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Event, MouseButton, MouseEvent, MouseEventKind, Position, Rect, Size}
+import io.worxbend.tui.core.{Buffer, Event, MouseButton, MouseEvent, MouseEventKind, Position, Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{GoldenFrames, Pilot}
 
@@ -383,3 +383,104 @@ final class ChromeElementsPilotSpec extends AnyFunSuite with PilotFixture:
     onlyOutOfRange.toggle()
     val untouched      = ToolbarElement(items, gap = 1, divider = None, overflow = Some(onlyOutOfRange))
     assert(untouched.children.size == 3)
+
+  test("menuBar: scrolled out of a ScrollView floats neither popup nor scrim"):
+    val bar     = MenuBarState()
+    val scroll  = ScrollViewState()
+    var presses = 0
+    val backend = HeadlessBackend(Size(30, 10))
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(
+        binding("ctrl+q", "quit")(quit()),
+        binding("ctrl+b", "bottom")(scroll.last()),
+        binding("ctrl+t", "top")(scroll.first()),
+      )
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          scrollView(
+            column(menuBar(fileEdit, bar)((_, _) => ()), text("r1"), text("r2"), text("r3"), text("r4"), text("r5")),
+            contentHeight = 6,
+            scroll,
+          ).followFocus(false).length(3),
+          button("FOOTER")(presses += 1),
+        )
+    bar.openMenu(0)
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    assert(pilot.screenText.contains("Open"))
+    pilot.press("ctrl+b").waitForIdle()
+    assert(!pilot.screenText.contains("Open"))
+    pilot.click(2, 3).waitForIdle()
+    assert(presses == 1, "an invisible menuBar left a frame-sized scrim active")
+    assert(bar.open.contains(0))
+    pilot.press("ctrl+t").waitForIdle()
+    assert(pilot.screenText.contains("Open"))
+    quitApp(pilot)
+
+  test("contextMenu: scrolled out of a ScrollView floats neither popup nor scrim"):
+    val menuState = ContextMenuState()
+    val scroll    = ScrollViewState()
+    var presses   = 0
+    val items     = Seq(MenuEntry.Item("Copy"), MenuEntry.Item("Paste"))
+    val backend   = HeadlessBackend(Size(30, 10))
+    val app       = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(
+        binding("ctrl+q", "quit")(quit()),
+        binding("ctrl+b", "bottom")(scroll.last()),
+        binding("ctrl+t", "top")(scroll.first()),
+      )
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          scrollView(
+            column(
+              text("r0"),
+              text("r1"),
+              text("r2"),
+              contextMenu(items, menuState)(_ => ())(text("ANCHOR")),
+              text("r4"),
+              text("r5"),
+            ),
+            contentHeight = 6,
+            scroll,
+          ).followFocus(false).length(3),
+          button("FOOTER")(presses += 1),
+        )
+    menuState.openAt(Position(1, 1))
+    val pilot     = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    assert(!pilot.screenText.contains("Copy"))
+    pilot.click(2, 3).waitForIdle()
+    assert(presses == 1, "an invisible contextMenu anchor left a frame-sized scrim active")
+    assert(menuState.isOpen)
+    pilot.press("ctrl+b").waitForIdle()
+    assert(pilot.screenText.contains("Copy"))
+    quitApp(pilot)
+
+  test("menuBar and contextMenu given empty rects write no cells and float neither popup nor scrim"):
+    val frameBounds = Rect(0, 0, 30, 8)
+    val emptyArea   = Rect(0, 2, 20, 0)
+
+    val barState = MenuBarState()
+    barState.openMenu(0)
+    val barBuf   = Buffer(frameBounds)
+    val barNode  = MenuBarElement(fileEdit, barState, (_, _) => ())
+    val barQueue = FrameCoordinates.root(frameBounds) {
+      PortalQueue.during {
+        barNode.widget.render(emptyArea, barBuf)
+        PortalQueue.drain()
+      }
+    }
+    assert(frameBounds.positions.forall(pos => barBuf.get(pos).symbol == " "))
+    assert(barQueue.isEmpty)
+
+    val ctxState = ContextMenuState()
+    ctxState.openAt(Position(1, 1))
+    val ctxItems = Seq(MenuEntry.Item("Copy"), MenuEntry.Item("Paste"))
+    val ctxBuf   = Buffer(frameBounds)
+    val ctxNode  = ContextMenuElement(text("ANCHOR"), ctxItems, ctxState, _ => ())
+    val ctxQueue = FrameCoordinates.root(frameBounds) {
+      PortalQueue.during {
+        ctxNode.widget.render(emptyArea, ctxBuf)
+        PortalQueue.drain()
+      }
+    }
+    assert(frameBounds.positions.forall(pos => ctxBuf.get(pos).symbol == " "))
+    assert(ctxQueue.isEmpty)

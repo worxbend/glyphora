@@ -4,6 +4,7 @@ import io.worxbend.tui.dsl.*
 
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.RejectedExecutionException
 import scala.annotation.tailrec
 import scala.concurrent.duration.{DurationInt, DurationLong, FiniteDuration}
 import scala.util.Try
@@ -100,13 +101,19 @@ final class LoadTestApp(
     whenNotRunning {
       dismissSummary()
       clearCounters()
-      startedNanos = System.nanoTime()
-      phase.set(Phase.Running)
-      runId += 1
-      val thisRun = runId
-      // Called from a key binding, so we are on the render thread — which is what makes the capture inside
-      // `Async.runCatching` name this app's render loop. See LoadRunner.start.
-      runner.start(plan.peek)(outcome => finish(thisRun, outcome))
+      val nextRun = runId + 1
+      try
+        // Called from a key binding, so we are on the render thread — which is what makes the capture inside
+        // `Async.runCatching` name this app's render loop. See LoadRunner.start.
+        runner.start(plan.peek)(outcome => finish(nextRun, outcome))
+        runId = nextRun
+        startedNanos = System.nanoTime()
+        phase.set(Phase.Running)
+      catch
+        case rejected: RejectedExecutionException =>
+          val reason = Option(rejected.getMessage).getOrElse(rejected.toString)
+          phase.set(Phase.Finished(RunOutcome.Crashed(reason)))
+          showSummary()
     }
 
   private def stop(): Unit =

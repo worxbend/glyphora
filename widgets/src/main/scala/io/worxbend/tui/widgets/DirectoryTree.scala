@@ -88,6 +88,23 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
   def selectNext(): Unit     = moveSelection(+1)
   def selectPrevious(): Unit = moveSelection(-1)
 
+  /** Selects the first visible entry — the Home key's move. A no-op on an empty tree. */
+  def selectFirst(): Unit =
+    val visible = view
+    if visible.paths.nonEmpty then selected = Selection.first(visible.paths.size).map(visible.paths(_))
+
+  /** Selects the last visible entry — the End key's move. A no-op on an empty tree. Like [[TreeState.selectLast]], it
+    * leaves `offset` alone: the next render scrolls the selection into view.
+    */
+  def selectLast(): Unit =
+    val visible = view
+    if visible.paths.nonEmpty then selected = Selection.last(visible.paths.size).map(visible.paths(_))
+
+  /** Moves the selection `delta` visible entries, clamped at both ends — the screenful jump PageUp and PageDown make. A
+    * negative `delta` moves toward the first entry. A no-op on an empty tree.
+    */
+  def selectBy(delta: Int): Unit = moveSelection(delta)
+
   /** Expands/collapses a known directory. Schedule acquisition of newly visible branches separately. */
   def toggle(): Unit =
     val _ = view

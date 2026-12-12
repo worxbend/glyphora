@@ -111,7 +111,7 @@ final class Buffer(val area: Rect):
   /** [[set]] for a caller that already knows `cell`'s display width, so the cluster is measured once per written cell
     * rather than once by the caller and again here. `width` must be `CharWidth.ofCluster(cell.symbol)`.
     */
-  private def setMeasured(x: Int, y: Int, cell: Cell, width: Int): Unit =
+  private[core] def setMeasured(x: Int, y: Int, cell: Cell, width: Int): Unit =
     if area.contains(x, y) then
       val index = indexOf(x, y)
       // the column was the right half of a wide grapheme, which can no longer draw across a column this write claims;
@@ -507,7 +507,7 @@ final class Buffer(val area: Rect):
   /** Whether the cell at column `x`, array index `index`, is a two-column grapheme, read from the recorded
     * [[continuations]] plane rather than measured.
     */
-  private def isWideAt(x: Int, index: Int): Boolean =
+  private[core] def isWideAt(x: Int, index: Int): Boolean =
     x + 1 < area.right && continuations(index + 1)
 
   /** Copies all of `source` into this buffer at `at`. */

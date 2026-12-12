@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Size
+import io.worxbend.tui.core.{Buffer, Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{GoldenFrames, Pilot}
 import io.worxbend.tui.widgets.DropdownState
@@ -391,3 +391,24 @@ final class DropdownElementSpec extends AnyFunSuite with PilotFixture:
     assert(chosen.peek == 1)
     assert(pilot.screenLines.head.trim == "▸ us-east")
     quitApp(pilot)
+
+  test("dropdown given a zero-height rect writes no cells and floats no popup or scrim"):
+    val emptyArea   = Rect(0, 2, 10, 0)
+    val frameBounds = Rect(0, 0, 20, 6)
+    val closedState = DropdownState()
+    val closedBuf   = Buffer(frameBounds)
+    DropdownElement(regions, 0, closedState, _ => ()).widget.render(emptyArea, closedBuf)
+    assert(frameBounds.positions.forall(pos => closedBuf.get(pos).symbol == " "))
+
+    val openState = DropdownState()
+    openState.openAt(0)
+    val openBuf   = Buffer(frameBounds)
+    val openNode  = DropdownElement(regions, 0, openState, _ => ())
+    val queued    = FrameCoordinates.root(frameBounds) {
+      PortalQueue.during {
+        openNode.widget.render(emptyArea, openBuf)
+        PortalQueue.drain()
+      }
+    }
+    assert(frameBounds.positions.forall(pos => openBuf.get(pos).symbol == " "))
+    assert(queued.isEmpty)

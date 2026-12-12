@@ -26,6 +26,9 @@ final class SecondaryInputSpec extends AnyFunSuite:
   private def declinesKey(element: Element, event: KeyEvent): Boolean =
     element.builtinKeyHandler.exists(handle => !handle(event))
 
+  private def declinesCaptureKey(element: Element, event: KeyEvent): Boolean =
+    element.captureKeyHandler.exists(handle => !handle(event))
+
   test("a right press on a closed dropdown leaves it closed and unconsumed"):
     val state = w.DropdownState()
     assert(declinesMouse(DropdownElement(Seq("a", "b"), 0, state, _ => ()), press(1, 0, MouseButton.Right)))
@@ -236,3 +239,45 @@ final class SecondaryInputSpec extends AnyFunSuite:
       assert(declinesKey(node, KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
       assert(state.value == "line1\nline2")
       assert(state.cursor == pos)
+
+  test("Ctrl+Enter, Ctrl+Space, and Alt+arrows on an open menuBar return false without mutating state or selecting"):
+    val menus  = Seq(
+      w.MenuBarMenu("File", Seq(MenuEntry.Item("New"), MenuEntry.Item("Open"))),
+      w.MenuBarMenu("Edit", Seq(MenuEntry.Item("Undo"), MenuEntry.Item("Redo"))),
+    )
+    val state  = w.MenuBarState()
+    state.openMenu(0)
+    state.menu.selected = Some(0)
+    val chosen = mutable.ListBuffer.empty[(Int, Int)]
+    val node   = MenuBarElement(menus, state, (menu, item) => chosen += ((menu, item)))
+    val ver    = state.version
+    assert(declinesCaptureKey(node, Key.Enter.ctrl))
+    assert(declinesCaptureKey(node, Key.char(' ').ctrl))
+    assert(declinesCaptureKey(node, Key.Down.alt))
+    assert(declinesCaptureKey(node, Key.Up.alt))
+    assert(declinesCaptureKey(node, Key.Left.alt))
+    assert(declinesCaptureKey(node, Key.Right.alt))
+    assert(chosen.isEmpty)
+    assert(state.open.contains(0))
+    assert(state.menu.selected.contains(0))
+    assert(state.version == ver)
+
+  test(
+    "Ctrl+Enter, Ctrl+Space, and Alt+arrows on an open contextMenu return false without mutating state or selecting"
+  ):
+    val items  = Seq(MenuEntry.Item("Copy"), MenuEntry.Item("Paste"))
+    val state  = w.ContextMenuState()
+    state.openAt(Position(1, 1))
+    state.menu.selected = Some(0)
+    val chosen = mutable.ListBuffer.empty[Int]
+    val node   = ContextMenuElement(text("anchor"), items, state, chosen += _)
+    val ver    = state.version
+    assert(declinesCaptureKey(node, Key.Enter.ctrl))
+    assert(declinesCaptureKey(node, Key.char(' ').ctrl))
+    assert(declinesCaptureKey(node, Key.Down.alt))
+    assert(declinesCaptureKey(node, Key.Up.alt))
+    assert(declinesCaptureKey(node, Key.Left.alt))
+    assert(chosen.isEmpty)
+    assert(state.isOpen)
+    assert(state.menu.selected.contains(0))
+    assert(state.version == ver)

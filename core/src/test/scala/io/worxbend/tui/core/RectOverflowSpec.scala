@@ -167,3 +167,18 @@ final class RectOverflowSpec extends AnyFunSuite, ScalaCheckPropertyChecks:
     assert(!unrepresentable.contains(unrepresentable.x, unrepresentable.y))
     // inset still refuses to grow it, which is the property that has to hold for every rect and not just the sane ones
     assert(unrepresentable.inset(Int.MaxValue).isEmpty)
+
+  test("empty rects at Int.MinValue never underflow contains, intersection, or foreachPosition"):
+    val emptyNegWidth  = Rect(Int.MinValue, 0, -1, 1)
+    val emptyNegHeight = Rect(0, Int.MinValue, 1, -1)
+    val emptyZeroWidth = Rect(0, 0, 0, Int.MaxValue)
+    assert(!emptyNegWidth.contains(0, 0))
+    assert(!emptyNegHeight.contains(0, 0))
+    assert(!emptyNegWidth.intersects(Rect(0, 0, 1, 1)))
+    assert(emptyNegWidth.intersection(Rect(0, 0, 1, 1)).isEmpty)
+    assert(Rect(0, 0, 1, 1).intersection(emptyNegHeight).isEmpty)
+    var visited        = 0
+    emptyNegWidth.foreachPosition((_, _) => visited += 1)
+    emptyNegHeight.foreachPosition((_, _) => visited += 1)
+    emptyZeroWidth.foreachPosition((_, _) => visited += 1)
+    assert(visited == 0)

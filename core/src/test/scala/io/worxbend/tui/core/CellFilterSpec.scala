@@ -86,3 +86,22 @@ final class CellFilterSpec extends AnyFunSuite:
     val area = Rect(10, 5, 6, 4)
     assert(area.positions.forall(p => !CellFilter.inner(3).matches(Cell.Empty, p.x, p.y, area)))
     assert(area.positions.forall(p => CellFilter.outer(3).matches(Cell.Empty, p.x, p.y, area)))
+
+  test("filtered restores wide graphemes overwritten by an effect and handles areas past buffer bounds"):
+    val buffer = Buffer(Rect(0, 0, 4, 1))
+    buffer.setString(0, 0, "漢字", red)
+    paintAll(Color.Yellow).filtered(CellFilter.where(_.symbol == "字")).process(0.millis, buffer, Rect(0, 0, 6, 1))
+    assert(buffer.get(0, 0).symbol == "漢")
+    assert(buffer.isContinuation(1, 0))
+    assert(buffer.get(2, 0).symbol == "#")
+
+  test("filtered restores a rejected cell even when it became a continuation of a newly written wide glyph"):
+    val buffer    = Buffer(Rect(0, 0, 2, 1))
+    buffer.setString(0, 0, "ab", red)
+    val writeWide = new Effect:
+      def duration: scala.concurrent.duration.Duration                                                 = 1.second
+      def process(elapsed: scala.concurrent.duration.FiniteDuration, buffer: Buffer, area: Rect): Unit =
+        buffer.set(0, 0, Cell("漢", Style.Default))
+    writeWide.filtered(CellFilter.where(_.symbol == "a")).process(0.millis, buffer, buffer.area)
+    assert(buffer.get(0, 0) == Cell(" ", Style.Default))
+    assert(buffer.get(1, 0) == Cell("b", red))

@@ -181,3 +181,19 @@ final class TapeSpec extends AnyFunSuite:
       assert(error.getMessage.contains("/never/"))
       assert(error.getSuppressed.nonEmpty)
     }
+
+  test("parse preserves 1-based line numbers across comments and blanks and reports the first error"):
+    val script = "\n# comment\nType \"ok\"\nBogusFirst\nBogusSecond\n"
+    assert(Tape.parse(script) == Left("line 4: unknown command 'BogusFirst'"))
+
+  test("a tape with only leading Set Width and Set Height starts at that size and runs cleanly"):
+    val tape     = Tape.parse("Set Width 15\nSet Height 5\n").fold(problem => fail(problem), identity)
+    var seenSize = Option.empty[Size]
+    TempWorkspace.withWorkspace("glyphora-tape") { directory =>
+      val result = Tape.run(tape, directory, "prefix-only") { backend =>
+        seenSize = backend.size.toOption
+        echo(backend)
+      }
+      assert(Files.exists(result.cast))
+    }
+    assert(seenSize.contains(Size(15, 5)))

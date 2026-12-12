@@ -5,6 +5,10 @@ import io.worxbend.tui.core.{Text, VersionedState}
 import java.text.BreakIterator
 import java.util.Locale
 
+/** How an [[EditBuffer]] treats line breaks. */
+enum EditBufferMode:
+  case SingleLine, MultiLine
+
 /** The editing engine [[TextInputState]] and [[TextAreaState]] share: grapheme-cluster lines, a caret, and coalesced
   * diff-based undo.
   *
@@ -25,7 +29,10 @@ import java.util.Locale
   * Render-thread-only. Every edit and caret move raises [[version]] (see [[io.worxbend.tui.core.Versioned]]), which is
   * how the DSL notices a mutation made outside an event handler and paints it without a `Signal` write.
   */
-abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRing) extends VersionedState:
+abstract class EditBuffer(initial: String, mode: EditBufferMode, killRing: KillRing) extends VersionedState:
+
+  def this(initial: String, multiline: Boolean, killRing: KillRing) =
+    this(initial, if multiline then EditBufferMode.MultiLine else EditBufferMode.SingleLine, killRing)
 
   private var lines: Fragment.Lines        = linesOf(initial)
   private var head: TextPosition           = TextPosition(lines.size - 1, lines.last.size)
@@ -48,6 +55,9 @@ abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRin
 
   /** The selected text, lines joined with `\n`; empty when nothing is selected. */
   def selectedText: String = selection.fold("")(range => Fragment.text(Fragment.between(lines, range.start, range.end)))
+
+  /** Number of lines currently in the buffer (at least 1, even when empty). */
+  def lineCount: Int = lines.size
 
   /** The text of line `index` (zero-based), without its line break. */
   def lineText(index: Int): String = lines(index).mkString
@@ -319,8 +329,9 @@ abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRin
     * so the `\n` doing the splitting survives. Reads no field, so the field initializer may call it.
     */
   private def linesOf(text: String): Fragment.Lines =
-    if multiline then Text.splitLines(text).toVector.map(GraphemeEdit.clustersOf)
-    else Vector(GraphemeEdit.clustersOf(text))
+    mode match
+      case EditBufferMode.MultiLine  => Text.splitLines(text).toVector.map(GraphemeEdit.clustersOf)
+      case EditBufferMode.SingleLine => Vector(GraphemeEdit.clustersOf(text))
 
   /** The one edit primitive: replaces `[from, to)` with `text`, re-segmenting through [[GraphemeEdit]], and records the
     * clusters that actually changed as one [[TextDiff]].

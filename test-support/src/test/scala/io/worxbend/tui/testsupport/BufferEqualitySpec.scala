@@ -134,3 +134,19 @@ final class BufferEqualitySpec extends AnyFunSuite:
     val expected = Buffer(Rect(0, 0, 0, 0))
     BufferAssertions.assertEquals(actual, expected)
     assert(BufferAssertions.cellDifferences(actual, expected).isEmpty)
+
+  test("exactly 20 differences lists all of them without a summary footer"):
+    val actual   = buffer(20, 1)(_.setString(0, 0, "a" * 20, Style.Default))
+    val expected = buffer(20, 1)(_.setString(0, 0, "b" * 20, Style.Default))
+    val failure  = intercept[AssertionError](BufferAssertions.assertEquals(actual, expected))
+    assert(failure.getMessage.contains("20 of 20 cells differ"))
+    assert(failure.getMessage.contains("20. (19,0)"))
+    assert(!failure.getMessage.contains("more"))
+
+  test("buffered accepts a non-indexed List of styled lines"):
+    val expected = BufferAssertions.buffered(
+      List(Line.raw("ab"), Line.raw("日本語")),
+      Style.Default,
+    )
+    assert(expected.area == Rect(0, 0, 6, 2))
+    assert(BufferAssertions.trimmedLines(expected) == Seq("ab", "日本語"))

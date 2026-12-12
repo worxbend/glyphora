@@ -19,7 +19,7 @@ import io.worxbend.tui.core.{Buffer, CharWidth, Modifiers, Position, Rect, State
   * and schedules the frame that shows it, with no `Signal` write and no `requestRedraw()`.
   */
 final class TextInputState(initial: String = "", killRing: KillRing = KillRing())
-    extends EditBuffer(initial, multiline = false, killRing):
+    extends EditBuffer(initial, EditBufferMode.SingleLine, killRing):
 
   private[widgets] var scrollCluster: Int = 0
 

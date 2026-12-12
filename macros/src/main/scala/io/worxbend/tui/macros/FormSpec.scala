@@ -1,5 +1,6 @@
 package io.worxbend.tui.macros
 
+import scala.collection.mutable
 import scala.util.control.NonFatal
 
 /** What kind of input control a form field needs — chosen by the field type's [[FormFieldType]]. */
@@ -59,11 +60,13 @@ final class FormSpec[A] private[macros] (
 
   /** Checks declarations once, before the render thread starts submitting values. */
   private[tui] def checkValidators(validators: Seq[FieldValidation[A]]): Unit =
+    val seen     = mutable.HashSet.empty[String]
+    val repeated = mutable.LinkedHashSet.empty[String]
     validators.foreach { validator =>
       if validator.owner ne this then
         throw IllegalArgumentException(s"validator for '${validator.name}' belongs to a different form spec")
+      if !seen.add(validator.name) then repeated += validator.name
     }
-    val repeated = validators.groupBy(_.name).collect { case (name, rules) if rules.sizeIs > 1 => name }
     if repeated.nonEmpty then
       throw IllegalArgumentException(
         s"more than one validator for field(s) ${repeated.mkString(", ")}; compose with .and"

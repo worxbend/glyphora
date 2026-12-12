@@ -39,33 +39,50 @@ object StyledGoldens:
     * included.
     */
   def parseAnsi(text: String): Buffer =
-    val rows   = GoldenFrames.normaliseLineEndings(text).split("\n", -1).toSeq.map(parseRow)
-    val width  = rows.map(_.map(chunk => CharWidth.of(chunk.text)).sum).maxOption.getOrElse(0)
-    val buffer = Buffer(Rect(0, 0, width, rows.length))
-    rows.zipWithIndex.foreach { (chunks, y) =>
+    val rawRows    = GoldenFrames.normaliseLineEndings(text).split("\n", -1)
+    val rowBuilder = Vector.newBuilder[ParsedRow]
+    rowBuilder.sizeHint(rawRows.length)
+    var width      = 0
+    var i          = 0
+    while i < rawRows.length do
+      val parsed = parseRow(rawRows(i))
+      rowBuilder += parsed
+      if parsed.width > width then width = parsed.width
+      i += 1
+    val rows       = rowBuilder.result()
+    val buffer     = Buffer(Rect(0, 0, width, rows.length))
+    var y          = 0
+    while y < rows.length do
       var x = 0
-      chunks.foreach { chunk =>
+      rows(y).chunks.foreach { chunk =>
         buffer.setString(x, y, chunk.text, chunk.style)
-        x += CharWidth.of(chunk.text)
+        x += chunk.width
       }
-    }
+      y += 1
     buffer
 
-  /** A run of text drawn in one style. */
-  private final case class Chunk(text: String, style: Style)
+  /** A run of text drawn in one style, paired with its precomputed display width. */
+  private final case class Chunk(text: String, width: Int, style: Style)
+
+  /** One parsed ANSI row paired with its total display width. */
+  private final case class ParsedRow(chunks: Vector[Chunk], width: Int)
 
   /** One row of the export: SGR sequences update the current style, OSC 8 opens and closes the link, and everything
     * else is text in the style in force. Chunks are closed on every state change, so a glyph is never attributed to the
     * style of its neighbour.
     */
-  private def parseRow(row: String): Seq[Chunk] =
-    val chunks               = Seq.newBuilder[Chunk]
+  private def parseRow(row: String): ParsedRow =
+    val chunks               = Vector.newBuilder[Chunk]
     val text                 = StringBuilder()
     var style                = Style.Default
     var link: Option[String] = None
+    var rowWidth             = 0
     def flush(): Unit        =
       if text.nonEmpty then
-        chunks += Chunk(text.result(), link.fold(style)(style.withLink))
+        val content = text.result()
+        val width   = CharWidth.of(content)
+        chunks += Chunk(content, width, link.fold(style)(style.withLink))
+        rowWidth += width
         text.clear()
     var index                = 0
     while index < row.length do
@@ -89,13 +106,12 @@ object StyledGoldens:
         text += c
         index += 1
     flush()
-    chunks.result()
+    ParsedRow(chunks.result(), rowWidth)
 
   /** `style` after the SGR parameters `params` (the text between `ESC[` and `m`) are applied in order. Only the codes
     * `BufferExport.ansi` writes are understood; anything else is ignored rather than guessed at.
     */
   private def applySgr(style: Style, params: String): Style =
-    val parts                                                = params.split(";", -1).toList
     @annotation.tailrec
     def loop(remaining: List[String], current: Style): Style =
       remaining match
@@ -106,7 +122,18 @@ object StyledGoldens:
         case ("38" | "48") :: "2" :: r :: g :: b :: rest =>
           loop(rest, withColorIfParsed(current, remaining.head, rgbColor(r, g, b)))
         case code :: rest                                => loop(rest, applySimple(current, code))
-    loop(parts.filter(_.nonEmpty), style)
+    loop(splitSemicolonTokens(params), style)
+
+  private def splitSemicolonTokens(params: String): List[String] =
+    val builder = List.newBuilder[String]
+    var start   = 0
+    val length  = params.length
+    while start <= length do
+      val sep = params.indexOf(';', start)
+      val end = if sep < 0 then length else sep
+      if end > start then builder += params.slice(start, end)
+      start = if sep < 0 then length + 1 else sep + 1
+    builder.result()
 
   /** A selector whose numbers do not parse is skipped whole, so a mangled fixture fails as a mismatch rather than as a
     * `NumberFormatException` that hides the report.
@@ -210,11 +237,13 @@ object StyledGoldens:
     val summary        =
       if !sameArea then s"the frames cover different areas: expected ${expected.area}, actual ${actual.area}"
       else s"${differences.size} of ${expected.area.area} cells differ"
-    val outlines       = differences.map { (position, _, _) =>
-      val x = (position.x - expected.area.x) * Options.cellWidth
-      val y = (position.y - expected.area.y) * Options.cellHeight
-      s"""<rect x="$x" y="$y" width="${Options.cellWidth}" height="${Options.cellHeight}" fill="none" stroke="$OutlineColor" stroke-width="2"/>"""
-    }
+    val outlinesSvg    = differences.iterator
+      .map { (position, _, _) =>
+        val x = (position.x - expected.area.x) * Options.cellWidth
+        val y = (position.y - expected.area.y) * Options.cellHeight
+        s"""<rect x="$x" y="$y" width="${Options.cellWidth}" height="${Options.cellHeight}" fill="none" stroke="$OutlineColor" stroke-width="2"/>"""
+      }
+      .mkString("\n")
     def panel(label: String, picture: String, buffer: Buffer): String =
       val width  = buffer.area.width * Options.cellWidth
       val height = buffer.area.height * Options.cellHeight
@@ -222,7 +251,7 @@ object StyledGoldens:
          |<figcaption style="font-family:sans-serif;margin-bottom:.5em">$label</figcaption>
          |<div style="position:relative;display:inline-block">
          |$picture<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" style="position:absolute;left:0;top:0;pointer-events:none">
-         |${outlines.mkString("\n")}
+         |$outlinesSvg
          |</svg>
          |</div>
          |</figure>""".stripMargin

@@ -146,10 +146,11 @@ final case class DropdownElement(
   def widget: Widget =
     val dropdown = dropdownWidget
     (area, buffer) =>
-      dropdown.render(Rect(area.x, area.y, area.width, 1), buffer, state)
-      children match
-        case Seq(scrim, popup) if !props.inert => floatList(area, buffer, dropdown.popupHeight, scrim, popup)
-        case _                                 => ()
+      if !area.isEmpty then
+        dropdown.render(Rect(area.x, area.y, area.width, 1), buffer, state)
+        children match
+          case Seq(scrim, popup) if !props.inert => floatList(area, buffer, dropdown.popupHeight, scrim, popup)
+          case _                                 => ()
 
   /** Places the list under the row, or above it when the frame has less room below than the list needs — whichever side
     * has more room when neither fits, clipped to that room — and hands scrim and list to the frame root.

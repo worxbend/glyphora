@@ -129,3 +129,11 @@ final class GaugeSpec extends AnyFunSuite:
     assert(buffer.get(3, 0).style.modifiers.hasAny(Modifiers.Bold))
     assert(buffer.get(5, 0).style.modifiers.hasAny(Modifiers.Bold))
     assert(!buffer.get(0, 0).style.modifiers.hasAny(Modifiers.Bold))
+
+  test("Gauge.of accepts an optional ProgressLabel without breaking the two-argument overload"):
+    val defaultGauge = Gauge.of(3, 10)
+    val hiddenGauge  = Gauge.of(3, 10, ProgressLabel.Hidden)
+    val textGauge    = Gauge.of(3, 10, ProgressLabel.Text("3/10"))
+    assert(defaultGauge == Gauge(0.3))
+    assert(hiddenGauge == Gauge(0.3, ProgressLabel.Hidden))
+    assert(textGauge == Gauge(0.3, ProgressLabel.Text("3/10")))

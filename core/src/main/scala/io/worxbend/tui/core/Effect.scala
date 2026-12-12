@@ -1,5 +1,7 @@
 package io.worxbend.tui.core
 
+import java.lang.ref.SoftReference
+
 import scala.concurrent.duration.{Duration, DurationInt, DurationLong, FiniteDuration}
 
 /** A post-render frame transform (the tachyonfx model, original implementation): widgets render normally, then active
@@ -30,6 +32,9 @@ trait Effect:
   /** This effect confined to the cells `filter` accepts — see [[Effect.filtered]]. */
   final def filtered(filter: CellFilter): Effect = Effect.filtered(filter)(this)
 
+  /** Drops any per-thread evaluation caches held by this effect or its children once finished. */
+  private[core] def releaseCache(): Unit = ()
+
 object Effect:
 
   /** `effect` confined to the cells `filter` accepts: every cell the filter rejects is put back exactly as it was
@@ -44,12 +49,17 @@ object Effect:
   def filtered(filter: CellFilter)(effect: Effect): Effect =
     new Effect:
       def duration: Duration                                                 = effect.duration
+      override private[core] def releaseCache(): Unit                        = effect.releaseCache()
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         val rendered = buffer.snapshot
         effect.process(elapsed, buffer, area)
-        area.foreachPosition: (x, y) =>
-          val cell = rendered.get(x, y)
-          if !filter.matches(cell, x, y, area) && !rendered.isContinuation(x, y) then buffer.set(x, y, cell)
+        buffer.foreachIndex(area): (x, y, index) =>
+          if !rendered.continuations(index) then
+            val cell    = rendered.cells(index)
+            val changed = !buffer.sameCell(buffer.cells(index), cell) || buffer.continuations(index)
+            if changed && !filter.matches(cell, x, y, area) then
+              val width = if rendered.isWideAt(x, index) then 2 else 1
+              buffer.setMeasured(x, y, cell, width)
 
   /** `effect` played with a spatial shape: each cell runs through `effect` at its own progress, which `pattern` derives
     * from the whole run's progress and the cell's position — a fade that blooms from the centre is
@@ -121,18 +131,30 @@ object Effect:
           case MotionDirection.Up    => (0, math.round(remaining * area.height).toInt)
           case MotionDirection.Down  => (0, -math.round(remaining * area.height).toInt)
         if shiftX != 0 || shiftY != 0 then
-          val snapshot = buffer.snapshot
-          var y        = area.y
-          while y < area.bottom do
-            // right to left, so a wide grapheme is written after the continuation column it then reclaims
-            var x = area.right - 1
-            while x >= area.x do
-              val sourceX = x - shiftX
-              val sourceY = y - shiftY
-              val cell    = if area.contains(sourceX, sourceY) then snapshot.get(sourceX, sourceY) else Cell.Empty
-              setInside(buffer, area, x, y, cell)
-              x -= 1
-            y += 1
+          val clipped = area.intersection(buffer.area)
+          if !clipped.isEmpty then
+            if math.abs(shiftX) >= area.width || math.abs(shiftY) >= area.height then buffer.fill(clipped, Cell.Empty)
+            else
+              val count = clipped.area
+              val cells = new Array[Cell](count)
+              val wide  = new Array[Boolean](count)
+              buffer.foreachIndex(clipped): (x, y, idx) =>
+                val i = (y - clipped.y) * clipped.width + (x - clipped.x)
+                cells(i) = buffer.cells(idx)
+                wide(i) = buffer.isWideAt(x, idx)
+              var y     = clipped.y
+              while y < clipped.bottom do
+                // right to left, so a wide grapheme is written after the continuation column it then reclaims
+                var x = clipped.right - 1
+                while x >= clipped.x do
+                  val sourceX = x - shiftX
+                  val sourceY = y - shiftY
+                  if clipped.contains(sourceX, sourceY) then
+                    val srcIdx = (sourceY - clipped.y) * clipped.width + (sourceX - clipped.x)
+                    setInsideMeasured(buffer, area, x, y, cells(srcIdx), if wide(srcIdx) then 2 else 1)
+                  else buffer.setMeasured(x, y, Cell.Empty, 1)
+                  x -= 1
+                y += 1
 
   /** Cells reveal in reading order (row-major), like typing. */
   def typewriter(duration: FiniteDuration, easing: Easing = Easing.Linear): Effect =
@@ -227,24 +249,30 @@ object Effect:
     * `symbols` changes nothing. [[ShadeSymbols]] is the light-to-solid block ramp.
     */
   def evolve(symbols: Seq[String], duration: FiniteDuration, easing: Easing = Easing.Linear): Effect =
-    val steps = symbols.toIndexedSeq
+    val steps  = symbols.toIndexedSeq
+    val widths = steps.map(CharWidth.ofCluster)
     new TimedEffect(duration, easing):
       def transform(progress: Double, buffer: Buffer, area: Rect): Unit =
         // Back/Elastic easings dip below zero mid-flight; that shows the first symbol, the same as progress zero
         val step = math.max(0, math.min(steps.length, math.floor(progress * (steps.length + 1)).toInt))
         if step < steps.length then
           val symbol = steps(step)
-          area.foreachPosition: (x, y) =>
-            val cell = buffer.get(x, y)
-            if !cell.isBlank then setInside(buffer, area, x, y, cell.copy(symbol = symbol))
+          val width  = widths(step)
+          buffer.foreachIndex(area): (x, y, index) =>
+            val cell = buffer.cells(index)
+            if !cell.isBlank then setInsideMeasured(buffer, area, x, y, cell.copy(symbol = symbol), width)
 
   /** Writes `cell` at `(x, y)` without letting it reach past `area`: a two-column cluster on the area's last column
     * would claim the column to its right, outside the effect's area, so it becomes a blank in its own style instead —
     * the same edge rule [[Buffer.fill]] and [[Buffer.blit]] apply.
     */
   private[core] def setInside(buffer: Buffer, area: Rect, x: Int, y: Int, cell: Cell): Unit =
-    if x == area.right - 1 && CharWidth.ofCluster(cell.symbol) == 2 then buffer.set(x, y, Cell(" ", cell.style))
-    else buffer.set(x, y, cell)
+    setInsideMeasured(buffer, area, x, y, cell, CharWidth.ofCluster(cell.symbol))
+
+  /** [[setInside]] for a caller that already knows `cell`'s display width (`2` for wide, otherwise `1`). */
+  private[core] def setInsideMeasured(buffer: Buffer, area: Rect, x: Int, y: Int, cell: Cell, width: Int): Unit =
+    if x == area.right - 1 && width == 2 then buffer.setMeasured(x, y, Cell(" ", cell.style), 1)
+    else buffer.setMeasured(x, y, cell, width)
 
   /** Light shade to full block — the default ramp for [[evolve]]. */
   val ShadeSymbols: Seq[String] = Seq("░", "▒", "▓", "█")
@@ -257,9 +285,11 @@ object Effect:
       case total: FiniteDuration =>
         new Effect:
           def duration: Duration                                                 = total
+          override private[core] def releaseCache(): Unit                        = effect.releaseCache()
           def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
             val back = total - elapsed
             effect.process(if back > Duration.Zero then back else Duration.Zero, buffer, area)
+            if elapsed >= total then effect.releaseCache()
       case _                     => effect
 
   /** `effect` forwards then backwards, in twice its duration, so it ends on the frame it began with — a flash that
@@ -270,6 +300,7 @@ object Effect:
       case total: FiniteDuration =>
         new Effect:
           def duration: Duration                                                 = saturatingTimes(total, 2)
+          override private[core] def releaseCache(): Unit                        = effect.releaseCache()
           def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
             // `total - (elapsed - total)` rather than `total * 2 - elapsed`: doubling a long span overflows
             val at =
@@ -278,6 +309,7 @@ object Effect:
                 val back = total - (elapsed - total)
                 if back > Duration.Zero then back else Duration.Zero
             effect.process(at, buffer, area)
+            if total <= Duration.Zero || (elapsed >= total && (elapsed - total) >= total) then effect.releaseCache()
       case _                     => effect
 
   /** Runs `effects` one after another. */
@@ -285,6 +317,7 @@ object Effect:
     val steps = effects.toIndexedSeq
     new Effect:
       def duration: Duration = steps.foldLeft(Duration.Zero: Duration)((acc, e) => saturatingPlus(acc, e.duration))
+      override private[core] def releaseCache(): Unit                        = steps.foreach(_.releaseCache())
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         // a non-final effect is finished once `remaining` reaches its duration, so the next one starts. The last
         // effect is finished only *past* its duration: at the exact end it still paints, which is its end state.
@@ -295,24 +328,34 @@ object Effect:
             val last = index + 1 == steps.length
             step.duration match
               case finite: FiniteDuration if remaining > finite || (remaining == finite && !last) =>
+                step.releaseCache()
                 findStep(index + 1, remaining - finite)
               case _                                                                              =>
                 step.process(remaining, buffer, area)
+                if step.isDone(remaining) then step.releaseCache()
         findStep(0, elapsed)
 
   /** Runs `effects` simultaneously; done when the longest finishes. */
   def parallel(effects: Effect*): Effect =
     new Effect:
       def duration: Duration = effects.iterator.map(_.duration).maxOption.getOrElse(Duration.Zero)
+      override private[core] def releaseCache(): Unit                        = effects.foreach(_.releaseCache())
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
-        effects.foreach(_.process(elapsed, buffer, area))
+        effects.foreach { e =>
+          e.process(elapsed, buffer, area)
+          if e.isDone(elapsed) then e.releaseCache()
+        }
 
   /** Waits `pause` before `effect` starts (the effect is held at progress zero during the wait). */
   def delay(pause: FiniteDuration, effect: Effect): Effect =
     new Effect:
       def duration: Duration                                                 = saturatingPlus(effect.duration, pause)
+      override private[core] def releaseCache(): Unit                        = effect.releaseCache()
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
-        if elapsed >= pause then effect.process(elapsed - pause, buffer, area)
+        if elapsed >= pause then
+          val afterPause = elapsed - pause
+          effect.process(afterPause, buffer, area)
+          if effect.isDone(afterPause) then effect.releaseCache()
         else effect.process(Duration.Zero, buffer, area)
 
   /** Repeats `effect` `times` times; `times <= 0` plays it not at all. */
@@ -322,6 +365,7 @@ object Effect:
       // `isDone` can never satisfy, so the runtime would keep the effect (and its per-tick redraws) alive forever
       def duration: Duration                                                 =
         if times <= 0 then Duration.Zero else saturatingTimes(effect.duration, times)
+      override private[core] def releaseCache(): Unit                        = effect.releaseCache()
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         if times > 0 then
           effect.duration match
@@ -332,8 +376,12 @@ object Effect:
               val withinNanos  = elapsedNanos % spanNanos
               // a cycle boundary's modulo is 0, the start of the next cycle. The last boundary is the end state.
               if cycle < times then effect.process(withinNanos.nanos, buffer, area)
-              else if cycle == times.toLong && withinNanos == 0L then effect.process(finite, buffer, area)
-            case _                                            => effect.process(elapsed, buffer, area)
+              else
+                if cycle == times.toLong && withinNanos == 0L then effect.process(finite, buffer, area)
+                effect.releaseCache()
+            case _                                            =>
+              effect.process(elapsed, buffer, area)
+              if effect.isDone(elapsed) then effect.releaseCache()
 
   // ---- shared machinery ----
 
@@ -398,9 +446,10 @@ object Effect:
     h = (h ^ (h >>> 13)) * NoiseFinalMix
     ((h ^ (h >>> 16)) & 0x7fffffff).toDouble / 0x80000000L.toDouble
 
-  private def eraseWhere(buffer: Buffer, area: Rect)(hide: (Int, Int) => Boolean): Unit =
-    area.foreachPosition: (x, y) =>
-      if hide(x, y) then buffer.set(x, y, Cell.Empty)
+  private inline def eraseWhere(buffer: Buffer, area: Rect)(inline hide: (Int, Int) => Boolean): Unit =
+    buffer.foreachIndex(area): (x, y, index) =>
+      if (!buffer.sameCell(buffer.cells(index), Cell.Empty) || buffer.continuations(index)) && hide(x, y) then
+        buffer.setMeasured(x, y, Cell.Empty, 1)
 
   /** [[mapCells]] for the colour layers `target` names: `fg` on text cells, `bg` on every cell, each memoized. */
   private def mapLayers(buffer: Buffer, area: Rect, target: ColorTarget)(fg: Style => Style, bg: Style => Style): Unit =
@@ -445,30 +494,42 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
 
   def duration: Duration = total
 
+  override private[core] def releaseCache(): Unit =
+    caches.get().forget()
+    effect.releaseCache()
+
   def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
     // one lookup per frame, not per cell
-    val cache        = caches.get()
-    val progress     = Progress.normalized(elapsed, total)
-    val rendered     = cache.framedOver(buffer, area)
-    lazy val scratch = Buffer(buffer.area)
-    // right to left, so a wide grapheme is written after the continuation column it then reclaims; the pattern reads
-    // only positions, never the buffer, so the writes cannot change a later cell's step
-    var y            = area.bottom - 1
-    while y >= area.y do
-      var x = area.right - 1
-      while x >= area.x do
-        val level = levelOf(pattern(progress, x, y, area))
-        val cells = cache.evaluated(level) match
-          case Some(known) => known
-          case None        =>
-            val fresh = evaluate(level, rendered, scratch, area)
-            cache.evaluated(level) = Some(fresh)
-            fresh
-        Effect.setInside(buffer, area, x, y, cells((y - area.y) * area.width + (x - area.x)))
-        x -= 1
-      y -= 1
+    val cache    = caches.get()
+    val progress = Progress.normalized(elapsed, total)
+    if !area.isEmpty then
+      val state = cache.stateFor(buffer, area)
+      // right to left, so a wide grapheme is written after the continuation column it then reclaims; the pattern reads
+      // only positions, never the buffer, so the writes cannot change a later cell's step
+      var y     = area.bottom - 1
+      while y >= area.y do
+        var x = area.right - 1
+        while x >= area.x do
+          val level  = levelOf(pattern(progress, x, y, area))
+          val step   = state.evaluated(level) match
+            case Some(known) => known
+            case None        =>
+              val fresh = evaluate(level, state.frame, state.scratch, area)
+              state.evaluated(level) = Some(fresh)
+              fresh
+          val offset = (y - area.y) * area.width + (x - area.x)
+          Effect.setInsideMeasured(
+            buffer,
+            area,
+            x,
+            y,
+            step.cells(offset),
+            if step.wide(offset) then 2 else 1,
+          )
+          x -= 1
+        y -= 1
     // a finished run will not ask again; the cells are an area's worth per step, so do not keep them around
-    if elapsed >= total then cache.forget()
+    if elapsed >= total then releaseCache()
 
   /** A cell's pattern progress as its step in `0..PatternLevels`. A user [[Pattern]] is only documented to answer in
     * `[0, 1]`, so anything outside is clamped (and `NaN` counts as not started): an unclamped step would cost an
@@ -477,48 +538,66 @@ private final class PatternedEffect(pattern: Pattern, effect: Effect, total: Fin
   private def levelOf(local: Double): Int =
     if local.isNaN then 0 else math.round(math.max(0.0, math.min(1.0, local)) * Effect.PatternLevels).toInt
 
-  /** `effect` at step `level` over a fresh copy of `rendered`, read back as the area's cells in row-major order. */
-  private def evaluate(level: Int, rendered: Buffer, scratch: Buffer, area: Rect): Array[Cell] =
+  /** `effect` at step `level` over a fresh copy of `rendered`, read back as the area's cells and wide flags in
+    * row-major order.
+    */
+  private def evaluate(level: Int, rendered: Buffer, scratch: Buffer, area: Rect): PatternCache.Step =
     scratch.copyFrom(rendered)
     // the top step is `total` itself, not a division of it rounded down a few nanoseconds short of the end
     val at    =
       if level >= Effect.PatternLevels then total else (total.toNanos / Effect.PatternLevels * level).nanos
     effect.process(at, scratch, area)
-    val cells = new Array[Cell](area.area)
-    area.foreachPosition((x, y) => cells((y - area.y) * area.width + (x - area.x)) = scratch.get(x, y))
-    cells
+    val count = area.area
+    val cells =
+      if area.intersection(scratch.area) == area then new Array[Cell](count)
+      else Array.fill(count)(Cell.Empty)
+    val wide  = new Array[Boolean](count)
+    scratch.foreachIndex(area): (x, y, idx) =>
+      val offset = (y - area.y) * area.width + (x - area.x)
+      cells(offset) = scratch.cells(idx)
+      wide(offset) = scratch.isWideAt(x, idx)
+    PatternCache.Step(cells, wide)
 
-/** One thread's [[PatternedEffect]] cache: the frame and area the cached steps were evaluated over, and each evaluated
-  * step's cells (row-major over that area), indexed by step in `0..PatternLevels`. The stored `Some`s are read back as
-  * they are, so a lookup allocates nothing. Touched only by the thread that owns it, so it needs no lock.
+/** One thread's [[PatternedEffect]] cache, held softly so GC can reclaim abandoned runs under memory pressure even when
+  * no final `elapsed >= total` frame runs, and dropped deterministically via [[forget]] when the run finishes. Touched
+  * only by the thread that owns it, so it needs no lock.
   */
 private final class PatternCache:
 
-  private var cachedFrame: Option[Buffer] = None
-  private var cachedArea: Rect            = Rect(0, 0, 0, 0)
+  private var stateRef: Option[SoftReference[PatternCache.State]] = None
 
-  val evaluated: Array[Option[Array[Cell]]] = Array.fill(Effect.PatternLevels + 1)(None)
-
-  /** The cached frame the steps are evaluated over, re-snapshotting `buffer` (and dropping every evaluated step) only
-    * when the area moved or the content changed: comparing first means an unchanged frame allocates no snapshot.
+  /** The cached frame, reusable scratch buffer, and step table for `(buffer, area)`, re-evaluating only when the area
+    * moved, the content changed, or GC cleared the soft reference. Reuses `frame` and `scratch` across content updates
+    * whenever `buffer.area` stays the same.
     */
-  def framedOver(buffer: Buffer, area: Rect): Buffer =
-    cachedFrame match
-      case Some(cached) if area == cachedArea && cached == buffer => cached
-      case _                                                      =>
-        forgetSteps()
-        val fresh = buffer.snapshot
-        cachedFrame = Some(fresh)
-        cachedArea = area
-        fresh
+  def stateFor(buffer: Buffer, area: Rect): PatternCache.State =
+    stateRef.flatMap(ref => Option(ref.get())) match
+      case Some(state) if area == state.area && state.frame == buffer => state
+      case Some(state) if state.frame.area == buffer.area             =>
+        state.forgetSteps()
+        state.frame.copyFrom(buffer)
+        state.area = area
+        state
+      case _                                                          =>
+        forget()
+        val state = PatternCache.State(buffer.snapshot, Buffer(buffer.area), area)
+        stateRef = Some(SoftReference(state))
+        state
 
-  /** Drops the frame and every evaluated step, for a finished run. */
+  /** Drops the frame, scratch buffer, and every evaluated step, for a finished run. */
   def forget(): Unit =
-    forgetSteps()
-    cachedFrame = None
+    stateRef.foreach(_.clear())
+    stateRef = None
 
-  private def forgetSteps(): Unit =
-    var level = 0
-    while level < evaluated.length do
-      evaluated(level) = None
-      level += 1
+private object PatternCache:
+
+  final class Step(val cells: Array[Cell], val wide: Array[Boolean])
+
+  final class State(val frame: Buffer, val scratch: Buffer, var area: Rect):
+    val evaluated: Array[Option[Step]] = Array.fill(Effect.PatternLevels + 1)(None)
+
+    def forgetSteps(): Unit =
+      var level = 0
+      while level < evaluated.length do
+        evaluated(level) = None
+        level += 1

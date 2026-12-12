@@ -78,15 +78,18 @@ object Tape:
     * not in the subset and what is wrong with it, so a typo in a tape is reported rather than skipped.
     */
   def parse(script: String): Either[String, Tape] =
-    val lines    = script.linesIterator.zipWithIndex.toSeq
-    val commands = lines.map { (raw, index) =>
-      val line = raw.trim
-      if line.isEmpty || line.startsWith("#") then Right(None)
-      else parseLine(line).left.map(problem => s"line ${index + 1}: $problem").map(Some(_))
-    }
-    commands.collectFirst { case Left(problem) => problem } match
-      case Some(problem) => Left(problem)
-      case None          => Right(Tape(commands.flatMap(_.toOption).flatten))
+    val iter       = script.linesIterator
+    val builder    = Vector.newBuilder[TapeCommand]
+    var lineNumber = 0
+    var firstError = Option.empty[String]
+    while iter.hasNext && firstError.isEmpty do
+      lineNumber += 1
+      val line = iter.next().trim
+      if line.nonEmpty && !line.startsWith("#") then
+        parseLine(line) match
+          case Right(command) => builder += command
+          case Left(problem)  => firstError = Some(s"line $lineNumber: $problem")
+    firstError.toLeft(Tape(builder.result()))
 
   private def parseLine(line: String): Either[String, TapeCommand] =
     val (command, rest) = line.span(!_.isWhitespace)
@@ -171,20 +174,20 @@ object Tape:
       app: HeadlessBackend => Either[RunnerError, Unit]
   ): TapeResult =
     Files.createDirectories(directory)
-    val leading  = tape.commands.takeWhile {
+    val (leading, remaining) = tape.commands.span {
       case _: TapeCommand.SetWidth | _: TapeCommand.SetHeight => true
       case _                                                  => false
     }
-    val size     = initialSize(leading)
-    val castPath = directory.resolve(s"$name.cast")
-    val clock    = VirtualClock()
+    val size                 = initialSize(leading)
+    val castPath             = directory.resolve(s"$name.cast")
+    val clock                = VirtualClock()
     // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
-    val session  = Using.resource(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8)) { writer =>
+    val session              = Using.resource(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8)) { writer =>
       Using.resource(AsciicastRecorder(writer, () => clock.nanos, () => 0L)) { recorder =>
         Pilot.using(size)(app) { pilot =>
           val session = Session(pilot, recorder, clock, directory, waitTimeout, size)
           session.record()
-          tape.commands.drop(leading.length).foreach(session.perform)
+          remaining.foreach(session.perform)
           session
         }
       }

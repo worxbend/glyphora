@@ -1,11 +1,14 @@
 package io.worxbend.tui.examples.loadtest
 
 import io.worxbend.tui.core.Size
+import io.worxbend.tui.runtime.{Async, Cancelable}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.Pilot
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import java.util.concurrent.RejectedExecutionException
+import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.duration.DurationInt
 import scala.jdk.CollectionConverters.*
 
@@ -149,6 +152,37 @@ final class LoadTestAppSpec extends AnyFunSuite:
 
       pilot.waitUntil("the run to finish as Completed")(app.phase.peek == Phase.Finished(RunOutcome.Completed))
       assert(app.stats.peek.sent == 80)
+
+      pilot.press("q")
+      assert(pilot.awaitTermination(5.seconds))
+    }
+
+  test("a rejected start transitions phase to Crashed instead of wedging in Running, and recovers on retry"):
+    withApp(FakeTarget(failureRate = 0.0, pace = 0.millis), Plan(requests = 20, concurrency = 2)) { (app, pilot) =>
+      val timers = ArrayBuffer.empty[Cancelable]
+      try
+        pilot.readOnRenderThread {
+          var full = false
+          while !full && timers.size < 2048 do
+            try timers += Async.after(1.hour)(())
+            catch case _: RejectedExecutionException => full = true
+          assert(full, "expected render callback capacity to be exhausted")
+        }
+
+        pilot.press("s").waitForIdle()
+        pilot.waitUntil("the phase to transition to Crashed")(
+          app.phase.peek match
+            case Phase.Finished(RunOutcome.Crashed(_)) => true
+            case _                                     => false
+        )
+        pilot.waitUntil("the summary screen to report Crashed")(
+          pilot.screenText.contains("Run summary") && pilot.screenText.contains("Crashed:")
+        )
+      finally timers.foreach(_.cancel())
+
+      pilot.press("s")
+      pilot.waitUntil("the retried run to finish as Completed")(app.phase.peek == Phase.Finished(RunOutcome.Completed))
+      assert(app.stats.peek.sent == 20)
 
       pilot.press("q")
       assert(pilot.awaitTermination(5.seconds))

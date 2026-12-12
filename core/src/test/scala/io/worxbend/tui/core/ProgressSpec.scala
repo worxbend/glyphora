@@ -104,6 +104,25 @@ final class ProgressSpec extends AnyFunSuite with ScalaCheckPropertyChecks:
       assert(step >= 0 && step < steps)
     }
 
+  test("steppedAtRate hits exact step boundaries at common display and animation rates"):
+    assert(Progress.steppedAtRate(290.millis, 100.0, 100) == 29)
+    assert(Progress.steppedAtRate(2050.millis, 60.0, 200) == 123)
+    assert(Progress.steppedAtRate(1001.millis, 1000.0, 2000) == 1001)
+    assert(Progress.steppedAtRate(40.millis, 25.0, 10) == 1)
+    assert(Progress.steppedAtRate(300.millis, 30.0, 20) == 9)
+    assert(Progress.steppedAtRate(25.millis, 120.0, 10) == 3)
+
+  test("steppedAtRate keeps wrapping modulo steps when elapsed * perSecond exceeds Long range or Double"):
+    val large    = Progress.steppedAtRate(100.days, 1e15, 7)
+    val largeP1  = Progress.steppedAtRate(100.days + 1.second, 1e15, 7)
+    assert(large >= 0 && large < 7)
+    assert(largeP1 >= 0 && largeP1 < 7)
+    assert(Progress.steppedAtRate(100.days + 1.nanosecond, 1e15, 7) != large)
+    val hugeRate = Progress.steppedAtRate(10.seconds, Double.MaxValue, 11)
+    assert(hugeRate >= 0 && hugeRate < 11)
+    val negLarge = Progress.steppedAtRate((-100).days, 1e15, 7)
+    assert(negLarge >= 0 && negLarge < 7)
+
   // ---------------------------------------------------------------- staggered
 
   test("staggered reads NaN as zero and never answers NaN"):

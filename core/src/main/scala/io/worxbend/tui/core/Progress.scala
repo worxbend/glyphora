@@ -53,8 +53,13 @@ object Progress:
   def steppedAtRate(elapsed: FiniteDuration, perSecond: Double, steps: Int): Int =
     if steps <= 0 || !perSecond.isFinite || perSecond <= 0.0 then 0
     else
-      val advanced = math.floor(elapsed.toNanos / 1e9 * perSecond).toLong
-      math.floorMod(advanced, steps.toLong).toInt
+      // multiply before dividing so exact decimal-second step boundaries (e.g. 290ms at 100 Hz) stay exact in Double
+      val scaled = elapsed.toNanos.toDouble * perSecond / 1e9
+      if scaled.isFinite && scaled >= Long.MinValue.toDouble && scaled < Long.MaxValue.toDouble then
+        math.floorMod(math.floor(scaled).toLong, steps.toLong).toInt
+      else
+        val exact = BigDecimal(elapsed.toNanos) * BigDecimal(perSecond) / BigDecimal(1_000_000_000L)
+        exact.setScale(0, BigDecimal.RoundingMode.FLOOR).toBigInt.mod(BigInt(steps)).toInt
 
   /** One cell's progress through an animation that reaches it late: `progress` is the whole animation's, `delay` in
     * `[0, 1]` is how far behind the leading cell this one starts, and `softness` (above zero) is how much of the run

@@ -175,6 +175,25 @@ final class DerivationSpec extends AnyFunSuite:
     assert(spec.defaults.head.parse(" ada ") == Right(" ada "))
     assert(spec.validate(Signup(" ada ", 36, true), rules).isEmpty)
 
+  test("checkValidators reports duplicate field validators in declaration order across 5+ fields"):
+    val spec    = deriveForm[Wide]
+    val rules   = Seq(
+      spec.field(_.f5).validate(_.nonEmpty, "r1"),
+      spec.field(_.f2).validate(_.nonEmpty, "r2"),
+      spec.field(_.f4).validate(_.nonEmpty, "r3"),
+      spec.field(_.f1).validate(_.nonEmpty, "r4"),
+      spec.field(_.f3).validate(_.nonEmpty, "r5"),
+      spec.field(_.f6).validate(_.nonEmpty, "single"),
+      spec.field(_.f5).validate(_.nonEmpty, "r1-dup"),
+      spec.field(_.f2).validate(_.nonEmpty, "r2-dup"),
+      spec.field(_.f4).validate(_.nonEmpty, "r3-dup"),
+      spec.field(_.f1).validate(_.nonEmpty, "r4-dup"),
+      spec.field(_.f3).validate(_.nonEmpty, "r5-dup"),
+      spec.field(_.f5).validate(_.nonEmpty, "r1-third"),
+    )
+    val failure = intercept[IllegalArgumentException](spec.checkValidators(rules))
+    assert(failure.getMessage == "more than one validator for field(s) f5, f2, f4, f1, f3; compose with .and")
+
   test("typed handles reject replacement values rather than relying on Unit value discard"):
     val errors = scala.compiletime.testing.typeCheckErrors("""
       deriveForm[Signup].field(_.age).validate(value => Right(value.toString))

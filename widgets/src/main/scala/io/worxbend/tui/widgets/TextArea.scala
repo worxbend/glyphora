@@ -21,7 +21,7 @@ import io.worxbend.tui.core.{Buffer, CharWidth, Position, Rect, StatefulWidget, 
   * [[previousMatch]]; the widget draws the open prompt and underlines [[matches]].
   */
 final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
-    extends EditBuffer(initial, multiline = true, killRing):
+    extends EditBuffer(initial, EditBufferMode.MultiLine, killRing):
   import TextAreaState.Match
 
   private[widgets] var scrollRow: Int = 0
@@ -112,17 +112,25 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
   }
 
   private def visualRow(width: Int): Int =
-    val spans = spansOf(caret.line, width)
-    if phantomRow(width) then spans.size
-    else
-      spans.indexWhere((start, end) => caret.column >= start && caret.column < end) match
-        case -1    => spans.size - 1
-        case found => found
+    if phantomRow(width) then spansOf(caret.line, width).size
+    else caretSpanIndex(width)
 
-  private def phantomRow(width: Int): Boolean =
+  /** Wrapped span index on `caret.line` containing `caret.column`, or the last span when at end of line. */
+  private[widgets] def caretSpanIndex(width: Int): Int =
+    val spans = spansOf(caret.line, width)
+    spans.indexWhere((start, end) => caret.column >= start && caret.column < end) match
+      case -1    => spans.size - 1
+      case found => found
+
+  /** Whether the caret stands on an extra empty row below a full final wrapped span of `caret.line`. */
+  private[widgets] def phantomRow(width: Int): Boolean =
     val clusters     = clusterLines(caret.line)
     val (start, end) = spansOf(caret.line, width).last
     caret.column == clusters.size && end > start && ClusterRow.visibleWidth(clusters, start, end) >= width
+
+  /** Global visual row index of the phantom row when [[phantomRow]] holds at `width`. */
+  private[widgets] def phantomRowIndex(width: Int): Option[Int] =
+    Option.when(phantomRow(width))(rowsAt(width).before(caret.line) + spansOf(caret.line, width).size)
 
   /** Up one row: under soft wrap the visual row above (the line's previous wrapped row, or the last row of the line
     * above), at the same display column; otherwise the line above. A no-op on the first row.
@@ -138,12 +146,10 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
   private def moveByRow(delta: Int, width: Int, select: Boolean): Unit =
     val clusters = clusterLines(caret.line)
     val spans    = spansOf(caret.line, width)
-    val index    = spans.indexWhere((start, end) => caret.column >= start && caret.column < end) match
-      case -1    => spans.size - 1
-      case found => found
-    val (s, e)   = spans(index)
+    val index    = caretSpanIndex(width)
+    val (s, _)   = spans(index)
     // the caret past the end of a full last row stands on a phantom row of its own below it (see `TextArea`)
-    val phantom  = caret.column == clusters.size && e > s && ClusterRow.visibleWidth(clusters, s, e) >= width
+    val phantom  = phantomRow(width)
     val x        = if phantom then 0 else ClusterRow.visibleWidth(clusters, s, caret.column)
     val target   =
       if phantom && delta < 0 then Some((caret.line, index))
@@ -160,7 +166,7 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
       )
     }
 
-  def lineCount: Int = clusterLines.size
+  override def lineCount: Int = super.lineCount
 
   def newline(): Unit = insert("\n")
 
@@ -454,7 +460,7 @@ final case class TextArea(
     if !options.wrap then lines.size
     else
       val textWidth = math.max(1, width - gutterWidth(lines.size, width))
-      state.rowsAt(textWidth).total + phantom(state, textWidth).size
+      state.rowsAt(textWidth).total + (if state.phantomRow(textWidth) then 1 else 0)
 
   /** The buffer cell the caret occupies when this editor is drawn into `area` for `state` — the counterpart of
     * `TextInput.caretAt`, for a host that parks the terminal's own cursor on the insertion point. While a search is
@@ -477,12 +483,8 @@ final case class TextArea(
           val text                       = layout.text
           val (cursorLine, cursorColumn) = state.cursor
           val clusters                   = state.clusterLines(cursorLine)
-          val x                          =
-            if options.wrap then
-              text.x + ClusterRow.visibleWidth(clusters, layout.row(layout.cursorRow).start, cursorColumn)
-            else
-              val (firstCluster, from) = ClusterRow.clusterAtColumn(clusters, layout.scrollColumn)
-              text.x + (from - layout.scrollColumn) + ClusterRow.visibleWidth(clusters, firstCluster, cursorColumn)
+          val (firstCluster, x0)         = rowStart(clusters, layout.row(layout.cursorRow), layout)
+          val x                          = x0 + ClusterRow.visibleWidth(clusters, firstCluster, cursorColumn)
           val y                          = text.y + layout.cursorRow - layout.scrollRow
           Option.when(x >= text.x && x < text.right && y >= text.y && y < text.bottom)(Position(x, y))
 
@@ -513,12 +515,9 @@ final case class TextArea(
     if options.wrap then
       val width     = math.max(1, text.width)
       val index     = state.rowsAt(width)
-      val extra     = phantom(state, width)
+      val extra     = state.phantomRowIndex(width)
       val count     = index.total + extra.size
-      val spans     = state.spansOf(cursorLine, width)
-      val local     = spans.indexWhere((start, end) => cursorColumn >= start && cursorColumn < end) match
-        case -1    => spans.size - 1
-        case found => found
+      val local     = state.caretSpanIndex(width)
       val cursorRow = extra.getOrElse(index.before(cursorLine) + local)
       val row       = (position: Int) =>
         if extra.contains(position) then VisualRow(cursorLine, cursorColumn, cursorColumn, last = true)
@@ -546,15 +545,15 @@ final case class TextArea(
   private def covers(row: VisualRow, column: Int): Boolean =
     (column >= row.start && column < row.end) || (row.last && column == row.end)
 
-  /** Only the caret's full final row can need an extra empty row. */
-  private def phantom(state: TextAreaState, width: Int): Option[Int] =
-    val caret        = state.caret
-    val clusters     = state.clusterLines(caret.line)
-    val rows         = state.spansOf(caret.line, width)
-    val (start, end) = rows.last
-    Option.when(caret.column == clusters.size && end > start && ClusterRow.visibleWidth(clusters, start, end) >= width)(
-      state.rowsAt(width).before(caret.line) + rows.size
-    )
+  // Without wrap the offset is a column count shared by every line, and this line's clusters may not have a boundary
+  // there: a cluster straddling the offset is skipped and the row starts that much further right, so the columns of
+  // all the lines still line up. Counting the offset in clusters instead scrolled a line of wide characters roughly
+  // twice as far as the ASCII lines around it, and often clean off the screen.
+  private def rowStart(clusters: Vector[String], row: VisualRow, layout: Layout): (Int, Int) =
+    if options.wrap then (row.start, layout.text.x)
+    else
+      val (first, from) = ClusterRow.clusterAtColumn(clusters, layout.scrollColumn)
+      (first, layout.text.x + (from - layout.scrollColumn))
 
   /** Paints one row and its gutter cell. The blank one past the last cluster is left untouched unless the cursor sits
     * on it, so an editor does not paint its own background over whatever is behind the end of a short line — see
@@ -579,15 +578,7 @@ final case class TextArea(
         " " * (layout.gutterWidth - 1 - number.length) + number,
         options.gutterStyle,
       )
-    // Without wrap the offset is a column count shared by every line, and this line's clusters may not have a boundary
-    // there: a cluster straddling the offset is skipped and the row starts that much further right, so the columns of
-    // all the lines still line up. Counting the offset in clusters instead scrolled a line of wide characters roughly
-    // twice as far as the ASCII lines around it, and often clean off the screen.
-    val (firstCluster, x0)         =
-      if options.wrap then (row.start, layout.text.x)
-      else
-        val (first, from) = ClusterRow.clusterAtColumn(clusters, layout.scrollColumn)
-        (first, layout.text.x + (from - layout.scrollColumn))
+    val (firstCluster, x0)         = rowStart(clusters, row, layout)
     ClusterRow.draw(
       buffer,
       x0 = x0,

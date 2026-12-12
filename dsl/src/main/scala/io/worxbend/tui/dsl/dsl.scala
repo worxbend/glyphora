@@ -423,6 +423,7 @@ export io.worxbend.tui.widgets.{
   TextAreaOptions,
   Clipboard,
   EditBuffer,
+  EditBufferMode,
   KillRing,
   TextPosition,
   MenuEntry,

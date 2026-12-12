@@ -108,3 +108,7 @@ object Gauge:
   /** Convenience for out-of-`[0,1]` progress values: `Gauge.of(3, 10)` is a 30% gauge. */
   def of(current: Int, total: Int): Gauge =
     Gauge(Fraction.ratio(current, total))
+
+  /** Convenience for out-of-`[0,1]` progress values with an explicit [[ProgressLabel]]. */
+  def of(current: Int, total: Int, label: ProgressLabel): Gauge =
+    Gauge(Fraction.ratio(current, total), label)

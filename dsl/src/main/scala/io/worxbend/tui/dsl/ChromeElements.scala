@@ -372,7 +372,10 @@ final case class MenuBarElement(
     (area, buffer) =>
       current.render(Rect(area.x, area.y, area.width, math.min(1, area.height)), buffer, state)
       (openMenu, children) match
-        case (Some(index), Seq(above, below, popup)) if !props.inert && !area.isEmpty =>
+        case (Some(index), Seq(above, below, popup))
+            if !props.inert && !area.isEmpty && !FrameCoordinates
+              .visible(Rect(area.x, area.y, area.width, 1))
+              .isEmpty =>
           val frame  = Popups.frame(area, 1 + current.dropdown(index).heightAt(0).getOrElse(0))
           val screen = FrameCoordinates.translate(area)
           val menu   = current.dropdown(index)
@@ -388,7 +391,7 @@ final case class MenuBarElement(
             below -> Rect(frame.x, top, frame.width, math.max(0, frame.bottom - top)),
           )
           if height > 0 then Popups.float(area, buffer, Rect(x, top, width, height), scrims, popup)
-        case _                                                                        => ()
+        case _ => ()
   private[dsl] def withProps(props: ElementProps): MenuBarElement = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): MenuBarElement = copy(floating = children)
   private[dsl] override def claim: SizeClaim                                     = SizeClaim.OneRow
@@ -433,21 +436,21 @@ final case class MenuBarElement(
   private def whileOpen(index: Int, event: KeyEvent): Boolean =
     val items = menus(index).items
     event match
-      case KeyEvent(KeyCode.Left, _)                                 => state.move(-1, menus.size); true
-      case KeyEvent(KeyCode.Right, _)                                => state.move(1, menus.size); true
-      case KeyEvent(KeyCode.Up, _)                                   => state.menu.selectPrevious(items); true
-      case KeyEvent(KeyCode.Down, _)                                 => state.menu.selectNext(items); true
-      case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)            =>
+      case KeyEvent(KeyCode.Left, mods) if mods.isEmpty  => state.move(-1, menus.size); true
+      case KeyEvent(KeyCode.Right, mods) if mods.isEmpty => state.move(1, menus.size); true
+      case KeyEvent(KeyCode.Up, mods) if mods.isEmpty    => state.menu.selectPrevious(items); true
+      case KeyEvent(KeyCode.Down, mods) if mods.isEmpty  => state.menu.selectNext(items); true
+      case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) =>
         activatableItem(state.menu.selected, items).fold(state.close())(item => run(index, item))
         true
-      case KeyEvent(KeyCode.Escape, _)                               => state.close(); true
-      case KeyEvent(KeyCode.Tab, _)                                  => state.close(); false
-      case KeyEvent(KeyCode.Char(letter), _) if isPlainTyping(event) =>
+      case KeyEvent(KeyCode.Escape, _)                                            => state.close(); true
+      case KeyEvent(KeyCode.Tab, _)                                               => state.close(); false
+      case KeyEvent(KeyCode.Char(letter), _) if isPlainTyping(event)              =>
         // while the bar holds the keyboard a plain mnemonic letter moves to its menu, which is how a field's own
         // Alt+letter chords stay reachable: F10, then the letter
         mnemonic(letter).foreach(next => if next != index then state.openMenu(next))
         true
-      case _                                                         => false
+      case _                                                                      => false
 
 /** The target of a [[ContextMenuElement]]: transparent to layout and painting. Its `onMouse` — which, unlike a
   * built-in, every node on the path hears as an event bubbles — takes the right-button press that comes out of whatever
@@ -509,12 +512,13 @@ final case class ContextMenuElement(
     (area, buffer) =>
       children.headOption.foreach(_.widget.render(area, buffer))
       (state.at, children.drop(1)) match
-        case (Some(at), Seq(scrim, popup)) if !props.inert =>
+        case (Some(at), Seq(scrim, popup))
+            if !props.inert && !area.isEmpty && !FrameCoordinates.visible(area).isEmpty =>
           val frame  = Popups.frame(area, at.y + menu.heightAt(0).getOrElse(0))
           val target =
             w.ContextMenu.placement(at, menu.widthAt(0).getOrElse(0), menu.heightAt(0).getOrElse(0), frame)
           if !target.isEmpty then Popups.float(area, buffer, target, Seq(scrim -> frame), popup)
-        case _                                             => ()
+        case _ => ()
   private[dsl] def withProps(props: ElementProps): ContextMenuElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): ContextMenuElement = copy(decorated = children)
   private[dsl] override def claim: SizeClaim                                         = target.claim
@@ -531,15 +535,15 @@ final case class ContextMenuElement(
 
   private def whileOpen(event: KeyEvent): Boolean =
     event match
-      case KeyEvent(KeyCode.Up, _)                              => state.menu.selectPrevious(items); true
-      case KeyEvent(KeyCode.Down, _)                            => state.menu.selectNext(items); true
-      case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _)       =>
+      case KeyEvent(KeyCode.Up, mods) if mods.isEmpty   => state.menu.selectPrevious(items); true
+      case KeyEvent(KeyCode.Down, mods) if mods.isEmpty => state.menu.selectNext(items); true
+      case KeyEvent(KeyCode.Enter | KeyCode.Char(' '), _) if isPlainTyping(event) =>
         activatableItem(state.menu.selected, items).fold(state.close())(choose)
         true
-      case KeyEvent(KeyCode.Escape, _)                          => state.close(); true
-      case KeyEvent(KeyCode.Tab, _)                             => state.close(); false
-      case KeyEvent(KeyCode.Char(_), _) if isPlainTyping(event) => true
-      case _                                                    => false
+      case KeyEvent(KeyCode.Escape, _)                                            => state.close(); true
+      case KeyEvent(KeyCode.Tab, _)                                               => state.close(); false
+      case KeyEvent(KeyCode.Char(_), _) if isPlainTyping(event)                   => true
+      case _                                                                      => false
 
 /** The content of a [[WindowElement]]: transparent to layout and painting. Its [[previewMouseHandler]] — called
   * root-to-leaf before disabled short-circuits or child consumption — raises the window on any press inside it, then

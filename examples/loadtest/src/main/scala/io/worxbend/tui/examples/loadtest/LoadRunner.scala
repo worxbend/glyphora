@@ -3,7 +3,7 @@ package io.worxbend.tui.examples.loadtest
 import io.worxbend.tui.runtime.Async
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
-import java.util.concurrent.{ExecutorService, Executors, ThreadFactory, TimeUnit}
+import java.util.concurrent.{CountDownLatch, ExecutorService, Executors, ThreadFactory, TimeUnit}
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 /** How many requests to fire, and how many at a time. */
@@ -57,19 +57,34 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * the detached loop and, with two apps live (a parallel test suite is exactly that), the callback is drained by
     * whichever render thread reaches it first.
     *
+    * Same admission contract as [[io.worxbend.tui.runtime.Async.runCatching Async.runCatching]]: throws
+    * `java.util.concurrent.RejectedExecutionException` synchronously if the `Async` worker backlog or the captured
+    * render loop's callback capacity is full. A rejected start leaves any active run and its generation untouched;
+    * `onFinished` is only invoked for an admitted run.
+    *
     * The whole concurrent phase sits inside a *single* `Async` task. `Async`'s own pool is an unbounded, process-wide
     * cached pool with no way to bound it, so `-c 50` submitted as fifty `Async.run`s would be fifty threads on a pool
     * shared with everything else in the JVM. One task that owns a private fixed pool consumes one `Async` thread and
     * keeps the concurrency limit meaningful.
     */
   def start(plan: Plan)(onFinished: RunOutcome => Unit): Unit =
-    val mine         = generation.incrementAndGet()
     val runCancelled = AtomicBoolean(false)
-    currentCancel.getAndSet(runCancelled).set(true)
-    Async.runCatching(driveRun(plan, mine, runCancelled)) {
-      case Right(outcome) => onFinished(outcome)
-      case Left(failure)  => onFinished(RunOutcome.Crashed(Option(failure.getMessage).getOrElse(failure.toString)))
-    }
+    val admitted     = CountDownLatch(1)
+    val committed    = AtomicBoolean(false)
+    val assignedGen  = AtomicInteger(0)
+    try
+      Async.runCatching {
+        admitted.await()
+        if committed.get() then driveRun(plan, assignedGen.get(), runCancelled)
+        else RunOutcome.Crashed("run submission was not committed")
+      } {
+        case Right(outcome) => onFinished(outcome)
+        case Left(failure)  => onFinished(RunOutcome.Crashed(Option(failure.getMessage).getOrElse(failure.toString)))
+      }
+      assignedGen.set(generation.incrementAndGet())
+      currentCancel.getAndSet(runCancelled).set(true)
+      committed.set(true)
+    finally admitted.countDown()
 
   /** Asks the workers to stop after their current request.
     *

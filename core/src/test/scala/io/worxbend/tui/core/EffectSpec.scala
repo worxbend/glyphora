@@ -293,3 +293,58 @@ final class EffectSpec extends AnyFunSuite:
         buffer.set(area.right - 1, area.y, Cell("漢", Style.Default))
     Effect.patterned((progress, _, _, _) => progress)(wideAtEdge).process(Duration.Zero, buffer, Rect(0, 0, 4, 1))
     assert(buffer.get(4, 0).symbol == "X")
+
+  test("evolve preserves wide symbol continuations and leaves blanks and outside cells untouched"):
+    val buffer = Buffer(Rect(0, 0, 6, 1))
+    buffer.setString(0, 0, "a bXY", Style.Default)
+    Effect.evolve(Seq("漢"), 1.second).process(Duration.Zero, buffer, Rect(0, 0, 3, 1))
+    assert(buffer.get(0, 0).symbol == "漢")
+    assert(buffer.isContinuation(1, 0))
+    assert(buffer.get(2, 0) == Cell(" ", Style.Default))
+    assert(buffer.get(3, 0).symbol == "X")
+
+  test("slideIn shifts wide graphemes cleanly inside a sub-area and clears when shifted past extent"):
+    val area   = Rect(1, 0, 4, 1)
+    val buffer = Buffer(Rect(0, 0, 6, 1))
+    buffer.setString(0, 0, "L漢abR", Style.Default)
+    val start  = buffer.snapshot
+    Effect.slideIn(MotionDirection.Left, 1.second, Easing.Linear).process(Duration.Zero, start, area)
+    assert(start.get(0, 0).symbol == "L")
+    assert((1 until 5).forall(x => start.get(x, 0).isBlank))
+    assert(start.get(5, 0).symbol == "R")
+
+    val leftMid = buffer.snapshot
+    Effect.slideIn(MotionDirection.Left, 4.seconds, Easing.Linear).process(2.seconds, leftMid, area)
+    assert(leftMid.get(0, 0).symbol == "L")
+    assert(leftMid.get(1, 0).isBlank)
+    assert(leftMid.get(2, 0).isBlank)
+    assert(leftMid.get(3, 0).symbol == "漢")
+    assert(leftMid.isContinuation(4, 0))
+    assert(leftMid.get(5, 0).symbol == "R")
+
+    val rightBuf = Buffer(Rect(0, 0, 6, 1))
+    rightBuf.setString(0, 0, "Lab漢R", Style.Default)
+    Effect.slideIn(MotionDirection.Right, 4.seconds, Easing.Linear).process(2.seconds, rightBuf, area)
+    assert(rightBuf.get(0, 0).symbol == "L")
+    assert(rightBuf.get(1, 0).symbol == "漢")
+    assert(rightBuf.isContinuation(2, 0))
+    assert(rightBuf.get(3, 0).isBlank)
+    assert(rightBuf.get(4, 0).isBlank)
+    assert(rightBuf.get(5, 0).symbol == "R")
+
+  test("sweepIn erases wide graphemes cleanly and clips areas extending past buffer bounds"):
+    val buffer = Buffer(Rect(0, 0, 4, 1))
+    buffer.setString(0, 0, "漢字", Style.Default)
+    Effect.sweepIn(4.seconds, Easing.Linear).process(1.second, buffer, Rect(0, 0, 6, 1))
+    assert(buffer.get(0, 0).symbol == "漢")
+    assert(buffer.isContinuation(1, 0))
+    assert(buffer.get(2, 0).isBlank)
+    assert(buffer.get(3, 0).isBlank)
+
+    val cutHalf = Buffer(Rect(0, 0, 4, 1))
+    cutHalf.setString(0, 0, "漢字", Style.Default)
+    Effect.sweepIn(4.seconds, Easing.Linear).process(1.second, cutHalf, cutHalf.area)
+    assert(cutHalf.get(0, 0).isBlank)
+    assert(cutHalf.get(1, 0).isBlank)
+    assert(cutHalf.get(2, 0).isBlank)
+    assert(cutHalf.get(3, 0).isBlank)

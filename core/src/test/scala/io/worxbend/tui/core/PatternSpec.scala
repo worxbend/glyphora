@@ -182,3 +182,65 @@ final class PatternSpec extends AnyFunSuite:
     val radial = Pattern.radial(Position(-5, 2))
     assert(radial(0.5, 0, 2, area) > radial(0.5, 8, 2, area))
     area.foreachPosition((x, y) => assert(radial(1.0, x, y, area) == 1.0))
+
+  test("patterned clears its cache when reversed completes"):
+    val inner    = Counting(1.second)
+    val fx       = Effect.reversed(Effect.patterned(Pattern.sweep(MotionDirection.Right))(inner))
+    val rect     = Rect(0, 0, 9, 1)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    val afterMid = inner.calls
+    assert(afterMid > 0)
+    fx.process(1.second, frame("abcdefghi"), rect)
+    val afterEnd = inner.calls
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls > afterEnd)
+
+  test("patterned clears its cache when pingPong completes"):
+    val inner    = Counting(1.second)
+    val fx       = Effect.pingPong(Effect.patterned(Pattern.sweep(MotionDirection.Right))(inner))
+    val rect     = Rect(0, 0, 9, 1)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    val afterMid = inner.calls
+    fx.process(1500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls == afterMid)
+    fx.process(2.seconds, frame("abcdefghi"), rect)
+    val afterEnd = inner.calls
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls > afterEnd)
+
+  test("patterned clears its cache when sequence moves past a child"):
+    val inner = Counting(1.second)
+    val fx    = Effect.sequence(Effect.patterned(Pattern.sweep(MotionDirection.Right))(inner), Effect.fadeIn(1.second))
+    val rect  = Rect(0, 0, 9, 1)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    val afterFirst = inner.calls
+    assert(afterFirst > 0)
+    fx.process(1.second, frame("abcdefghi"), rect)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls > afterFirst)
+
+  test("patterned clears its cache when repeat overshoots its final cycle"):
+    val inner           = Counting(1.second)
+    val fx              = Effect.repeat(Effect.patterned(Pattern.sweep(MotionDirection.Right))(inner), 2)
+    val rect            = Rect(0, 0, 9, 1)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    val afterFirstCycle = inner.calls
+    fx.process(1500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls == afterFirstCycle)
+    fx.process(2500.millis, frame("abcdefghi"), rect)
+    fx.process(500.millis, frame("abcdefghi"), rect)
+    assert(inner.calls > afterFirstCycle)
+
+  test("patterned clips cleanly when area extends past buffer bounds and re-evaluates when area moves"):
+    val fx     = Effect.patterned(Pattern.sweep(MotionDirection.Right, softness = 0.0001))(Effect.fadeIn(1.second))
+    val buffer = Buffer(Rect(0, 0, 4, 1))
+    buffer.setString(0, 0, "漢字", Style.Default.withFg(Color.White))
+    fx.process(500.millis, buffer, Rect(0, 0, 6, 1))
+    assert(buffer.get(0, 0).symbol == "漢")
+    assert(buffer.isContinuation(1, 0))
+    val moved  = Buffer(Rect(0, 0, 4, 1))
+    moved.setString(0, 0, "漢字", Style.Default.withFg(Color.White))
+    fx.process(500.millis, moved, Rect(2, 0, 2, 1))
+    assert(moved.get(0, 0).symbol == "漢")
+    assert(moved.get(2, 0).symbol == "字")
+    assert(moved.isContinuation(3, 0))

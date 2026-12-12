@@ -47,19 +47,21 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
 
   /** The overlapping region of the two rectangles; a zero-sized `Rect` when they do not overlap. */
   def intersection(other: Rect): Rect =
-    val left          = math.max(x, other.x)
-    val top           = math.max(y, other.y)
-    val overlapRight  = math.min(right, other.right)
-    val overlapBottom = math.min(bottom, other.bottom)
-    if overlapRight <= left || overlapBottom <= top then Rect(left, top, 0, 0)
-    else Rect(left, top, overlapRight - left, overlapBottom - top)
+    val left = math.max(x, other.x)
+    val top  = math.max(y, other.y)
+    if isEmpty || other.isEmpty then Rect(left, top, 0, 0)
+    else
+      val overlapRight  = math.min(right, other.right)
+      val overlapBottom = math.min(bottom, other.bottom)
+      if overlapRight <= left || overlapBottom <= top then Rect(left, top, 0, 0)
+      else Rect(left, top, overlapRight - left, overlapBottom - top)
 
   /** Whether the cell at `(x, y)` lies inside this rectangle. The coordinate pair overload is the primitive: rendering
     * bounds-checks per cell, and building a [[Position]] only to compare its two fields allocates on the hottest path
     * in the toolkit.
     */
   def contains(x: Int, y: Int): Boolean =
-    x >= this.x && x < right && y >= this.y && y < bottom
+    !isEmpty && x >= this.x && x < right && y >= this.y && y < bottom
 
   /** Whether `pos` lies inside this rectangle. */
   def contains(pos: Position): Boolean = contains(pos.x, pos.y)
@@ -74,13 +76,14 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     * calling it costs the same as writing the nested `while` by hand.
     */
   inline def foreachPosition(inline f: (Int, Int) => Unit): Unit =
-    var row = y
-    while row < bottom do
-      var col = x
-      while col < right do
-        f(col, row)
-        col += 1
-      row += 1
+    if !isEmpty then
+      var row = y
+      while row < bottom do
+        var col = x
+        while col < right do
+          f(col, row)
+          col += 1
+        row += 1
 
   /** Every cell coordinate in this rectangle as [[Position]] values, row-major; empty when the rectangle covers no
     * cells.

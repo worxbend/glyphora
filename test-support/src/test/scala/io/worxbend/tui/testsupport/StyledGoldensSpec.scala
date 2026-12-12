@@ -191,3 +191,8 @@ final class StyledGoldensSpec extends AnyFunSuite:
       assert(Files.readString(reports.head).contains("ab"))
       assert(Files.readString(reports(1)).contains("xy"))
     }
+
+  test("SGR sequences with empty or repeated semicolons ignore empty segments"):
+    val expected = Buffer(Rect(0, 0, 2, 1))
+    expected.setString(0, 0, "ab", Style.fg(Color.Red).bold)
+    assert(StyledGoldens.parseAnsi("\u001b[;31;;1;mab\u001b[m") == expected)
