@@ -517,8 +517,8 @@ private[terminal] final class InputDecoder(
   private def isTerminalReply(params: String, finalByte: Int): Boolean =
     isPrivateReply(params) || (replies.isAwaitingCursorReport && finalByte == 'R') || finalByte == 't'
 
-  /** The terminal replies, in the order they have to be tried. Every branch reports no event: a reply is captured,
-    * never delivered.
+  /** The terminal replies, in the order they have to be tried. Query replies are captured and yield `None`; unsolicited
+    * notifications (`ColorSchemeChanged`, `Resize`) become [[Event]]s.
     */
   private def decodeTerminalReply(params: String, finalByte: Int): Option[Event] =
     if isPrivateReply(params) && finalByte == 'n' then decodeColorSchemeReport(params)
@@ -531,9 +531,29 @@ private[terminal] final class InputDecoder(
     else if replies.isAwaitingCursorReport && finalByte == 'R' then
       parameterNumbers(parameterFields(params)).foreach(replies.captureCursorReport)
       None
-    // XTWINOPS answers `CSI 4 ; height ; width t`. Caught here, before the key path, because `t` is not a key on any
-    // terminal and a reply must never be dispatched into whatever has focus.
-    else parameterNumbers(parameterFields(params)).flatMap(replies.captureTextAreaReport)
+    // XTWINOPS `CSI 4 ; h ; w t` and mode 2048 `CSI 48 ; rows ; cols ; h ; w t`. Caught here, before the key path,
+    // because `t` is not a key on any terminal and a reply must never be dispatched into whatever has focus.
+    else decodeWindowReport(params)
+
+  /** Decodes a `CSI … t` window report: `CSI 4 ; h ; w t` records the text-area pixel reply, while a mode 2048
+    * `CSI 48 ; rows ; columns ; h ; w t` notification records any valid pixel size and delivers `Event.Resize`.
+    *
+    * The wire order is rows/height first in both; [[Size]] is width/columns first. Any other leading parameter is some
+    * other XTWINOPS answer (`8` is characters, `9` is screen) and is dropped rather than misread.
+    */
+  private def decodeWindowReport(params: String): Option[Event] =
+    parameterNumbers(parameterFields(params)).flatMap {
+      case Seq(TextAreaReport, height, width) if height >= 0 && width >= 0            =>
+        replies.captureTextAreaReport(Size(width, height))
+        None
+      case InBandResizeReport +: rows +: columns +: pixels if rows > 0 && columns > 0 =>
+        val pixelSize = pixels match
+          case height +: width +: _ if height > 0 && width > 0 => Some(Size(width, height))
+          case _                                               => None
+        replies.captureInBandPixels(pixelSize)
+        Some(Event.Resize(Size(columns, rows)))
+      case _                                                                          => None
+    }
 
   /** A CSI key sequence: the modifier, when the sequence carries one, is the second parameter. */
   private def decodeCsiModifiedKey(params: String, finalByte: Int): Option[Event] =
@@ -751,24 +771,17 @@ private[terminal] final class InputDecoder(
     // inside the terminator, or while draining oversized input, resumes exactly where it stopped.
     try
       var done = false
-      while !done && progress.batchRead < PasteProgress.PasteDrainLimit && progress.stalls < PasteStallLimit do
+      while !done && progress.canDrain(PasteStallLimit) do
         val c = next(PasteTimeoutMillis)
         if c == EndOfStream then
           ended = true
           done = true
-        else if c < 0 then progress.stalls += 1
+        else if c < 0 then progress.recordStall()
         else done = progress.consume(c)
       // A budget is a yield, not a trustworthy end marker. Keep discarding until the terminator or permanent EOF;
       // otherwise a late q/newline becomes an application command. Only the retained prefix is delivered, once.
       if done then paste = None
-      progress.batchRead = 0
-      progress.stalls = 0
-      if progress.delivered then None
-      else
-        val event = Event.Paste(progress.content.result())
-        progress.delivered = true
-        progress.content.clear()
-        Some(event)
+      progress.finishBatch()
     catch
       case _: InterruptedIOException =>
         wakeInterrupted = true
@@ -1038,3 +1051,9 @@ private[terminal] object InputDecoder:
 
   /** kitty's super, hyper and meta bits, none of which [[KeyModifiers]] can express. */
   private val UnrepresentableModifiers = 8 | 16 | 32
+
+  /** The leading parameter of the XTWINOPS reply that carries the text area's pixel size (`CSI 4 ; h ; w t`). */
+  private val TextAreaReport = 4
+
+  /** The leading parameter of a mode 2048 in-band resize report (`CSI 48 ; rows ; columns ; h ; w t`). */
+  private val InBandResizeReport = 48

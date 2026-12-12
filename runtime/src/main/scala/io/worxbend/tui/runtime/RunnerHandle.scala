@@ -6,8 +6,10 @@ import io.worxbend.tui.terminal.{MouseCaptureMode, PointerShape, TaskbarState}
 /** Handed to `onStart` and to event handlers: request loop exit, ask for a frame, marshal work onto the render thread,
   * or reach the backend for out-of-band terminal operations like clipboard access.
   *
-  * Every method is called on the render thread. Core operations are abstract: a handle that silently did nothing for
-  * [[suspend]] or [[printAbove]] would hide a missing implementation behind an editor that never opens.
+  * [[runOnRenderThread]] may be called from any thread to marshal work onto this runner's render loop, becoming a no-op
+  * once that loop is retired. Every other operation on this handle is render-thread-only. Core operations are abstract:
+  * a handle that silently did nothing for [[suspend]] or [[printAbove]] would hide a missing implementation behind an
+  * editor that never opens.
   *
   * Adding an **abstract** method is source-breaking for hosts and test doubles implementing this trait.
   * [[insertBefore]] was added on those terms in 0.13.0, and [[setPointerShape]], [[notifyDesktop]] and
@@ -17,7 +19,18 @@ import io.worxbend.tui.terminal.{MouseCaptureMode, PointerShape, TaskbarState}
   * production terminal handle implements both fully.
   */
 trait RunnerHandle:
+  /** Requests a clean exit once the current loop iteration finishes.
+    *
+    * Calling this from `onStart` exits before the first frame is composed. Render-thread-only.
+    */
   def quit(): Unit
+
+  /** Marshals `body` onto this runner's render thread: runs inline when called on that thread as the active loop, or
+    * queues it onto this runner's loop otherwise.
+    *
+    * Safe to call from any thread. Becomes a no-op once the owning runner is retired; throws
+    * `java.util.concurrent.RejectedExecutionException` if an off-thread caller exhausts the loop's callback capacity.
+    */
   def runOnRenderThread(body: => Unit): Unit
 
   /** Schedules one frame.
@@ -28,7 +41,7 @@ trait RunnerHandle:
     * frame would draw without anything noticing that a next frame is owed. Call this after such a mutation.
     *
     * Redundant from inside an event handler, which answers [[EventOutcome.Redraw]] instead. Callable only from the
-    * render thread, like the rest of this handle.
+    * render thread, like all handle operations other than [[runOnRenderThread]].
     */
   def requestRedraw(): Unit
 

@@ -1,5 +1,7 @@
 package io.worxbend.tui.terminal
 
+import io.worxbend.tui.core.Event
+
 /** One bracketed paste in flight: the payload kept so far, the rolling tail the terminator is matched against, and the
   * budgets [[InputDecoder]]'s paste loop spends.
   *
@@ -11,13 +13,32 @@ private[terminal] final class PasteProgress:
 
   import PasteProgress.*
 
-  val content   = StringBuilder()
-  val tail      = StringBuilder()
-  var read      = 0
-  var batchRead = 0
-  var stalls    = 0
-  var delivered = false
-  var capped    = false
+  private val content   = StringBuilder()
+  private val tail      = StringBuilder()
+  private var read      = 0
+  private var batchRead = 0
+  private var stalls    = 0
+  private var delivered = false
+  private var capped    = false
+
+  /** Whether this batch still has both character and consecutive-stall budget left to keep draining. */
+  def canDrain(stallLimit: Int): Boolean =
+    batchRead < PasteDrainLimit && stalls < stallLimit
+
+  /** Counts one timed-out read against the current batch's consecutive-stall budget. */
+  def recordStall(): Unit =
+    stalls += 1
+
+  /** Ends the current drain batch, resetting its budgets and delivering the retained prefix at most once. */
+  def finishBatch(): Option[Event] =
+    batchRead = 0
+    stalls = 0
+    if delivered then None
+    else
+      val event = Event.Paste(content.result())
+      delivered = true
+      content.clear()
+      Some(event)
 
   /** Folds one arrived character into the payload and the rolling tail, answering whether it completed the terminator.
     */

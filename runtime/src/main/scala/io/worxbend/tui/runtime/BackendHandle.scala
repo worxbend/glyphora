@@ -5,19 +5,21 @@ import io.worxbend.tui.terminal.{Backend, MouseCaptureMode, PointerShape, Taskba
 
 /** The [[RunnerHandle]] handed to event handlers for the lifetime of one [[TerminalRunner]] loop.
   *
-  * Every method here runs on the render thread, because that is where handlers are invoked. A backend call that fails
-  * is not thrown: it is recorded on the shared [[LoopState]], which ends the loop after the current iteration rather
-  * than unwinding it mid-frame.
+  * [[runOnRenderThread]] delegates to `loop.execute`, so it may be called from any thread to target this runner's own
+  * [[RenderThread.RenderLoop]] and becomes a no-op once that loop is retired. Every other method runs on the render
+  * thread, because that is where handlers are invoked. A backend call that fails is not thrown: it is recorded on the
+  * shared [[LoopState]], which ends the loop after the current iteration rather than unwinding it mid-frame.
   */
 private[runtime] final class BackendHandle(
     backend: Backend,
     state: LoopState,
+    loop: RenderThread.RenderLoop,
     capture: Option[StdioCapture],
     beforeSuspend: () => Unit,
 ) extends RunnerHandle:
 
   def quit(): Unit                           = state.stop()
-  def runOnRenderThread(body: => Unit): Unit = RenderThread.runOnRenderThread(body)
+  def runOnRenderThread(body: => Unit): Unit = { val _ = loop.execute(body) }
   def requestRedraw(): Unit                  = state.requestRedraw()
   def copyToClipboard(text: String): Unit    = state.record(backend.copyToClipboard(text))
 

@@ -183,3 +183,56 @@ final class SecondaryInputSpec extends AnyFunSuite:
     assert(declinesKey(inspect(value, state), Key.Enter.ctrl))
     assert(root.exists(path => !state.isCollapsed(path)))
     assert(!declinesKey(inspect(value, state), Key.Enter), "a plain Enter still folds the root")
+
+  test("Alt/Ctrl navigation and erase chords on single-line text fields bubble unconsumed"):
+    val inputState = w.TextInputState("ab")
+    inputState.moveLeft()
+    val inputNode  = InputElement(inputState)
+    assert(declinesKey(inputNode, Key.Left.alt))
+    assert(declinesKey(inputNode, Key.Right.alt))
+    assert(declinesKey(inputNode, Key.Home.alt))
+    assert(declinesKey(inputNode, Key.End.alt))
+    assert(declinesKey(inputNode, KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+    assert((inputState.value, inputState.cursor) == ("ab", 1))
+
+    val searchState = w.SearchState()
+    searchState.input.insert("ab")
+    assert(declinesKey(SearchBarElement(searchState), Key.Left.alt))
+    assert(declinesKey(SearchBarElement(searchState), KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+    assert((searchState.input.value, searchState.input.cursor) == ("ab", 2))
+
+    val autoState = AutocompleteState()
+    autoState.input.insert("ab")
+    assert(declinesKey(AutocompleteElement(autoState, Seq("abc")), Key.Left.alt))
+    assert(declinesKey(AutocompleteElement(autoState, Seq("abc")), KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+    assert((autoState.input.value, autoState.input.cursor) == ("ab", 2))
+
+    val numberState = w.TextInputState("12")
+    numberState.moveLeft()
+    assert(declinesKey(NumberInputElement(numberState), Key.Left.alt))
+    assert(declinesKey(NumberInputElement(numberState), KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+    assert((numberState.value, numberState.cursor) == ("12", 1))
+
+    val tagState = w.TagInputState()
+    tagState.input.insert("ab")
+    assert(declinesKey(TagInputElement(tagState, _ => ()), Key.Left.alt))
+    assert(declinesKey(TagInputElement(tagState, _ => ()), KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+    assert((tagState.input.value, tagState.input.cursor) == ("ab", 2))
+
+  test("Alt/Ctrl navigation and editing chords on textArea bubble unconsumed in both editable and read-only modes"):
+    for editable <- Seq(true, false) do
+      val state = w.TextAreaState("line1\nline2")
+      state.moveDown()
+      val node  = TextAreaElement(state, editable = editable)
+      val pos   = state.cursor
+      assert(declinesKey(node, Key.Left.alt))
+      assert(declinesKey(node, Key.Right.alt))
+      assert(declinesKey(node, Key.Up.alt))
+      assert(declinesKey(node, Key.Down.alt))
+      assert(declinesKey(node, Key.Home.alt))
+      assert(declinesKey(node, Key.End.alt))
+      assert(declinesKey(node, Key.Enter.alt))
+      assert(declinesKey(node, Key.Enter.ctrl))
+      assert(declinesKey(node, KeyEvent(KeyCode.Delete, KeyModifiers.Ctrl)))
+      assert(state.value == "line1\nline2")
+      assert(state.cursor == pos)

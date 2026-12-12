@@ -74,7 +74,7 @@ final case class MenuBar(
 
   override def widthAt(height: Int): Option[Int] =
     val _ = height
-    Some(menus.map(menu => labelWidth(menu.title)).sum)
+    Some(menus.iterator.map(menu => labelWidth(menu.title)).sum)
 
   override def heightAt(width: Int): Option[Int] =
     val _ = width
@@ -83,16 +83,23 @@ final case class MenuBar(
   /** The first column (relative to the bar) and the width of title `index`. */
   def titleSpan(index: Int): MenuBar.TitleSpan =
     MenuBar.TitleSpan(
-      menus.take(index).map(menu => labelWidth(menu.title)).sum,
+      menus.iterator.take(index).map(menu => labelWidth(menu.title)).sum,
       menus.lift(index).fold(0)(m => labelWidth(m.title)),
     )
 
   /** The menu whose title covers column `x` (relative to the bar). */
   def titleAt(x: Int): Option[Int] =
-    menus.indices.find { index =>
-      val MenuBar.TitleSpan(start, width) = titleSpan(index)
-      x >= start && x < start + width
-    }
+    if x < 0 then None
+    else
+      val iter                                      = menus.iterator
+      @scala.annotation.tailrec
+      def loop(index: Int, start: Int): Option[Int] =
+        if !iter.hasNext then None
+        else
+          val width = labelWidth(iter.next().title)
+          if x < start + width then Some(index)
+          else loop(index + 1, start + width)
+      loop(0, 0)
 
   /** The menu `letter` opens, ignoring case. */
   def menuFor(letter: Char): Option[Int] =
@@ -104,24 +111,33 @@ final case class MenuBar(
   def render(area: Rect, buffer: Buffer, state: MenuBarState): Unit =
     if !area.isEmpty then
       buffer.setString(area.x, area.y, " ".repeat(area.width), style)
-      menus.zipWithIndex.foreach { case (menu, index) =>
-        val start = titleSpan(index).x
-        val x     = area.x + start
-        if x < area.right then
-          val own = if state.open.contains(index) then style.patch(activeStyle) else style
-          buffer.setString(x, area.y, s" ${menu.title} ", own, area.right - x)
-          mnemonicColumn(menu).foreach { (offset, letter) =>
-            val at = x + 1 + offset
-            if at < area.right then buffer.setString(at, area.y, letter, own.patch(mnemonicStyle), area.right - at)
-          }
-      }
+      val iter  = menus.iterator
+      var x     = area.x
+      var index = 0
+      while iter.hasNext && x < area.right do
+        val menu  = iter.next()
+        val width = labelWidth(menu.title)
+        val own   = if state.open.contains(index) then style.patch(activeStyle) else style
+        buffer.setString(x, area.y, s" ${menu.title} ", own, area.right - x)
+        mnemonicColumn(menu).foreach { (offset, letter) =>
+          val at = x + 1 + offset
+          if at < area.right then buffer.setString(at, area.y, letter, own.patch(mnemonicStyle), area.right - at)
+        }
+        x = if width >= area.right - x then area.right else x + width
+        index += 1
 
   private def labelWidth(title: String): Int = CharWidth.of(title) + 2
 
   /** Where the mnemonic letter sits in the title (display columns from its start), and the cluster drawn there. */
   private def mnemonicColumn(menu: MenuBarMenu): Option[(Int, String)] =
     menu.key.flatMap { key =>
-      val clusters = CharWidth.graphemeClusters(menu.title).toVector
-      val index    = clusters.indexWhere(cluster => cluster.length == 1 && cluster.head.toLower == key)
-      Option.when(index >= 0)((clusters.take(index).map(CharWidth.of).sum, clusters(index)))
+      val clusters                                 = CharWidth.graphemeClusters(menu.title)
+      @scala.annotation.tailrec
+      def loop(offset: Int): Option[(Int, String)] =
+        if !clusters.hasNext then None
+        else
+          val cluster = clusters.next()
+          if cluster.length == 1 && cluster.head.toLower == key then Some((offset, cluster))
+          else loop(offset + CharWidth.of(cluster))
+      loop(0)
     }

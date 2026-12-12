@@ -244,7 +244,7 @@ private def scrollJumpKeys(first: () => Unit, last: () => Unit): BuiltinKeyHandl
   * unconsumed, which is what lets a field layer its own `Char` handling on top and fall through to this.
   */
 private def cursorKeys(state: w.TextInputState): BuiltinKeyHandler =
-  event =>
+  unmodified: event =>
     event.code match
       case KeyCode.Backspace =>
         state.backspace()

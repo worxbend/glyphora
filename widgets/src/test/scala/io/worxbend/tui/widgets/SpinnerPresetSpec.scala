@@ -5,7 +5,7 @@ import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import scala.concurrent.duration.{Duration, DurationInt}
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration, NANOSECONDS}
 
 final class SpinnerPresetSpec extends AnyFunSuite:
 
@@ -85,6 +85,28 @@ final class SpinnerPresetSpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](SpinnerPreset("frozen", Vector("a"), frameDuration = Duration.Zero))
     assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).slowedBy(0))
     assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).atFps(0))
+    assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).slowedBy(Double.PositiveInfinity))
+    assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).slowedBy(Double.NaN))
+    assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).atFps(Double.PositiveInfinity))
+    assertThrows[IllegalArgumentException](SpinnerPreset("a", Vector("a")).atFps(Double.NaN))
+
+  test("slowedBy and atFps clamp sub-nanosecond and overflowing intervals without throwing"):
+    val tinySlow = SpinnerPreset.Dots.slowedBy(1e-12)
+    assert(tinySlow.frameDuration == FiniteDuration(1L, NANOSECONDS))
+    val tinyFps  = SpinnerPreset.Dots.atFps(1e12)
+    assert(tinyFps.frameDuration == FiniteDuration(1L, NANOSECONDS))
+    val hugeSlow = SpinnerPreset.Dots.slowedBy(1e20)
+    assert(hugeSlow.frameDuration == FiniteDuration(Long.MaxValue, NANOSECONDS))
+    val hugeFps  = SpinnerPreset.Dots.atFps(1e-20)
+    assert(hugeFps.frameDuration == FiniteDuration(Long.MaxValue, NANOSECONDS))
+
+  test("large valid frameDuration renders and wraps without cycleDuration overflow"):
+    val huge = SpinnerPreset.Dots.withFrameDuration(100000.days)
+    assert(huge.frameIndexAt(0.millis) == 0)
+    assert(huge.frameIndexAt(100000.days) == 1)
+    assert(huge.frameAt((-1).nanos) == SpinnerPreset.Dots.frames.last)
+    assert(huge.cycleDuration == FiniteDuration(Long.MaxValue, NANOSECONDS))
+    assert(trimmedLines(rendered(Spinner(100000.days, "wait", huge), 10, 1)) == Seq("⠙ wait"))
 
   test("the spinner renders the preset's frame followed by the label"):
     assert(trimmedLines(rendered(Spinner(0.millis, "loading"), 12, 1)) == Seq("⠋ loading"))

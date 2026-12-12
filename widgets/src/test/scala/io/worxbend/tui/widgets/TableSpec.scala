@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Constraint, Flex, Line, Modifiers, Style}
+import io.worxbend.tui.core.{Constraint, Flex, Line, Modifiers, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{lines, rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -305,3 +305,12 @@ final class TableSpec extends AnyFunSuite:
     val buffer = rendered(Table(rows, Seq(Constraint.Fill(1))), 4, 3)
     assert(trimmedLines(buffer) == Seq("", "", ""))
     assert(pulled == 1)
+
+  test("TableCell.merge guards negative/out-of-bounds indices and large spans without 32-bit overflow"):
+    val cols = Seq(Rect(0, 0, 3, 1), Rect(4, 0, 5, 1), Rect(10, 0, 2, 1))
+    assert(TableCell.merge(cols, -1, 1) == Rect(0, 0, 0, 0))
+    assert(TableCell.merge(cols, 3, 1) == Rect(0, 0, 0, 0))
+    assert(TableCell.merge(cols, 1, Int.MaxValue) == Rect(4, 0, 8, 1))
+    assert(TableCell.merge(cols, 1, 0) == Rect(4, 0, 5, 1))
+    val wide = Seq(Rect(0, 0, 2, 1), Rect(Int.MaxValue - 2, 0, 10, 1))
+    assert(TableCell.merge(wide, 0, 2) == Rect(0, 0, Int.MaxValue, 1))

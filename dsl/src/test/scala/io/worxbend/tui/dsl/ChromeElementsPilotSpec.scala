@@ -299,6 +299,42 @@ final class ChromeElementsPilotSpec extends AnyFunSuite with PilotFixture:
     GoldenFrames.assertMatches("window-z-order", pilot.lastFrame)
     quitApp(pilot)
 
+  test("window: pressing an interactive control inside a background window raises it and activates the control"):
+    val stack  = WindowStack()
+    val back   = stack.window(2, 1, 18, 6)
+    val front  = stack.window(10, 3, 18, 6)
+    front.raise()
+    var clicks = 0
+    val pilot  = startApp(Size(40, 12)) {
+      desk(
+        window("Back", back)(button("Run")(clicks += 1)),
+        window("Front", front)(text("front window")),
+      )
+    }
+    assert(front.z > back.z)
+    pilot.click(4, 2).waitForIdle()
+    assert(back.z > front.z)
+    assert(clicks == 1)
+    quitApp(pilot)
+
+  test("window: pressing a disabled control inside a background window raises it without activating the control"):
+    val stack  = WindowStack()
+    val back   = stack.window(2, 1, 18, 6)
+    val front  = stack.window(10, 3, 18, 6)
+    front.raise()
+    var clicks = 0
+    val pilot  = startApp(Size(40, 12)) {
+      desk(
+        window("Back", back)(button("Off")(clicks += 1).disabled()),
+        window("Front", front)(text("front window")),
+      )
+    }
+    assert(front.z > back.z)
+    pilot.click(4, 2).waitForIdle()
+    assert(back.z > front.z)
+    assert(clicks == 0)
+    quitApp(pilot)
+
   test("window: Alt+M then the arrows move it, Alt+R then the arrows resize it, Enter and Esc leave the mode"):
     val panel = WindowStack().window(2, 1, 16, 5)
     val pilot = startApp(Size(40, 12))(desk(window("Tools", panel)(button("ok")(()))))

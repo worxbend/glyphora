@@ -34,7 +34,7 @@ private[runtime] final class LoopBody(
 
   private val state    = LoopState()
   private val ticks    = TickSchedule(config.tickRate, nanoTime)
-  private val handle   = BackendHandle(backend, state, capture, beforeSuspend)
+  private val handle   = BackendHandle(backend, state, loop, capture, beforeSuspend)
   private val composer =
     FrameComposer(backend, app.render, config.onFrame, config.viewport, config.onFrameTiming, nanoTime)
 

@@ -37,6 +37,7 @@ private[dsl] trait DecoratingElement extends Element:
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]       = inner.builtinKeyHandler
   private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]       = inner.bubbledKeyHandler
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]   = inner.builtinMouseHandler
+  private[dsl] override def previewMouseHandler: Option[MouseEvent => Boolean] = inner.previewMouseHandler
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]   = inner.builtinPasteHandler
   private[dsl] override def captureKeyHandler: Option[BuiltinKeyHandler]       = inner.captureKeyHandler
   private[dsl] override def editsText: Boolean                                 = inner.editsText
@@ -74,6 +75,7 @@ private[dsl] trait BoxDecoratingElement extends DecoratingElement:
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
   private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
+  private[dsl] override def previewMouseHandler: Option[MouseEvent => Boolean]                   = None
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
   private[dsl] override def componentRole: Option[ComponentRole]                                 = None
   override def pointerShape: Option[PointerShape]                                                = props.pointerShape

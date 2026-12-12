@@ -86,11 +86,17 @@ private[dsl] object EventRouter:
       hit: Option[MouseHit],
       paths: InputTarget => Option[List[Int]] = _ => None,
   ): Boolean =
-    hit.flatMap(found => targetPath(root, found.target, paths)).getOrElse(Nil) match
-      // non-wheel events on a disabled control land on it and stop there; wheel events still reach enabled scrollables
-      case target :: _ if target.props.isDisabled && !reachesOuterBuiltin(event.kind) =>
-        false
-      case path => path.exists(handlesMouse(_, event, hit))
+    val path      = hit.flatMap(found => targetPath(root, found.target, paths)).getOrElse(Nil)
+    val previewed =
+      path.reverseIterator.exists(element => !element.props.isDisabled && element.previewMouseHandler.exists(_(event)))
+    if previewed then true
+    else
+      path match
+        // non-wheel events on a disabled control land on it and stop there;
+        // wheel events still reach enabled scrollables
+        case target :: _ if target.props.isDisabled && !reachesOuterBuiltin(event.kind) =>
+          false
+        case _ => path.exists(handlesMouse(_, event, hit))
 
   /** Whether the captured input node itself is draggable, rather than only one of its ancestors. */
   def targetDraggable(root: Element, target: InputTarget, paths: InputTarget => Option[List[Int]]): Boolean =

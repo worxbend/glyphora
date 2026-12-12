@@ -519,16 +519,24 @@ final case class ContextMenuElement(
       case KeyEvent(KeyCode.Char(_), _) if isPlainTyping(event) => true
       case _                                                    => false
 
-/** The content of a [[WindowElement]]: transparent to layout and painting. Its `onMouse` — heard by every node on the
-  * path as an event bubbles — raises the window on any press inside it, then declines, so the control pressed still
-  * gets the press. Built by `window`; application code never sees it.
+/** The content of a [[WindowElement]]: transparent to layout and painting. Its [[previewMouseHandler]] — called
+  * root-to-leaf before disabled short-circuits or child consumption — raises the window on any press inside it, then
+  * declines, so the control pressed still gets the press. Built by `window`; application code never sees it.
   */
-private[dsl] final case class WindowBodyElement(content: Element, props: ElementProps) extends Element:
+private[dsl] final case class WindowBodyElement(
+    content: Element,
+    onPress: () => Unit = () => (),
+    props: ElementProps = ElementProps(),
+) extends Element:
   type Self = WindowBodyElement
   override def debugName: String                                                    = "windowBody"
   override def children: Seq[Element]                                               = Seq(content)
   def widget: Widget                                                                = content.widget
   private[dsl] override def layoutOnly: Boolean                                     = true
+  private[dsl] override def previewMouseHandler: Option[MouseEvent => Boolean]      = Some { event =>
+    if event.kind == MouseEventKind.Down then onPress()
+    false
+  }
   private[dsl] def withProps(props: ElementProps): WindowBodyElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): WindowBodyElement =
     children.headOption.fold(this)(child => copy(content = child))
@@ -636,13 +644,7 @@ private[dsl] object WindowElement:
 
   /** A window over `content`; a tab stop itself when `content` offers nothing to focus. */
   def of(title: String, state: w.WindowState, content: Element, frameStyle: Style): WindowElement =
-    val body = WindowBodyElement(
-      content,
-      ElementProps(onMouse = Some { event =>
-        if event.kind == MouseEventKind.Down then state.raise()
-        false
-      }),
-    )
+    val body = WindowBodyElement(content, () => state.raise())
     WindowElement(title, state, body, ElementProps(focusable = !offersFocus(content)), frameStyle)
 
 /** Floating windows over the area it is given — usually the overlay of a `layers(base, windowStack(...))`. Each

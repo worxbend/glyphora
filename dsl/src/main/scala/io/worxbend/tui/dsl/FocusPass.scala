@@ -197,7 +197,7 @@ private[dsl] object FocusPass:
       // `link` with no handler still has to record where it painted. A disabled control is one as well — it is out of
       // the tab order, but a press on it must land on it (and do nothing) rather than on whatever is drawn beneath.
       else if element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
-        element.builtinMouseHandler.isDefined || element.pointerShape.isDefined
+        element.builtinMouseHandler.isDefined || element.previewMouseHandler.isDefined || element.pointerShape.isDefined
       then pointerWrapped(element, built, disabled, states, inherited)
       else themed(element, focused = false, disabled, None, states, inherited)
 

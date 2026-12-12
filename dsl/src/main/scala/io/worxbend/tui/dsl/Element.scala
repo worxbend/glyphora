@@ -67,6 +67,12 @@ trait Element:
     */
   private[dsl] def builtinMouseHandler: Option[BuiltinMouseHandler] = None
 
+  /** Framework mouse preview hook offered root-to-leaf along the hit target's ancestor path before the target's
+    * disabled guard and innermost-first dispatch. A `true` return consumes the event immediately; a `false` return
+    * observes it (for example raising an enclosing window) and lets normal dispatch proceed. Skipped on disabled nodes.
+    */
+  private[dsl] def previewMouseHandler: Option[MouseEvent => Boolean] = None
+
   /** Framework paste behavior: how a bracketed paste lands in this element while focused. */
   private[dsl] def builtinPasteHandler: Option[BuiltinPasteHandler] = None
 

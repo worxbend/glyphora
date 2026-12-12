@@ -25,21 +25,31 @@ private[widgets] object MarkdownTable:
     val columns = header.size
     if columns == 0 || width <= 0 then Seq.empty
     else
-      val normalizedRows = rows.map(normalizeRow(_, columns))
-      val all            = header +: normalizedRows
-      val natural        = (0 until columns).map(column => math.max(1, all.map(_.lift(column).fold(0)(_.width)).max))
-      val budget         = width - Separator.length * (columns - 1)
-      val widths         = shrunk(natural, budget)
-      val border         = theme.tableBorder
-      val styled         = header.map(_.under(theme.tableHeader))
-      val rule           = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
-      val rendered       = tableRow(styled, widths, alignments, border, overflow) ++ Seq(rule) ++
-        normalizedRows.flatMap(row => tableRow(row, widths, alignments, border, overflow))
+      val headerIndexed     = header.toIndexedSeq
+      val alignmentsIndexed = alignments.toIndexedSeq
+      val normalizedRows    = rows.map(normalizeRow(_, columns))
+      val maxWidths         = Array.fill(columns)(1)
+      recordWidths(headerIndexed, maxWidths)
+      normalizedRows.foreach(recordWidths(_, maxWidths))
+      val widths            = shrunk(maxWidths, width - Separator.length * (columns - 1))
+      val border            = theme.tableBorder
+      val styled            = headerIndexed.map(_.under(theme.tableHeader))
+      val rule              = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
+      val rendered          = tableRow(styled, widths, alignmentsIndexed, border, overflow) ++ Seq(rule) ++
+        normalizedRows.flatMap(row => tableRow(row, widths, alignmentsIndexed, border, overflow))
       rendered.map(line => truncated(line, width, ellipsis = false))
 
+  private def recordWidths(cells: IndexedSeq[Line], maxWidths: Array[Int]): Unit =
+    val count = math.min(cells.size, maxWidths.length)
+    var i     = 0
+    while i < count do
+      val w = cells(i).width
+      if w > maxWidths(i) then maxWidths(i) = w
+      i += 1
+
   /** Takes a column from the widest column until the widths fit `budget` or every column is one wide. */
-  private def shrunk(natural: IndexedSeq[Int], budget: Int): IndexedSeq[Int] =
-    val widths = natural.toArray
+  private def shrunk(natural: Array[Int], budget: Int): IndexedSeq[Int] =
+    val widths = natural
     var total  = widths.sum
     while total > budget && widths.exists(_ > 1) do
       val widest = widths.indexOf(widths.max)
@@ -47,26 +57,29 @@ private[widgets] object MarkdownTable:
       total -= 1
     widths.toIndexedSeq
 
-  private def normalizeRow(cells: Seq[Line], columns: Int): Seq[Line] =
-    if cells.size == columns then cells
-    else if cells.size > columns then cells.take(columns)
-    else cells.padTo(columns, Line(Seq.empty))
+  private def normalizeRow(cells: Seq[Line], columns: Int): IndexedSeq[Line] =
+    val indexed = cells.toIndexedSeq
+    if indexed.size == columns then indexed
+    else if indexed.size > columns then indexed.take(columns)
+    else indexed.padTo(columns, Line(Seq.empty))
 
   /** One source row as however many screen rows its tallest wrapped cell needs. */
   private def tableRow(
-      cells: Seq[Line],
+      cells: IndexedSeq[Line],
       widths: IndexedSeq[Int],
-      alignments: Seq[Alignment],
+      alignments: IndexedSeq[Alignment],
       border: Style,
       overflow: TableOverflow,
   ): Seq[Line] =
     if widths.isEmpty then Seq.empty
     else
       val normalized = normalizeRow(cells, widths.size)
-      val fitted     = normalized.zip(widths).map { (cell, columnWidth) =>
+      val fitted     = widths.indices.map { column =>
+        val cell        = normalized(column)
+        val columnWidth = widths(column)
         overflow match
-          case TableOverflow.Wrap     => Paragraph.wrapLine(cell, columnWidth)
-          case TableOverflow.Truncate => Seq(truncated(cell, columnWidth, ellipsis = true))
+          case TableOverflow.Wrap     => Paragraph.wrapLine(cell, columnWidth).toIndexedSeq
+          case TableOverflow.Truncate => Vector(truncated(cell, columnWidth, ellipsis = true))
       }
       val height     = fitted.iterator.map(_.size).maxOption.getOrElse(0)
       (0 until height).map { row =>

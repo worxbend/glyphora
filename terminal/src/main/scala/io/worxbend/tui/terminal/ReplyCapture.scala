@@ -162,11 +162,11 @@ private[terminal] final class ReplyCapture(nanoTime: () => Long):
       probed = CapabilityReplies.fold(probed, params, finalByte)
       if CapabilityReplies.endsProbe(finalByte) then probeFenceReached = true
 
-  /** Folds a colour-scheme report into the probe. Called only while [[isProbing]]: outside a probe the same report is a
-    * mode 2031 notification, which the decoder delivers as an event instead.
+  /** Folds a colour-scheme report into the probe, when one is listening. Outside a probe the same report is a mode 2031
+    * notification, which the decoder delivers as an event instead.
     */
   def captureColorScheme(scheme: ColorScheme): Unit =
-    probed = probed.copy(reportedColorScheme = Some(scheme))
+    if probing then probed = probed.copy(reportedColorScheme = Some(scheme))
 
   /** Records a cursor-position report.
     *
@@ -179,30 +179,18 @@ private[terminal] final class ReplyCapture(nanoTime: () => Long):
       case Seq(row, column) if row >= 1 && column >= 1 => reportedCursor = Some(Position(column - 1, row - 1))
       case _                                           => ()
 
-  /** Records the terminal's text-area size in pixels and reports no event for it — or, for a mode 2048 in-band resize
-    * report, reports the resize.
+  /** Records the terminal's text-area size in pixels from a `CSI 4 ; h ; w t` reply.
     *
     * The pixel answer is deliberately not an [[Event]]: a reply to something this library asked is not something the
     * user did, and a case for it in the event ADT would put a branch no application ever writes into every exhaustive
-    * `match` over `Event`. The in-band resize report *is* one, because it is the same fact `SIGWINCH` carries — the
-    * window changed — arriving on the input stream instead, which is what makes it reliable over a multiplexer or an
-    * SSH hop that loses the signal.
-    *
-    * The wire order is `4 ; height ; width` for pixels and `48 ; rows ; columns ; height-px ; width-px` for a resize,
-    * rows first in both; [[Size]] is width first. The swap happens here, once. A reply with a different leading
-    * parameter is some other XTWINOPS answer and is dropped rather than misread.
+    * `match` over `Event`.
     */
-  def captureTextAreaReport(numbers: Seq[Int]): Option[Event] =
-    numbers match
-      case Seq(TextAreaReport, height, width) if height >= 0 && width >= 0            =>
-        reportedTextArea = Some(Size(width, height))
-        None
-      case InBandResizeReport +: rows +: columns +: pixels if rows > 0 && columns > 0 =>
-        inBandPixels = pixels match
-          case height +: width +: _ if height > 0 && width > 0 => Some(Size(width, height))
-          case _                                               => None
-        Some(Event.Resize(Size(columns, rows)))
-      case _                                                                          => None
+  def captureTextAreaReport(size: Size): Unit =
+    reportedTextArea = Some(size)
+
+  /** Records the pixel size carried by a mode 2048 in-band resize report, or clears it when absent. */
+  def captureInBandPixels(size: Option[Size]): Unit =
+    inBandPixels = size
 
 private[terminal] object ReplyCapture:
 
@@ -220,12 +208,3 @@ private[terminal] object ReplyCapture:
     * a slow link to deliver the reply, short enough that a real F3 pressed afterwards is a key again.
     */
   private val LateCursorReportGraceNanos = 1_000_000_000L
-
-  /** The leading parameter of the XTWINOPS reply that carries the text area's pixel size (`CSI 4 ; h ; w t`). Every
-    * other leading value is a different XTWINOPS answer — `8` is the size in characters, `9` the screen size — and is
-    * dropped rather than misread as pixels.
-    */
-  private val TextAreaReport = 4
-
-  /** The leading parameter of a mode 2048 in-band resize report (`CSI 48 ; rows ; columns ; h ; w t`). */
-  private val InBandResizeReport = 48

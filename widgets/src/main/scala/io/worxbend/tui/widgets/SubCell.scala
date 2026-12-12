@@ -186,17 +186,28 @@ private[widgets] final class SubCellSurface(area: Rect, resolution: CanvasResolu
 
   private val (dotsAcross, dotsDown) = SubCell.dotsPerCell(resolution)
 
-  /** The grid's extent in dots. Zero on an empty `area`, which makes every [[light]] a no-op without a second guard. */
-  val dotWidth: Int  = math.max(0, area.width) * dotsAcross
-  val dotHeight: Int = math.max(0, area.height) * dotsDown
-
-  /** How many cells the surface covers — the size a caller's per-cell array needs to be. */
-  val cellCount: Int = area.area
-
   /** Colour slots one cell holds — see [[SubCell.slotsPerCell]]. Exposed so a caller keeping something *per cell*
     * (rather than per slot) can turn a slot index from [[light]] back into the cell it belongs to.
     */
   val slotsPerCell: Int = SubCell.slotsPerCell(resolution)
+
+  private val rawDotWidth: Long    = if area.isEmpty then 0L else area.width.toLong * dotsAcross
+  private val rawDotHeight: Long   = if area.isEmpty then 0L else area.height.toLong * dotsDown
+  private val rawCellCount: Long   = area.cellCount
+  private val addressable: Boolean =
+    !area.isEmpty &&
+      rawDotWidth <= Int.MaxValue &&
+      rawDotHeight <= Int.MaxValue &&
+      rawCellCount <= Int.MaxValue / slotsPerCell
+
+  /** The grid's extent in dots. Zero on an empty or unaddressable `area`, which makes every [[light]] a no-op without a
+    * second guard.
+    */
+  val dotWidth: Int  = if addressable then rawDotWidth.toInt else 0
+  val dotHeight: Int = if addressable then rawDotHeight.toInt else 0
+
+  /** How many cells the surface covers — the size a caller's per-cell array needs to be. */
+  val cellCount: Int = if addressable then rawCellCount.toInt else 0
 
   /** How many colour slots a caller's per-slot array needs.
     *
@@ -204,7 +215,7 @@ private[widgets] final class SubCellSurface(area: Rect, resolution: CanvasResolu
     * half with the foreground and its bottom half with the background, so the two halves are coloured separately and
     * each needs a slot of its own.
     */
-  val slotCount: Int = cellCount * slotsPerCell
+  val slotCount: Int = if addressable then cellCount * slotsPerCell else 0
 
   private val masks      = new Array[Int](cellCount)
   private val safeMarker = SubCell.safeMarker(marker)
@@ -233,10 +244,11 @@ private[widgets] final class SubCellSurface(area: Rect, resolution: CanvasResolu
     while index < masks.length do
       val mask = masks(index)
       if mask != 0 then
-        val x    = area.x + index % area.width
-        val y    = area.y + index / area.width
-        val cell =
-          if slotsPerCell == 2 then SubCell.halfBlockCell(mask, styleAt(index * 2), styleAt(index * 2 + 1))
-          else Cell(SubCell.glyphFor(resolution, mask, safeMarker), styleAt(index))
-        buffer.set(x, y, cell)
+        val xLong = area.x.toLong + index % area.width
+        val yLong = area.y.toLong + index / area.width
+        if xLong >= Int.MinValue && xLong <= Int.MaxValue && yLong >= Int.MinValue && yLong <= Int.MaxValue then
+          val cell =
+            if slotsPerCell == 2 then SubCell.halfBlockCell(mask, styleAt(index * 2), styleAt(index * 2 + 1))
+            else Cell(SubCell.glyphFor(resolution, mask, safeMarker), styleAt(index))
+          buffer.set(xLong.toInt, yLong.toInt, cell)
       index += 1

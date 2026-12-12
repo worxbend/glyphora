@@ -67,10 +67,8 @@ private[terminal] object KittyKeys:
       case KeypadEnd                                                  => Some(KeyCode.End)
       case KeypadInsert                                               => Some(KeyCode.Insert)
       case KeypadDelete                                               => Some(KeyCode.Delete)
-      case cp if MediaKeys.contains(cp)                               => MediaKeys.get(cp).map(KeyCode.Media.apply)
-      case cp if cp >= LeftShiftKey && cp <= IsoLevel5ShiftKey        =>
-        modifierKey(cp).map(KeyCode.Modifier.apply)
-      case _                                                          => None // unassigned
+      case cp                                                         =>
+        MediaKeys.get(cp).map(KeyCode.Media.apply).orElse(modifierKey(cp).map(KeyCode.Modifier.apply))
 
   /** The modifier-only block, in the code-point order the kitty keyboard-protocol specification lists it.
     *
@@ -135,8 +133,6 @@ private[terminal] object KittyKeys:
   private val KeypadEnd            = 57424
   private val KeypadInsert         = 57425
   private val KeypadDelete         = 57426
-  private val LeftShiftKey         = 57441 // LEFT_SHIFT; the modifier-only block runs to ISO_LEVEL5_SHIFT
-  private val IsoLevel5ShiftKey    = 57454
 
   /** The media block, 57428-57440, by the names the kitty keyboard-protocol spec gives these code points. */
   private val MediaKeys: Map[Int, MediaKey] = Map(

@@ -59,16 +59,18 @@ final class MenuState private (initialSelected: Option[Int], initialOffset: Int)
     * differ.
     */
   def selectNext(items: Seq[MenuEntry]): Unit =
+    val indexed = items.toIndexedSeq
     Selection
-      .nextSelectable(selected, items.size, index => items(index).selectable)
+      .nextSelectable(selected, indexed.size, index => indexed(index).selectable)
       .foreach(index => selected = Some(index))
 
   /** Moves the highlight to the previous selectable entry, wrapping past the first one — the mirror of [[selectNext]],
     * including its wrapping rule.
     */
   def selectPrevious(items: Seq[MenuEntry]): Unit =
+    val indexed = items.toIndexedSeq
     Selection
-      .previousSelectable(selected, items.size, index => items(index).selectable)
+      .previousSelectable(selected, indexed.size, index => indexed(index).selectable)
       .foreach(index => selected = Some(index))
 
   /** Snaps the highlight onto the first selectable entry when it sits on a non-selectable one, and clears it entirely
@@ -103,7 +105,7 @@ final case class Menu(
   /** Natural width: the widest `label  shortcut` plus borders and padding. Independent of the rows given. */
   override def widthAt(height: Int): Option[Int] =
     val _       = height
-    val content = items
+    val content = items.iterator
       .map {
         case MenuEntry.Item(label, shortcut, _) =>
           CharWidth.of(label) + shortcut.map(hint => CharWidth.of(hint) + 2).getOrElse(0)
@@ -121,21 +123,29 @@ final case class Menu(
   def render(area: Rect, buffer: Buffer, state: MenuState): Unit =
     if !area.isEmpty then
       state.normalize(items)
-      val block = Block(borderType = borderType, borderStyle = style)
+      val block     = Block(borderType = borderType, borderStyle = style)
       block.render(area, buffer)
-      val inner = block.inner(area)
-      if !inner.isEmpty && items.nonEmpty then
-        val visible = math.min(inner.height, items.size)
-        state.offset = ScrollWindow.offsetFor(state.offset, state.selected, items.size, inner.height)
+      val inner     = block.inner(area)
+      val itemCount = items.size
+      if !inner.isEmpty && itemCount > 0 then
+        val visible = math.min(inner.height, itemCount)
+        state.offset = ScrollWindow.offsetFor(state.offset, state.selected, itemCount, inner.height)
+        val iter    = items.iterator.drop(state.offset).take(visible)
         var row     = 0
-        while row < visible do
-          val index = state.offset + row
-          if index < items.size then renderItem(buffer, inner, row, index, state.selected)
+        while iter.hasNext do
+          renderItem(buffer, inner, row, state.offset + row, iter.next(), state.selected)
           row += 1
 
-  private def renderItem(buffer: Buffer, inner: Rect, row: Int, index: Int, selected: Option[Int]): Unit =
+  private def renderItem(
+      buffer: Buffer,
+      inner: Rect,
+      row: Int,
+      index: Int,
+      entry: MenuEntry,
+      selected: Option[Int],
+  ): Unit =
     val y = inner.y + row
-    items(index) match
+    entry match
       case MenuEntry.Separator                      =>
         val rule = "─".repeat(math.max(0, inner.width))
         buffer.setString(inner.x, y, rule, style)

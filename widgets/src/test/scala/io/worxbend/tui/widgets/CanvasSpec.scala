@@ -1,5 +1,6 @@
 package io.worxbend.tui.widgets
 
+import io.worxbend.tui.core.{Buffer, Rect}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -81,3 +82,14 @@ final class CanvasSpec extends AnyFunSuite:
     val canvas = Canvas(bounds, bounds, Seq(Shape.Points(Seq((0.0, 0.0)))), marker = "🙂")
     val buffer = rendered(canvas, 5, 5)
     assert(trimmedLines(buffer) == Seq("", "", "", "", SubCell.FallbackMarker))
+
+  test("Canvas ignores unaddressable oversized rects without throwing"):
+    val buffer = Buffer(Rect(0, 0, 4, 4))
+    Canvas(bounds, bounds, Seq(Shape.Points(Seq((0.0, 0.0))))).render(Rect(0, 0, 65536, 65536), buffer)
+    Canvas(
+      bounds,
+      bounds,
+      Seq(Shape.Points(Seq((0.0, 0.0)))),
+      resolution = CanvasResolution.HalfBlock,
+    ).render(Rect(0, 0, 32768, 32768), buffer)
+    assert(trimmedLines(buffer).forall(_.isEmpty))

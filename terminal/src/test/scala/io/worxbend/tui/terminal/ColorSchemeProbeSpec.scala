@@ -91,6 +91,14 @@ final class ColorSchemeProbeSpec extends AnyFunSuite:
     assert(input.decode(10).contains(Event.ColorSchemeChanged(ColorScheme.Light)))
     assert(decoder(csi("?997;1n")*).decode(10).contains(Event.ColorSchemeChanged(ColorScheme.Dark)))
 
+  test("captureColorScheme ignores reports when no capability probe is armed"):
+    val capture = ReplyCapture(() => 0L)
+    capture.captureColorScheme(ColorScheme.Dark)
+    assert(capture.probeResult == TerminalCapabilities.unknown)
+    capture.armProbe()
+    capture.captureColorScheme(ColorScheme.Light)
+    assert(capture.probeResult.reportedColorScheme.contains(ColorScheme.Light))
+
   test("a colour-scheme report with a state the protocol does not define is dropped"):
     assert(decoder(csi("?997;7n")*).decode(10).isEmpty)
     assert(decoder(csi("?997n")*).decode(10).isEmpty)

@@ -27,6 +27,21 @@ enum GridPhase:
     */
   case Radial(framesPerCell: Int = 1)
 
+  /** How many frames slot `(col, row)` runs behind slot zero, reduced modulo `modulus` without 32-bit overflow. */
+  private[widgets] def offsetModAt(col: Int, row: Int, columns: Int, rows: Int, modulus: Int): Int =
+    this match
+      case Uniform                 => 0
+      case Diagonal(framesPerCell) =>
+        val dist = col.toLong + row.toLong
+        val f    = math.floorMod(framesPerCell.toLong, modulus.toLong)
+        math.floorMod(-(dist % modulus) * f, modulus.toLong).toInt
+      case Radial(framesPerCell)   =>
+        val centreCol = (columns - 1) / 2
+        val centreRow = (rows - 1) / 2
+        val dist      = math.max(math.abs(col.toLong - centreCol), math.abs(row.toLong - centreRow))
+        val f         = math.floorMod(framesPerCell.toLong, modulus.toLong)
+        math.floorMod(-(dist % modulus) * f, modulus.toLong).toInt
+
   /** How many frames slot `(col, row)` runs behind slot zero. */
   private[widgets] def offsetAt(col: Int, row: Int, columns: Int, rows: Int): Int =
     this match
@@ -60,24 +75,42 @@ final case class SpinnerGrid(
 ) extends Widget:
 
   def render(area: Rect, buffer: Buffer): Unit =
-    if !area.isEmpty then
+    if !area.isEmpty && !buffer.area.isEmpty then
       val slotWidth = math.max(1, preset.width)
       val columns   = area.width / slotWidth
       if columns > 0 then
-        val frames = preset.frames.size
-        var row    = 0
-        while row < area.height do
-          var col = 0
-          while col < columns do
-            val offset = phase.offsetAt(col, row, columns, area.height)
-            // offsetting time rather than indexing the frame vector keeps every slot on the preset's own speed
-            val at     = elapsed + preset.frameDuration * offset.toLong
-            val glyph  = preset.frameAt(at)
-            val shade  = ramp.map: chosen =>
-              val position = if frames <= 1 then 0.0 else preset.frameIndexAt(at).toDouble / (frames - 1)
-              style.withFg(chosen.at(position))
-            // a frame is a whole padded string ("[=   ]"), so it is written cluster by cluster across its slot
-            val slotX  = area.x + col * slotWidth
-            RowCursor(buffer, area.y + row, slotX, slotX + slotWidth).write(glyph, shade.getOrElse(style))
-            col += 1
-          row += 1
+        val areaLeft  = area.x.toLong
+        val areaTop   = area.y.toLong
+        val bufLeft   = buffer.area.x.toLong
+        val bufRight  = bufLeft + buffer.area.width.toLong
+        val bufTop    = buffer.area.y.toLong
+        val bufBottom = bufTop + buffer.area.height.toLong
+        val firstRow  = math.min(area.height.toLong, math.max(0L, bufTop - areaTop)).toInt
+        val endRow    = math.max(0L, math.min(area.height.toLong, bufBottom - areaTop)).toInt
+        val firstCol  =
+          if bufLeft <= areaLeft then 0
+          else math.min(columns.toLong, (bufLeft - areaLeft) / slotWidth).toInt
+        val endCol    =
+          if bufRight <= areaLeft then 0
+          else math.min(columns.toLong, (bufRight - areaLeft - 1L) / slotWidth + 1L).toInt
+
+        if firstRow < endRow && firstCol < endCol then
+          val frames    = preset.frames.size
+          val baseIndex = preset.frameIndexAt(elapsed)
+          var row       = firstRow
+          while row < endRow do
+            val y   = (areaTop + row).toInt
+            var col = firstCol
+            while col < endCol do
+              val offsetMod  = phase.offsetModAt(col, row, columns, area.height, frames)
+              val frameIndex = math.floorMod(baseIndex + offsetMod, frames)
+              val glyph      = preset.padded(frameIndex)
+              val shade      = ramp.map: chosen =>
+                val position = if frames <= 1 then 0.0 else frameIndex.toDouble / (frames - 1)
+                style.withFg(chosen.at(position))
+              val slotXLong  = areaLeft + col.toLong * slotWidth
+              if slotXLong <= Int.MaxValue then
+                val slotRight = math.min(Int.MaxValue.toLong, math.min(bufRight, slotXLong + slotWidth)).toInt
+                RowCursor(buffer, y, slotXLong.toInt, slotRight).write(glyph, shade.getOrElse(style))
+              col += 1
+            row += 1

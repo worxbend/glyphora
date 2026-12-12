@@ -585,25 +585,22 @@ final case class TextAreaElement(
   private def editKey(event: KeyEvent): Boolean =
     if !editable && !isNonEditing(event) then false
     else
-      editingChords(state, text => state.insert(w.PasteText.multiline(text)))(event) || keys {
-        case event @ KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
+      editingChords(state, text => state.insert(w.PasteText.multiline(text)))(event) || (event match
+        case KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
           state.insert(Character.toString(c))
-        case KeyEvent(KeyCode.Enter, _)                                   =>
-          state.newline()
-        case KeyEvent(KeyCode.Backspace, _)                               =>
-          state.backspace()
-        case KeyEvent(KeyCode.Delete, _)                                  => state.delete()
-        case KeyEvent(KeyCode.Left, _)                                    =>
-          state.moveLeft()
-        case KeyEvent(KeyCode.Right, _)                                   =>
-          state.moveRight()
-        case KeyEvent(KeyCode.Up, _)                                      => state.moveUp()
-        case KeyEvent(KeyCode.Down, _)                                    =>
-          state.moveDown()
-        case KeyEvent(KeyCode.Home, _)                                    =>
-          state.moveHome()
-        case KeyEvent(KeyCode.End, _)                                     => state.moveEnd()
-      }(event)
+          true
+        case _                                                    =>
+          unmodified(keys {
+            case KeyEvent(KeyCode.Enter, _)     => state.newline()
+            case KeyEvent(KeyCode.Backspace, _) => state.backspace()
+            case KeyEvent(KeyCode.Delete, _)    => state.delete()
+            case KeyEvent(KeyCode.Left, _)      => state.moveLeft()
+            case KeyEvent(KeyCode.Right, _)     => state.moveRight()
+            case KeyEvent(KeyCode.Up, _)        => state.moveUp()
+            case KeyEvent(KeyCode.Down, _)      => state.moveDown()
+            case KeyEvent(KeyCode.Home, _)      => state.moveHome()
+            case KeyEvent(KeyCode.End, _)       => state.moveEnd()
+          })(event))
 
 /** A tag (chip) field over a caller-owned [[io.worxbend.tui.widgets.TagInputState]]: committed tags draw as chips that
   * wrap onto further rows through [[io.worxbend.tui.widgets.Flow Flow]], followed by the text being typed. While

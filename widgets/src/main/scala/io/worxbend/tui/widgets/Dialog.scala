@@ -27,19 +27,15 @@ final case class Dialog(
 
   /** The button visibly painted under `position`, never the currently selected button by default. */
   def buttonAt(position: Position, area: Rect): Option[Int] =
-    var found = Option.empty[Int]
-    val box   = boxIn(area)
-    if !box.isEmpty then
-      foreachButton(box.inset(1)) { (index, _, rect) =>
-        if rect.contains(position) then found = Some(index)
-      }
-    found
+    val box = boxIn(area)
+    if box.isEmpty then None
+    else buttonPlacements(box.inset(1)).collectFirst { case (index, _, rect) if rect.contains(position) => index }
 
   def render(area: Rect, buffer: Buffer): Unit =
     // the button row needs its own width plus the two border columns; a box sized from the message alone dropped the
     // last button whenever the labels outgrew the message — the usual case once they are translated
     val box = boxIn(area)
-    if box.width >= 4 && box.height >= 4 then
+    if !box.isEmpty then
       Clear(style).render(box, buffer)
       Block(Seq(BlockTitle.top(Line.styled(title, style))), borderStyle = style, borderType = borderType)
         .render(box, buffer)
@@ -50,24 +46,31 @@ final case class Dialog(
       )
       renderButtons(inner, buffer)
 
-  private def labels: Seq[String] = buttons.map(label => s"[ $label ]")
+  private def measuredLabels: Seq[(String, Int)] =
+    buttons.map { button =>
+      val label = s"[ $button ]"
+      (label, CharWidth.of(label))
+    }
 
-  private def buttonsWidth: Int = labels.map(CharWidth.of).sum + math.max(0, labels.size - 1)
+  private def widthForRow(widths: Iterator[Int], count: Int): Int =
+    widths.sum + math.max(0, count - 1)
+
+  private def buttonsWidth: Int =
+    widthForRow(buttons.iterator.map(button => CharWidth.of(s"[ $button ]")), buttons.size)
 
   private def renderButtons(inner: Rect, buffer: Buffer): Unit =
-    foreachButton(inner) { (index, label, rect) =>
+    buttonPlacements(inner).foreach { (index, label, rect) =>
       val buttonStyle = if index == selectedButton then style.patch(highlightStyle) else style
       buffer.setString(rect.x, rect.y, label, buttonStyle)
     }
 
-  private def foreachButton(inner: Rect)(draw: (Int, String, Rect) => Unit): Unit =
-    val labels     = this.labels
-    val totalWidth = buttonsWidth
-    var x          = Alignment.Center.originAt(inner.x, inner.width, totalWidth)
+  private def buttonPlacements(inner: Rect): Seq[(Int, String, Rect)] =
+    val measured   = measuredLabels
+    val totalWidth = widthForRow(measured.iterator.map((_, width) => width), measured.size)
+    val startX     = Alignment.Center.originAt(inner.x, inner.width, totalWidth)
     val y          = inner.bottom - 1
-    labels.zipWithIndex.foreach { (label, index) =>
-      val width = CharWidth.of(label)
-      // more buttons than the box is wide: drop the ones that do not fit rather than paint over the app behind it
-      if x >= inner.x && x + width <= inner.right then draw(index, label, Rect(x, y, width, 1))
-      x += width + 1
+    val starts     = measured.scanLeft(startX) { case (x, (_, width)) => x + width + 1 }
+    measured.zip(starts).zipWithIndex.collect {
+      case (((label, width), x), index) if x >= inner.x && x + width <= inner.right =>
+        (index, label, Rect(x, y, width, 1))
     }

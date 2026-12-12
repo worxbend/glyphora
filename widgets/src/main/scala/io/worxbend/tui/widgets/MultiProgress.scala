@@ -47,43 +47,65 @@ final case class MultiProgress(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty && columns.nonEmpty then
-      val visible = tasks.take(area.height)
-      val texts   = visible.map(task => columns.map(_.textFor(task)))
-      val widths  = columnWidths(texts, area.width)
-      visible.zip(texts).zipWithIndex.foreach { case ((task, row), index) =>
+      val cols    = columns.toIndexedSeq
+      val visible = tasks.iterator.take(area.height).toIndexedSeq
+      val rows    = visible.map(task => cols.map(_.textFor(task)))
+      val widths  = columnWidths(cols, rows, area.width)
+      var index   = 0
+      while index < visible.length do
+        val task   = visible(index)
+        val row    = rows(index)
         val cursor = RowCursor(buffer, area.y + index, area.x, area.right)
-        columns.indices.foreach { c =>
+        var c      = 0
+        while c < cols.length do
           if c > 0 then cursor.skip(options.gap)
-          columns(c) match
+          cols(c) match
             case _: ProgressColumn.Bar => drawBar(cursor, task, widths(c))
             case column                => drawText(cursor, row(c), widths(c), column)
-        }
-      }
+          c += 1
+        index += 1
 
   /** One row per task. */
   override def heightAt(width: Int): Option[Int] =
     val _ = width
     Some(tasks.size)
 
-  private def columnWidths(texts: Seq[Seq[String]], width: Int): IndexedSeq[Int] =
-    val fixed    = columns.indices.map { c =>
-      columns(c) match
-        case ProgressColumn.Bar(w) => w.map(math.max(0, _))
-        case column                => Some(texts.map(row => CharWidth.of(row(c))).foldLeft(column.minWidth)(math.max))
-    }
-    val flexible = fixed.count(_.isEmpty)
-    val gap      = math.max(0, options.gap)
-    val used     = fixed.flatten.sum + gap * (columns.size - 1)
-    val left     = math.max(0, width - used)
-    val share    = if flexible == 0 then 0 else left / flexible
-    var extra    = if flexible == 0 then 0 else left % flexible
-    fixed.map {
-      case Some(w) => w
-      case None    =>
-        val w = share + (if extra > 0 then 1 else 0)
+  private def columnWidths(
+      cols: IndexedSeq[ProgressColumn],
+      rows: IndexedSeq[IndexedSeq[String]],
+      width: Int,
+  ): Array[Int] =
+    val fixed = new Array[Int](cols.length)
+    var used  = math.max(0, options.gap).toLong * (cols.length - 1)
+    var flex  = 0
+    var c     = 0
+    while c < cols.length do
+      cols(c) match
+        case ProgressColumn.Bar(w) =>
+          w match
+            case Some(barW) =>
+              val clamped = math.max(0, barW)
+              fixed(c) = clamped
+              used += clamped
+            case None       =>
+              fixed(c) = -1
+              flex += 1
+        case column                =>
+          val colWidth = rows.iterator.map(row => CharWidth.of(row(c))).foldLeft(column.minWidth)(math.max)
+          fixed(c) = colWidth
+          used += colWidth
+      c += 1
+
+    val left  = math.max(0L, width.toLong - used).toInt
+    val share = if flex == 0 then 0 else left / flex
+    var extra = if flex == 0 then 0 else left % flex
+    var i     = 0
+    while i < cols.length do
+      if fixed(i) < 0 then
+        fixed(i) = share + (if extra > 0 then 1 else 0)
         extra -= 1
-        w
-    }
+      i += 1
+    fixed
 
   private def drawText(cursor: RowCursor, text: String, width: Int, column: ProgressColumn): Unit =
     val pad   = math.max(0, width - CharWidth.of(text))

@@ -119,27 +119,32 @@ object Pretty:
   /** By-name counterpart of [[product]], used by [[derivePretty]] so recursive ADTs do not overflow on init. */
   def lazyProduct[A](name: String, labels: List[String], fields: => List[Pretty[?]]): Pretty[A] =
     new Pretty[A]:
-      private lazy val labelledFields: Vector[(String, Pretty[Any])] =
+      private lazy val labelSeq: IndexedSeq[String] = labels.toIndexedSeq
+
+      private lazy val fieldPretties: IndexedSeq[Pretty[Any]] =
         val resolved = fields
         require(
           labels.sizeIs == resolved.size,
           s"product pretty labels (${labels.size}) and fields (${resolved.size}) must match",
         )
         // each instance was summoned for exactly the field type at this position, which `Pretty[?]` has erased
-        labels.iterator
-          .zip(resolved.iterator.map(_.asInstanceOf[Pretty[Any]])) // scalafix:ok DisableSyntax; erased per-field type
-          .toVector
+        resolved.iterator
+          .map(_.asInstanceOf[Pretty[Any]]) // scalafix:ok DisableSyntax; erased per-field type
+          .toIndexedSeq
 
       def describe[R](value: A, shape: PrettyShape[R]): R =
         // a `Mirror.ProductOf[A]` exists only for case classes and singleton cases, every one of which is a `Product`
-        val product = value.asInstanceOf[Product] // scalafix:ok DisableSyntax; mirrored products are Products
-        val entries = product.productIterator
-          .zip(labelledFields.iterator)
-          .map { case (field, (label, pretty)) =>
-            PrettyField(label, pretty.describe(field, shape))
-          }
-          .toVector
-        shape.product(name, entries)
+        val product  = value.asInstanceOf[Product] // scalafix:ok DisableSyntax; mirrored products are Products
+        val pretties = fieldPretties
+        val names    = labelSeq
+        val count    = math.min(product.productArity, names.length)
+        val builder  = Vector.newBuilder[PrettyField[R]]
+        builder.sizeHint(count)
+        var index    = 0
+        while index < count do
+          builder += PrettyField(names(index), pretties(index).describe(product.productElement(index), shape))
+          index += 1
+        shape.product(name, builder.result())
 
   /** The instance of a sum type: the case's own instance, chosen by the mirror's `ordinal`. */
   def sum[A](cases: List[Pretty[?]], ordinal: A => Int): Pretty[A] =
@@ -157,16 +162,18 @@ object Pretty:
 
   /** `text` between `quote`s with the quote, the backslash and the control characters escaped. */
   private def quoted(text: String, quote: Char): String =
-    val out = StringBuilder().append(quote)
-    text.foreach {
-      case '\n'             => out.append("\\n")
-      case '\t'             => out.append("\\t")
-      case '\r'             => out.append("\\r")
-      case '\\'             => out.append("\\\\")
-      case c if c == quote  => out.append('\\').append(c)
-      case c if c.isControl => out.append(String.format(Locale.ROOT, "\\u%04x", c.toInt))
-      case c                => out.append(c)
-    }
+    val out = new StringBuilder(text.length + 2).append(quote)
+    var i   = 0
+    while i < text.length do
+      text.charAt(i) match
+        case '\n'             => out.append("\\n")
+        case '\t'             => out.append("\\t")
+        case '\r'             => out.append("\\r")
+        case '\\'             => out.append("\\\\")
+        case c if c == quote  => out.append('\\').append(c)
+        case c if c.isControl => out.append(String.format(Locale.ROOT, "\\u%04x", c.toInt))
+        case c                => out.append(c)
+      i += 1
     out.append(quote).result()
 
 /** Derives a [[Pretty]] for a case class, an enum or a sealed hierarchy at compile time through its `Mirror` — the same

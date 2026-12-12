@@ -51,12 +51,14 @@ object TableCell:
 
   /** The rectangle covering `span` solved columns starting at `first`, gaps between them included.
     *
-    * Returns an empty rectangle when `first` is past the last column, which every renderer already treats as "draw
-    * nothing", so a row with more cells than columns clips instead of throwing.
+    * Returns an empty rectangle when `first` is negative or past the last column, which every renderer already treats
+    * as "draw nothing", so a row with more cells than columns clips instead of throwing.
     */
   private[widgets] def merge(columns: Seq[Rect], first: Int, span: Int): Rect =
-    if first >= columns.size then Rect(0, 0, 0, 0)
+    if first < 0 || first >= columns.size then Rect(0, 0, 0, 0)
     else
-      val start = columns(first)
-      val end   = columns(math.min(first + math.max(1, span), columns.size) - 1)
-      start.copy(width = math.max(0, end.x + end.width - start.x))
+      val start       = columns(first)
+      val clampedSpan = math.min(math.max(1, span), columns.size - first)
+      val end         = columns(first + clampedSpan - 1)
+      val width = math.min(Int.MaxValue.toLong, math.max(0L, end.x.toLong + end.width.toLong - start.x.toLong)).toInt
+      start.copy(width = width)

@@ -161,6 +161,7 @@ final case class DropdownElement(
     val frame  = FrameCoordinates.frameBoundary.getOrElse(Rect(screen.x, screen.y, area.width, 1 + popupRows))
     val target = Popups.placeVertically(screen, frame, screen.x, area.width, popupRows)
     if !target.isEmpty && !FrameCoordinates.visible(Rect(area.x, area.y, area.width, 1)).isEmpty then
+      floating.headOption.flatMap(DropdownScrimElement.unwrap).foreach(_.setRowScreen(screen))
       Popups.float(area, buffer, target, Seq(scrim -> frame), popup)
 
   private[dsl] def withProps(props: ElementProps): DropdownElement                = copy(props = props)
@@ -209,8 +210,9 @@ final case class DropdownElement(
         true
       case _                                                                                          => false
 
-  /** The row's own mouse behaviour. A press on the row opens the list; while the list shows, the scrim is what the
-    * router finds under the pointer everywhere but on the list, so a press here only ever means "open".
+  /** The row's own mouse behaviour. A left press on the row toggles the list; when `passThroughOutside` is on, the
+    * scrim's press observer closes the open list before this handler runs, so a left press that just dismissed it stays
+    * closed rather than reopening at once.
     */
   private def handleMouse(event: MouseEvent, area: Rect): Boolean =
     val _ = area
@@ -222,7 +224,9 @@ final case class DropdownElement(
         state.selectNext(options)
         true
       case MouseEventKind.Down if event.button == MouseButton.Left =>
-        if state.open then state.close() else if options.nonEmpty then state.openAt(selected)
+        val dismissedByScrim = floating.headOption.flatMap(DropdownScrimElement.unwrap).exists(_.takeRowLeftDismissal())
+        if state.open then state.close()
+        else if !dismissedByScrim && options.nonEmpty then state.openAt(selected)
         true
       case _                                                       => false
 
@@ -286,10 +290,40 @@ private[dsl] final case class DropdownScrimElement(
     props: ElementProps = ElementProps(),
 ) extends ScrimElement:
   type Self = DropdownScrimElement
-  private[dsl] def onDismiss(): Unit                                    = state.close()
-  override def debugName: String                                        = "dropdownScrim"
-  private[dsl] override def passesPointerThrough: Boolean               = passThrough
-  private[dsl] def withProps(props: ElementProps): DropdownScrimElement = copy(props = props)
+  private var rowScreen: Option[Rect]   = None
+  private var dismissedRowLeft: Boolean = false
+
+  private[dsl] def setRowScreen(rect: Rect): Unit =
+    rowScreen = Some(rect)
+    dismissedRowLeft = false
+
+  private[dsl] def takeRowLeftDismissal(): Boolean =
+    val hit = dismissedRowLeft
+    dismissedRowLeft = false
+    hit
+
+  private[dsl] def onDismiss(): Unit                                         = state.close()
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some { (event, _) =>
+    event.kind match
+      case MouseEventKind.Down =>
+        val wasOpen = state.open
+        onDismiss()
+        dismissedRowLeft =
+          wasOpen && passThrough && event.button == MouseButton.Left && rowScreen.exists(_.contains(event.position))
+        true
+      case _                   => false
+  }
+  override def debugName: String                                             = "dropdownScrim"
+  private[dsl] override def passesPointerThrough: Boolean                    = passThrough
+  private[dsl] def withProps(props: ElementProps): DropdownScrimElement      = copy(props = props)
+
+private[dsl] object DropdownScrimElement:
+  @annotation.tailrec
+  def unwrap(element: Element): Option[DropdownScrimElement] =
+    element match
+      case scrim: DropdownScrimElement  => Some(scrim)
+      case decorator: DecoratingElement => unwrap(decorator.inner)
+      case _                            => None
 
 /** Mutually exclusive options: Up/Down move the selection while focused, and a left click on an option's row selects
   * it. A right or middle press is left to bubble, so a `contextMenu` around the group still opens.

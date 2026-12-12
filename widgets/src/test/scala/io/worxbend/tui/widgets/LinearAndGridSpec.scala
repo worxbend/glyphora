@@ -5,7 +5,7 @@ import io.worxbend.tui.testsupport.BufferAssertions.rendered
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration}
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration, NANOSECONDS}
 
 final class LinearAndGridSpec extends AnyFunSuite:
 
@@ -215,3 +215,28 @@ final class LinearAndGridSpec extends AnyFunSuite:
   test("a multi-column frame is written one cluster per cell"):
     val buffer = rendered(SpinnerGrid(0.millis, preset = SpinnerPreset.BouncingBar), 6, 1)
     assert((0 until 6).map(x => buffer.get(x, 0).symbol) == Seq("[", "=", " ", " ", " ", "]"))
+
+  test("SpinnerGrid handles near-limit elapsed, large framesPerCell, and Int.MaxValue-adjacent area.x"):
+    val nearLimit = FiniteDuration(Long.MaxValue - 10_000_000L, NANOSECONDS)
+    val diagNeg   = rendered(SpinnerGrid(nearLimit, phase = GridPhase.Diagonal(-1), ramp = Some(ColorRamp.Heat)), 4, 2)
+    assert(diagNeg.get(0, 0).symbol.trim.nonEmpty)
+
+    val hugeStep = rendered(
+      SpinnerGrid(
+        0.millis,
+        preset = SpinnerPreset.Dots.withFrameDuration(1.day),
+        phase = GridPhase.Diagonal(Int.MaxValue),
+      ),
+      4,
+      2,
+    )
+    assert(hugeStep.get(0, 0).symbol.trim.nonEmpty)
+
+    val rightEdgeBuf = Buffer(Rect(Int.MaxValue - 5, 0, 5, 1))
+    SpinnerGrid(0.millis).render(Rect(Int.MaxValue - 2, 0, 5, 1), rightEdgeBuf)
+    assert(rightEdgeBuf.get(Int.MaxValue - 2, 0).symbol.trim.nonEmpty)
+    assert(rightEdgeBuf.get(Int.MaxValue - 3, 0) == Cell.Empty)
+
+    val normalBuf = Buffer(Rect(0, 0, 4, 1))
+    SpinnerGrid(0.millis).render(Rect(Int.MaxValue - 2, 0, 5, 1), normalBuf)
+    assert((0 until 4).forall(x => normalBuf.get(x, 0) == Cell.Empty))

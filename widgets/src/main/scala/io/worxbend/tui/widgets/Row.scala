@@ -77,6 +77,26 @@ object LayoutItem:
   private[widgets] def allOrNone(answers: Seq[Option[Int]]): Option[Seq[Int]] =
     Option.when(answers.forall(_.nonEmpty))(answers.flatten)
 
+  private val MaxRefineRounds: Int = 16
+
+  private[widgets] def hasAuto(constraint: Constraint): Boolean = constraint match
+    case Constraint.Auto                => true
+    case Constraint.Bounded(_, _, base) => hasAuto(base)
+    case _                              => false
+
+  /** Refines a cross-axis measurement to a fixed point when any item uses `Constraint.Auto`. */
+  private[widgets] def refineCrossMeasurement(items: Seq[LayoutItem])(measure: Int => Option[Int]): Option[Int] =
+    @scala.annotation.tailrec
+    def refine(candidate: Int, seen: Set[Int], rounds: Int): Option[Int] =
+      measure(candidate) match
+        case Some(next) if next == candidate                                => Some(next)
+        case Some(next) if !seen.contains(next) && rounds < MaxRefineRounds =>
+          refine(next, seen + next, rounds + 1)
+        case _                                                              => None
+
+    if items.exists(item => hasAuto(item.constraint)) then refine(1, Set(1), 0)
+    else measure(1)
+
 /** Lays its items out left-to-right using the core constraint solver and renders each into its segment.
   *
   * An item constrained `Constraint.Auto` gets the columns its widget measures through
@@ -98,28 +118,14 @@ final case class Row(
     LayoutItem.renderSplit(Direction.Horizontal, items, spacing, flex, crossAlign, area, buffer)
 
   override def heightAt(width: Int): Option[Int] =
-    def measuredAt(height: Int): Option[Int]     =
+    LayoutItem.refineCrossMeasurement(items) { height =>
       val segments =
         LayoutItem.split(Direction.Horizontal, items, spacing, flex, Rect(0, 0, math.max(0, width), height))
       items.zip(segments).foldLeft(Option(0)) { case (currentHeight, (item, segment)) =>
         val childHeight = if segment.width == 0 then Some(0) else LayoutItem.heightOf(item.widget, segment.width)
         for current <- currentHeight; child <- childHeight yield math.max(current, child)
       }
-    def hasAuto(constraint: Constraint): Boolean = constraint match
-      case Constraint.Auto                => true
-      case Constraint.Bounded(_, _, base) => hasAuto(base)
-      case _                              => false
-    val refine                                   = items.exists(item => hasAuto(item.constraint))
-    // Only Auto widths depend on height. Refine those to a fixed point; cycles are unmeasurable.
-    @scala.annotation.tailrec
-    def refineHeight(candidate: Int, seen: Set[Int], rounds: Int): Option[Int] =
-      measuredAt(candidate) match
-        case Some(next) if next == candidate                                    => Some(next)
-        case Some(next) if !seen.contains(next) && rounds < Row.MaxRefineRounds =>
-          refineHeight(next, seen + next, rounds + 1)
-        case _                                                                  => None
-
-    if !refine then measuredAt(1) else refineHeight(1, Set(1), 0)
+    }
 
   override def widthAt(height: Int): Option[Int] =
     LayoutItem
@@ -127,6 +133,3 @@ final case class Row(
         items.map(item => LayoutItem.lengthOf(item.constraint).orElse(LayoutItem.widthOf(item.widget, height)))
       )
       .map(_.sum + math.max(0, spacing) * math.max(0, items.size - 1))
-
-object Row:
-  private val MaxRefineRounds: Int = 16

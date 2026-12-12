@@ -2,7 +2,7 @@ package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{CharWidth, GlyphSupport}
 
-import scala.concurrent.duration.{Duration, DurationDouble, DurationInt, FiniteDuration}
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration, NANOSECONDS}
 
 /** One named spinner animation: the frames to cycle through and how long each frame holds.
   *
@@ -38,26 +38,44 @@ final case class SpinnerPreset(
     * that back out of a padded string.
     */
   def frameIndexAt(elapsed: FiniteDuration): Int =
-    Animation.step(elapsed, cycleDuration, frames.size)
+    val frameNanos = frameDuration.toNanos
+    if frameNanos <= Long.MaxValue / frames.size then
+      Animation.step(elapsed, FiniteDuration(frameNanos * frames.size.toLong, NANOSECONDS), frames.size)
+    else
+      val cycleNanos  = BigInt(frameNanos) * frames.size
+      val rem         = BigInt(elapsed.toNanos) % cycleNanos
+      val withinCycle = if rem < 0 then rem + cycleNanos else rem
+      ((withinCycle * frames.size) / cycleNanos).toInt
 
   /** How long one full cycle takes — useful for syncing a caption or a second animation to it. */
-  def cycleDuration: FiniteDuration = frameDuration * frames.size.toLong
+  def cycleDuration: FiniteDuration =
+    val frameNanos = frameDuration.toNanos
+    val totalNanos =
+      if frameNanos <= Long.MaxValue / frames.size then frameNanos * frames.size.toLong
+      else Long.MaxValue
+    FiniteDuration(totalNanos, NANOSECONDS)
 
   /** The same animation running the other way. */
   def reversed: SpinnerPreset = copy(name = s"$name-reversed", frames = frames.reverse)
 
   /** The same animation running `factor` times slower. */
   def slowedBy(factor: Double): SpinnerPreset =
-    require(factor > 0, s"slowedBy needs a positive factor, got $factor")
-    copy(frameDuration = (frameDuration.toNanos * factor).nanos)
+    require(factor.isFinite && factor > 0, s"slowedBy needs a positive finite factor, got $factor")
+    copy(frameDuration = clampNanos(frameDuration.toNanos.toDouble * factor))
 
   /** The same animation at an explicit frame interval. */
   def withFrameDuration(duration: FiniteDuration): SpinnerPreset = copy(frameDuration = duration)
 
   /** The same animation at an explicit rate, for callers who think in frames per second. */
   def atFps(fps: Double): SpinnerPreset =
-    require(fps > 0, s"atFps needs a positive rate, got $fps")
-    copy(frameDuration = (1000.0 / fps).millis)
+    require(fps.isFinite && fps > 0, s"atFps needs a positive finite rate, got $fps")
+    copy(frameDuration = clampNanos(1e9 / fps))
+
+  private def clampNanos(nanos: Double): FiniteDuration =
+    val clamped =
+      if !nanos.isFinite || nanos >= Long.MaxValue.toDouble then Long.MaxValue
+      else math.max(1L, math.round(nanos))
+    FiniteDuration(clamped, NANOSECONDS)
 
   /** This animation, or a plain ASCII one when `support` does not reach what its frames need.
     *
@@ -72,7 +90,7 @@ final case class SpinnerPreset(
   def degraded(support: GlyphSupport): SpinnerPreset =
     if support == GlyphSupport.Full || GlyphFloor.allAscii(frames) then this else SpinnerPreset.Line
 
-  private def padded(index: Int): String =
+  private[widgets] def padded(index: Int): String =
     val frame   = frames(index)
     val padding = width - CharWidth.of(frame)
     if padding <= 0 then frame else frame + " ".repeat(padding)

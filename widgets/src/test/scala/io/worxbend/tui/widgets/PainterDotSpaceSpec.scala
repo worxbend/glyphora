@@ -104,3 +104,30 @@ final class PainterDotSpaceSpec extends AnyFunSuite:
     // every one of the eight dots in each cell lit: mask 0xFF
     assert(buffer.get(0, 0).symbol == (0x2800 + 0xff).toChar.toString)
     assert(buffer.get(1, 0).symbol == (0x2800 + 0xff).toChar.toString)
+
+  test("SubCellSurface and Painter stay zero-sized and safe on oversized rects that overflow 32-bit area or slotCount"):
+    val wrappedZero = SubCellSurface(Rect(0, 0, 65536, 65536), CanvasResolution.Cell, "•")
+    assert(wrappedZero.dotWidth == 0)
+    assert(wrappedZero.dotHeight == 0)
+    assert(wrappedZero.cellCount == 0)
+    assert(wrappedZero.slotCount == 0)
+    assert(wrappedZero.light(0, 0) == -1)
+
+    val wrappedNeg = SubCellSurface(Rect(0, 0, 46341, 46341), CanvasResolution.Cell, "•")
+    assert(wrappedNeg.cellCount == 0)
+    assert(wrappedNeg.light(0, 0) == -1)
+
+    val halfBlockOverflow = SubCellSurface(Rect(0, 0, 32768, 32768), CanvasResolution.HalfBlock, "•")
+    assert(halfBlockOverflow.dotWidth == 0)
+    assert(halfBlockOverflow.dotHeight == 0)
+    assert(halfBlockOverflow.slotCount == 0)
+    assert(halfBlockOverflow.light(0, 0) == -1)
+
+    val dotOverflow = SubCellSurface(Rect(0, 0, Int.MaxValue, 1), CanvasResolution.Braille, "•")
+    assert(dotOverflow.dotWidth == 0)
+    assert(dotOverflow.light(0, 0) == -1)
+
+    val painter = Painter(Rect(0, 0, 65536, 65536), unit, unit, CanvasResolution.Cell, "•")
+    assert(painter.dotSize == (0, 0))
+    assert(painter.getPoint(0.5, 0.5).isEmpty)
+    painter.paintDot(0, 0, Style.Default)

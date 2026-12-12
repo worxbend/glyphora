@@ -42,23 +42,25 @@ final class TwoRunnerRoutingSpec extends AnyFunSuite:
     */
   private final class RunnerUnderTest(label: String, ready: CyclicBarrier):
 
-    private val backend  = HeadlessBackend(Size(20, 3))
-    private val commands = LinkedBlockingQueue[() => Unit]()
-    private val parked   = CountDownLatch(1)
-    private val started  = CountDownLatch(1)
-    private val loopRef  = AtomicReference[Option[RenderThread.RenderLoop]](None)
-    private val outcome  = AtomicReference[Option[Either[RunnerError, Unit]]](None)
-    private val thread   = new Thread(() => runToCompletion(), label)
+    private val backend   = HeadlessBackend(Size(20, 3))
+    private val commands  = LinkedBlockingQueue[() => Unit]()
+    private val parked    = CountDownLatch(1)
+    private val started   = CountDownLatch(1)
+    private val loopRef   = AtomicReference[Option[RenderThread.RenderLoop]](None)
+    private val handleRef = AtomicReference[Option[RunnerHandle]](None)
+    private val outcome   = AtomicReference[Option[Either[RunnerError, Unit]]](None)
+    private val thread    = new Thread(() => runToCompletion(), label)
 
     private def runToCompletion(): Unit =
       val runner = TerminalRunner(backend, RunnerConfig(tickRate = Some(TickInterval)))
-      outcome.set(Some(runner.run(_ => onStart(), onEvent, _ => ())))
+      outcome.set(Some(runner.run(onStart, onEvent, _ => ())))
 
     /** The first moment this thread is certainly registered — and the barrier that holds both runners here until the
       * other one is registered too, so nothing is armed while the registry still has a single entry.
       */
-    private def onStart(): Unit =
+    private def onStart(runnerHandle: RunnerHandle): Unit =
       loopRef.set(Some(RenderThread.capture()))
+      handleRef.set(Some(runnerHandle))
       val _ = ready.await(AwaitMillis, TimeUnit.MILLISECONDS)
       started.countDown()
 
@@ -80,6 +82,10 @@ final class TwoRunnerRoutingSpec extends AnyFunSuite:
     /** The queue this runner was handed when it registered. */
     def loop: RenderThread.RenderLoop =
       loopRef.get().getOrElse(fail(s"$label never captured its render loop"))
+
+    /** The handle this runner handed to `onStart`. */
+    def handle: RunnerHandle =
+      handleRef.get().getOrElse(fail(s"$label never captured its handle"))
 
     /** The name this runner's render thread reports — what a continuation records to say where it ran. */
     def threadName: String = label
@@ -366,3 +372,51 @@ final class TwoRunnerRoutingSpec extends AnyFunSuite:
       assert(landing.threads.toSet == Set(a.threadName, b.threadName))
       assert(landing.count == 2)
     }
+
+  test("RunnerHandle.runOnRenderThread routes off-thread and cross-runner calls to its owning runner"):
+    withTwoRunners { (a, b) =>
+      val landing        = Landing(2)
+      val crossSubmitted = CountDownLatch(1)
+      a.park()
+
+      val outsider = new Thread(() => a.handle.runOnRenderThread(landing.record()), "routing-outsider-handle")
+      outsider.start()
+      outsider.join(AwaitMillis)
+      assert(!outsider.isAlive, "the outsider thread never finished")
+
+      b.loop.enqueue(() => {
+        a.handle.runOnRenderThread(landing.record())
+        crossSubmitted.countDown()
+      })
+      assert(crossSubmitted.await(AwaitMillis, TimeUnit.MILLISECONDS), "runner B never submitted cross-runner work")
+
+      assert(
+        !landing.awaitWithin(WrongRunnerMillis),
+        s"handle work ran while its own runner was parked, on ${landing.threads}",
+      )
+      a.resume()
+      assert(landing.awaitWithin(AwaitMillis), "handle work never reached its owning runner")
+      assert(landing.threads == List(a.threadName), s"delivered off the handle's runner: ${landing.threads}")
+      assert(!landing.threads.contains(b.threadName))
+      assert(landing.count == 2, s"handle work ran ${landing.count} times")
+    }
+
+  test("RunnerHandle.runOnRenderThread is a no-op after its owning runner has exited"):
+    val landing       = Landing(1)
+    val retiredHandle = AtomicReference[Option[RunnerHandle]](None)
+    withTwoRunners { (a, b) =>
+      retiredHandle.set(Some(a.handle))
+      a.stop()
+
+      a.handle.runOnRenderThread(landing.record())
+      val crossSubmitted = CountDownLatch(1)
+      b.loop.enqueue(() => {
+        a.handle.runOnRenderThread(landing.record())
+        crossSubmitted.countDown()
+      })
+      assert(crossSubmitted.await(AwaitMillis, TimeUnit.MILLISECONDS), "runner B never submitted post-exit work")
+      assert(!landing.awaitWithin(WrongRunnerMillis), s"retired handle ran work on ${landing.threads}")
+      assert(landing.count == 0)
+    }
+    retiredHandle.get().getOrElse(fail("never captured runner A's handle")).runOnRenderThread(landing.record())
+    assert(landing.count == 0, "retired handle ran work inline after all runners exited")

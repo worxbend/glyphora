@@ -187,6 +187,42 @@ final class DropdownElementSpec extends AnyFunSuite with PilotFixture:
     assert(!app.state.open)
     quitApp(pilot)
 
+  test("passThroughOutside: clicking the open row closes the list without reopening, and a later click reopens it"):
+    final class PickerAppWithPassThrough extends TuiApp:
+      val state: DropdownState                      = DropdownState()
+      def view(using ReactiveScope, Theme): Element =
+        column(dropdown(regions, 0, state)(_ => ()).passThroughOutside, text("BELOW"))
+
+    val backend = HeadlessBackend(Size(24, 10))
+    val app     = PickerAppWithPassThrough()
+    val pilot   = startPilot(backend) { app.runWith(backend) }
+    pilot.waitForIdle()
+    pilot.click(2, 0).waitForIdle()
+    assert(app.state.open)
+    pilot.click(2, 0).waitForIdle()
+    assert(!app.state.open)
+    pilot.click(2, 0).waitForIdle()
+    assert(app.state.open)
+    quitApp(pilot)
+
+  test("passThroughOutside: right-clicking the open row closes the list and a left click reopens it"):
+    final class PickerAppWithPassThrough extends TuiApp:
+      val state: DropdownState                      = DropdownState()
+      def view(using ReactiveScope, Theme): Element =
+        column(dropdown(regions, 0, state)(_ => ()).passThroughOutside, text("BELOW"))
+
+    val backend = HeadlessBackend(Size(24, 10))
+    val app     = PickerAppWithPassThrough()
+    val pilot   = startPilot(backend) { app.runWith(backend) }
+    pilot.waitForIdle()
+    pilot.click(2, 0).waitForIdle()
+    assert(app.state.open)
+    pilot.clickWith(2, 0, MouseButton.Right).waitForIdle()
+    assert(!app.state.open)
+    pilot.click(2, 0).waitForIdle()
+    assert(app.state.open)
+    quitApp(pilot)
+
   test("Tab while the list is open closes it and moves focus on"):
     final class TwoControls extends TuiApp:
       val state: DropdownState                      = DropdownState()

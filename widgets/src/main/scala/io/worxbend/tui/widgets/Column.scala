@@ -30,25 +30,11 @@ final case class Column(
       .map(_.sum + math.max(0, spacing) * math.max(0, items.size - 1))
 
   override def widthAt(height: Int): Option[Int] =
-    def measuredAt(width: Int): Option[Int]                           =
+    LayoutItem.refineCrossMeasurement(items) { width =>
       val segments =
         LayoutItem.split(Direction.Vertical, items, spacing, flex, Rect(0, 0, width, math.max(0, height)))
       items.zip(segments).foldLeft(Option(0)) { case (currentWidth, (item, segment)) =>
         val childWidth = if segment.height == 0 then Some(0) else LayoutItem.widthOf(item.widget, segment.height)
         for current <- currentWidth; child <- childWidth yield math.max(current, child)
       }
-    def hasAuto(constraint: io.worxbend.tui.core.Constraint): Boolean = constraint match
-      case io.worxbend.tui.core.Constraint.Auto                => true
-      case io.worxbend.tui.core.Constraint.Bounded(_, _, base) => hasAuto(base)
-      case _                                                   => false
-    val refine                                                        = items.exists(item => hasAuto(item.constraint))
-    var candidate                                                     = 1
-    var result                                                        = measuredAt(candidate)
-    var seen                                                          = Set(candidate)
-    var rounds                                                        = 0
-    while refine && result.isDefined && result.get != candidate && !seen.contains(result.get) && rounds < 16 do
-      candidate = result.get
-      seen += candidate
-      result = measuredAt(candidate)
-      rounds += 1
-    if refine then result.filter(_ == candidate) else result
+    }
