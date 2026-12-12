@@ -3,7 +3,9 @@ package io.worxbend.tui.widgets
 import java.io.IOException
 import java.nio.file.{Files, Path}
 import java.util.Locale
+import java.util.stream.Stream as JStream
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 import scala.util.control.NonFatal
 
 /** Immutable entry metadata. Directory identities must be resolved before publication, never during painting. */
@@ -17,10 +19,15 @@ final case class DirectoryListing(directory: Path, identity: Path, entries: Vect
 object DirectoryListing:
   /** Blocking acquisition only; touches no widget state. Failure is distinguishable from an empty directory. */
   def load(directory: Path): Either[Throwable, DirectoryListing] =
+    loadWith(directory, Files.list)
+
+  private[widgets] def loadWith(
+      directory: Path,
+      listDirectory: Path => JStream[Path],
+  ): Either[Throwable, DirectoryListing] =
     try
       val identity = directory.toRealPath()
-      val stream   = Files.list(directory)
-      try
+      Using.resource(listDirectory(directory)) { stream =>
         val entries = stream
           .iterator()
           .asScala
@@ -28,7 +35,7 @@ object DirectoryListing:
           .toVector
           .sortBy(entry => (!entry.isDirectory, entry.path.getFileName.toString.toLowerCase(Locale.ROOT)))
         Right(DirectoryListing(directory, identity, entries))
-      finally stream.close()
+      }
     catch case NonFatal(error) => Left(error)
 
   /** One entry's metadata. A directory that vanishes or is renamed between `Files.list` and `realPath` keeps a

@@ -236,7 +236,7 @@ trait Backend:
     * thread. The default is a successful no-op for backends with no emulator to ask.
     */
   def requestSize(size: Size): Either[BackendError, Unit] =
-    val _ = size
+    Backend.requirePositiveSize(size)
     Right(())
 
   /** Sets whether the terminal's own caret blinks (the DECSET 12 mode).

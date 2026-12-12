@@ -39,7 +39,7 @@ object StyledGoldens:
     * included.
     */
   def parseAnsi(text: String): Buffer =
-    val rows   = TrailingNewlines.replaceFirstIn(text.replace("\r\n", "\n"), "").split("\n", -1).toSeq.map(parseRow)
+    val rows   = GoldenFrames.normaliseLineEndings(text).split("\n", -1).toSeq.map(parseRow)
     val width  = rows.map(_.map(chunk => CharWidth.of(chunk.text)).sum).maxOption.getOrElse(0)
     val buffer = Buffer(Rect(0, 0, width, rows.length))
     rows.zipWithIndex.foreach { (chunks, y) =>
@@ -50,8 +50,6 @@ object StyledGoldens:
       }
     }
     buffer
-
-  private val TrailingNewlines = "\\R+$".r
 
   /** A run of text drawn in one style. */
   private final case class Chunk(text: String, style: Style)

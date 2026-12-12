@@ -52,6 +52,29 @@ final class PickersSpec extends AnyFunSuite with PilotFixture:
     assert(pilot.screenLines(1) == "  alph")
     quitApp(pilot)
 
+  test("autocomplete stops scanning after maxSuggestions matches and handles non-positive limits"):
+    val state           = AutocompleteState()
+    state.input.insert("a")
+    var evaluated       = 0
+    val lazySuggestions = LazyList.tabulate(10) { i =>
+      evaluated += 1
+      s"alpha-$i"
+    }
+    val bounded         = autocomplete(lazySuggestions, state).maxSuggestions(2)
+    val buffer          = Buffer(Rect(0, 0, 20, 5))
+    bounded.widget.render(Rect(0, 0, 20, 5), buffer)
+    assert(evaluated == 2)
+    assert(bounded.claim == SizeClaim.rows(3))
+
+    var zeroEvaluated   = 0
+    val zeroSuggestions = LazyList.tabulate(5) { i =>
+      zeroEvaluated += 1
+      s"alpha-$i"
+    }
+    val zeroLimit       = autocomplete(zeroSuggestions, state).maxSuggestions(0)
+    assert(zeroLimit.claim == SizeClaim.rows(1))
+    assert(zeroEvaluated == 0)
+
   test("filePicker navigates directories and accepts a file"):
     val root  = Files.createTempDirectory("glyphora-picker")
     Files.createDirectories(root.resolve("docs"))

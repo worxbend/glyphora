@@ -329,3 +329,17 @@ final class CaptureLifecycleRegressionSpec extends AnyFunSuite:
     send(host, MouseEventKind.Down)
     send(host, MouseEventKind.Up)
     assert(events.takeRight(2) == Vector("base:Down", "base:Up"))
+
+  test("unkeyed built-in continuation routes drag and release using only the pressed target path"):
+    given ReactiveScope  = ReactiveScope.untracked
+    val host             = ElementHost()
+    val value            = Signal(0)
+    val buffer           = Buffer(area)
+    def control: Element = slider(value).length(1)
+    def view: Element    = column(button("first")(()).length(1), button("second")(()).length(1), control)
+    host.render(area, buffer, Theme.Dark, view)
+    send(host, MouseEventKind.Down, 1, 2)
+    host.render(area, buffer, Theme.Dark, view)
+    send(host, MouseEventKind.Drag, 29, 2)
+    send(host, MouseEventKind.Up, 29, 2)
+    assert(value.peek == 100)

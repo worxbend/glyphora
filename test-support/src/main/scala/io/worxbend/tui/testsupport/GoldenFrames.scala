@@ -4,7 +4,6 @@ import io.worxbend.tui.core.{Buffer, BufferExport}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
-import java.util.regex.Pattern
 import scala.io.Source
 import scala.util.Using
 
@@ -48,9 +47,6 @@ object GoldenFrames:
 
   /** The file extension styled fixtures are written with, including the dot. */
   private[testsupport] val StyledFixtureExtension: String = ".ansi"
-
-  /** Line terminators at the end of a frame, compiled once rather than per comparison. */
-  private val TrailingNewlines: Pattern = Pattern.compile("\\R+$")
 
   /** Compares `buffer` against the `golden/<name>.txt` fixture on the test classpath, or — when
     * `GLYPHORA_GOLDEN_UPDATE` names a test-resources directory — writes the frame there instead of comparing. A
@@ -146,8 +142,8 @@ object GoldenFrames:
       expected: String,
       reportDirectory: Path,
   ): Unit =
-    val actual   = normalise(BufferExport.ansi(buffer))
-    val recorded = normalise(expected)
+    val actual   = normaliseLineEndings(BufferExport.ansi(buffer))
+    val recorded = normaliseLineEndings(expected)
     if actual != recorded then
       val expectedBuffer = StyledGoldens.parseAnsi(recorded)
       // Named underline colours are written as SGR 58 RGB and parse back as Color.Rgb. Outlining the live buffer
@@ -165,17 +161,29 @@ object GoldenFrames:
     * the comparison — and the failure message — see the same normalisation.
     */
   private[testsupport] def assertMatchesText(name: String, buffer: Buffer, expected: String): Unit =
-    val actual   = normalise(BufferAssertions.text(buffer))
-    val recorded = normalise(expected)
+    val actual   = normaliseLineEndings(BufferAssertions.text(buffer))
+    val recorded = normaliseLineEndings(expected)
     if actual != recorded then
       CallSite.fail(
         s"frame differs from $FixtureDirectory/$name$FixtureExtension\n--- expected ---\n$recorded\n--- actual ---\n$actual"
       )
 
-  /** Drops trailing line terminators, which is what makes trailing blank rows insignificant while interior blank rows
+  /** Normalises CRLF line endings to `\n` and drops trailing line terminators (`\n`, `\r`, `\u000b`, `\u000c`,
+    * `\u0085`, `\u2028`, `\u2029`), which is what makes trailing blank rows insignificant while interior blank rows
     * still count. This is the frame-level half of the normalisation; the row-level half — stripping trailing spaces
     * from each row — has already happened in `BufferAssertions.trimmedLines`, which is why a frame that ends in blank
     * rows arrives here as text ending in bare newlines.
     */
-  private def normalise(text: String): String =
-    TrailingNewlines.matcher(text.replace("\r\n", "\n")).replaceAll("")
+  private[testsupport] def normaliseLineEndings(text: String): String =
+    val lf                              = text.replace("\r\n", "\n")
+    @annotation.tailrec
+    def stripTrailingEnd(end: Int): Int =
+      if end > 0 && isLineTerminator(lf.charAt(end - 1)) then stripTrailingEnd(end - 1)
+      else end
+    val end                             = stripTrailingEnd(lf.length)
+    if end == lf.length then lf else lf.take(end)
+
+  private def isLineTerminator(c: Char): Boolean =
+    c match
+      case '\n' | '\r' | '\u000b' | '\u000c' | '\u0085' | '\u2028' | '\u2029' => true
+      case _                                                                  => false

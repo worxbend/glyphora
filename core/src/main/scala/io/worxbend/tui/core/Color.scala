@@ -20,6 +20,11 @@ enum Color:
     * keeps what it was given, which is why `Rgb(999, 0, 0) != Rgb(255, 0, 0)`.
     */
   case Rgb(r: Int, g: Int, b: Int)
+
+  /** A 256-color palette entry, taken '''unchecked''': `index` is stored as passed, preserving caller-supplied values
+    * for equality (`Indexed(999) != Indexed(255)`), and is clamped to `0..255` on readout via [[Color.clampIndex]] and
+    * [[Color.approximateRgb]].
+    */
   case Indexed(index: Int)
 
   /** This color spelled as the Scala expression that rebuilds it: `Color.Red`, `Color.Rgb(1,2,3)`, `Color.Indexed(9)`.
@@ -255,9 +260,7 @@ object Color:
     * `steps` asks for no colors and gets none. Builds on [[mix]].
     */
   def gradient(from: Color, to: Color, steps: Int): Seq[Color] =
-    if steps <= 0 then Seq.empty
-    else if steps == 1 then Seq(mix(from, to, 0))
-    else Seq.tabulate(steps)(i => mix(from, to, i.toDouble / (steps - 1)))
+    sampleGradient(from, to, steps)(mix)
 
   /** Mixes two colors the short way around the color wheel, in HSL rather than RGB: `t = 0` yields `a`, `t = 1` yields
     * `b`. Returns an [[Rgb]].
@@ -294,9 +297,14 @@ object Color:
     * colors and gets none.
     */
   def gradientHsl(from: Color, to: Color, steps: Int): Seq[Color] =
+    sampleGradient(from, to, steps)(mixHsl)
+
+  private def sampleGradient(from: Color, to: Color, steps: Int)(
+      interpolate: (Color, Color, Double) => Color
+  ): Seq[Color] =
     if steps <= 0 then Seq.empty
-    else if steps == 1 then Seq(mixHsl(from, to, 0))
-    else Seq.tabulate(steps)(i => mixHsl(from, to, i.toDouble / (steps - 1)))
+    else if steps == 1 then Seq(interpolate(from, to, 0))
+    else Seq.tabulate(steps)(i => interpolate(from, to, i.toDouble / (steps - 1)))
 
   /** The WCAG relative luminance of `color`: how much light it emits, from `0.0` (black) to `1.0` (white).
     *

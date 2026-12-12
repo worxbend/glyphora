@@ -151,6 +151,11 @@ final class StyledGoldensSpec extends AnyFunSuite:
       GoldenFrames.assertMatchesStyledText("hand-edited", source, BufferExport.ansi(source) + "\n", directory)
     }
 
+  test("parseAnsi normalises CRLF line endings and trailing line terminators"):
+    val source = styledFrame("ab")
+    val crlf   = BufferExport.ansi(source).replace("\n", "\r\n") + "\r\n\u2028"
+    assert(StyledGoldens.parseAnsi(crlf) == source)
+
   test("a named underline colour is not outlined when its ANSI matches"):
     def frame(tail: String): Buffer =
       val buffer = Buffer(Rect(0, 0, 4, 1))

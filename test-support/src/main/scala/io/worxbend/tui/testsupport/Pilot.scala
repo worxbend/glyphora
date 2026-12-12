@@ -466,7 +466,7 @@ final class Pilot private (
       CallSite.fail(s"timed out after $timeout waiting for the pilot's runner to register")
     rethrowAppFailure()
     val target   = owner.get().getOrElse(CallSite.fail("the pilot's app never registered a render loop"))
-    if !thread.isAlive then CallSite.fail("cannot read on a stopped pilot's render thread")
+    if !thread.isAlive then CallSite.fail(Pilot.StoppedRenderThreadMessage)
     val latch    = CountDownLatch(1)
     var outcome  =
       Option.empty[Try[A]] // written on the render thread before `latch` opens: the latch is the happens-before
@@ -482,18 +482,18 @@ final class Pilot private (
         }
       finally latch.countDown()
     }
-    if !accepted then CallSite.fail("cannot read on a stopped pilot's render thread")
+    if !accepted then CallSite.fail(Pilot.StoppedRenderThreadMessage)
     while latch.getCount > 0 && thread.isAlive && deadline.hasTimeLeft() do
       val _ =
         latch.await(math.min(Pilot.PollSleep.toNanos, math.max(1L, deadline.timeLeft.toNanos)), TimeUnit.NANOSECONDS)
     rethrowAppFailure()
     if latch.getCount > 0 then
-      if !thread.isAlive then CallSite.fail("cannot read on a stopped pilot's render thread")
+      if !thread.isAlive then CallSite.fail(Pilot.StoppedRenderThreadMessage)
       else CallSite.fail(s"timed out after $timeout waiting for a render-thread read")
     outcome match
       case Some(Success(value)) => value
       case Some(Failure(error)) => throw error
-      case None                 => CallSite.fail("cannot read on a stopped pilot's render thread")
+      case None                 => CallSite.fail(Pilot.StoppedRenderThreadMessage)
 
   /** Polls `settled` every [[Pilot.PollSleep]] until it holds or `deadline` runs out, failing with `timeoutMessage` on
     * the overrun. `onWake` runs once before the first check and again after every sleep — the hook each caller hangs
@@ -692,6 +692,9 @@ object Pilot:
 
   /** The ESC control code that opens every escape sequence sent through [[Pilot.sendEscape]]. */
   private val Esc: Int = 0x1b
+
+  /** Failure message reported when [[Pilot.readOnRenderThread]] is called after the app's render thread has stopped. */
+  private val StoppedRenderThreadMessage: String = "cannot read on a stopped pilot's render thread"
 
   /** The cell at the middle of `rect` (rounding toward the top-left on even sizes), or a test failure for an empty
     * rect: an element that was not painted has nowhere to be clicked, and pressing at its origin would hit whatever

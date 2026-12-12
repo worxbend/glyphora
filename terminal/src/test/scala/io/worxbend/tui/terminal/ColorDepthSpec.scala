@@ -214,6 +214,17 @@ final class ColorDepthSpec extends AnyFunSuite:
     val bright = Style.Default.withFg(Color.Rgb(255, 0, 0))
     assert(Sgr.sgr(bright, ColorDepth.Ansi16).contains("91"))
 
+  test("16-color downsampling maps low and out-of-range Indexed colors to named ANSI colors"):
+    assert(ColorDepth.downsample(Color.Indexed(0), ColorDepth.Ansi16) == Color.Black)
+    assert(ColorDepth.downsample(Color.Indexed(1), ColorDepth.Ansi16) == Color.Red)
+    assert(ColorDepth.downsample(Color.Indexed(9), ColorDepth.Ansi16) == Color.BrightRed)
+    assert(ColorDepth.downsample(Color.Indexed(15), ColorDepth.Ansi16) == Color.BrightWhite)
+    assert(ColorDepth.downsample(Color.Indexed(-1), ColorDepth.Ansi16) == Color.Black)
+    assert(ColorDepth.downsample(Color.Indexed(999), ColorDepth.Ansi16) == Color.White)
+    // low indexed colors emit 16-color SGR codes rather than 38;5;N
+    val lowIndexed = Style.Default.withFg(Color.Indexed(9))
+    assert(Sgr.sgr(lowIndexed, ColorDepth.Ansi16) == s"${AnsiSequences.Esc}[0;91m")
+
   test("sgr downsampling changes the emitted codes"):
     val style = Style.Default.withFg(Color.Rgb(255, 0, 0))
     assert(Sgr.sgr(style, ColorDepth.TrueColor).contains("38;2;255;0;0"))

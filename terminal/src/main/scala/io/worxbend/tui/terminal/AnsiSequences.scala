@@ -388,7 +388,7 @@ private[terminal] object AnsiSequences:
     * sequence malformed rather than merely out of range.
     */
   def moveTo(x: Int, y: Int): String =
-    s"$Esc[${math.max(0, y) + 1};${math.max(0, x) + 1}H"
+    s"$Esc[${oneBased(y)};${oneBased(x)}H"
 
   /** SU — scrolls the whole screen up by `n` rows (XTerm `ctlseqs.ms`, "Scroll Up").
     *
@@ -416,4 +416,8 @@ private[terminal] object AnsiSequences:
     * shell* scroll inside a sub-rectangle of their terminal after the app exits, so pair every call with
     * [[ResetScrollRegion]] — which is why [[RestoreAll]] carries one too.
     */
-  def setScrollRegion(top: Int, bottom: Int): String = s"$Esc[${top + 1};${bottom + 1}r"
+  def setScrollRegion(top: Int, bottom: Int): String =
+    s"$Esc[${oneBased(top)};${oneBased(bottom)}r"
+
+  // Widened to Long before + 1 so Int.MaxValue does not wrap to Int.MinValue and emit a '-' intermediate byte.
+  private def oneBased(coord: Int): Long = math.max(0, coord).toLong + 1L

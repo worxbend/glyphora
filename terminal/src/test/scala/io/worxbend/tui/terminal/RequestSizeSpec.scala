@@ -57,3 +57,8 @@ final class RequestSizeSpec extends AnyFunSuite:
     val _       = intercept[IllegalArgumentException](backend.requestSize(Size(-1, -1)))
     assert(backend.requestedSizes.isEmpty)
     assert(backend.size == Right(Size(20, 5)))
+
+    val bare: Backend = BareBackend()
+    val _             = intercept[IllegalArgumentException](bare.requestSize(Size(0, 10)))
+    val _             = intercept[IllegalArgumentException](bare.requestSize(Size(10, 0)))
+    val _             = intercept[IllegalArgumentException](bare.requestSize(Size(-1, -1)))

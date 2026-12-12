@@ -67,6 +67,13 @@ final class GoldenFramesSpec extends AnyFunSuite:
     GoldenFrames.assertMatchesText("hand-edited", source, BufferAssertions.text(source) + "\n")
     GoldenFrames.assertMatchesText("hand-edited", source, BufferAssertions.text(source) + "\n\n")
 
+  test("normaliseLineEndings normalises CRLF and strips all Unicode trailing line terminators"):
+    assert(GoldenFrames.normaliseLineEndings("") == "")
+    assert(GoldenFrames.normaliseLineEndings("\r\n\n\u000b\u000c\u0085\u2028\u2029") == "")
+    assert(GoldenFrames.normaliseLineEndings("alpha\r\nbeta\r\n\u2028\u0085\u000b\u000c\r") == "alpha\nbeta")
+    val manyInteriorNewlines = "\n" * 50_000 + "end\r\n"
+    assert(GoldenFrames.normaliseLineEndings(manyInteriorNewlines) == "\n" * 50_000 + "end")
+
   private def frame(width: Int, height: Int, rows: String*): Buffer =
     val buffer = Buffer(Rect(0, 0, width, height))
     rows.zipWithIndex.foreach((row, y) => buffer.setString(0, y, row, Style.Default))

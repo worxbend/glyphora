@@ -67,7 +67,7 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
                 task.cancel()
                 throw error
           // enqueue accepts before wakeup: a throwing wake must not revoke the queued result.
-          delivery.enqueue(() => task.deliver(onDone(result), repeat = false))
+          delivery.enqueue(() => task.deliverOnce(onDone(result)))
       }
     catch
       case NonFatal(error) =>
@@ -77,15 +77,19 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
 
   /** One owner-thread callback after the delay, guarded even if already queued when cancelled. */
   def after(delay: FiniteDuration)(body: => Unit): Cancelable =
-    schedule(body, repeat = false)(Async.scheduleOnce(_, delay))
+    schedule(Async.scheduleOnce(_, delay))((delivery, task) =>
+      Async.dispatchOnce(delivery, () => task.deliverOnce(body))
+    )
 
   /** Repeated owner-thread callbacks. Intervals below one millisecond are rounded up; ticks while delivery is pending
     * or running coalesce, rather than accumulating for replay.
     */
   def every(interval: FiniteDuration)(body: => Unit): Cancelable =
-    schedule(body, repeat = true)(Async.scheduleRepeating(_, interval))
+    schedule(Async.scheduleRepeating(_, interval))((delivery, task) =>
+      Async.dispatchRepeating(delivery, () => task.deliverRepeating(body))
+    )
 
-  private def schedule(body: => Unit, repeat: Boolean)(submitTimer: Runnable => Future[?]): Cancelable =
+  private def schedule(submitTimer: Runnable => Future[?])(dispatch: (owner.Delivery, Task) => Unit): Cancelable =
     val task = register(None)
     try
       val delivery = owner.reserve()
@@ -95,7 +99,7 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
           // a firing that finds the task inactive (owner retired, scope closed, or cancelled under a racing close)
           // retires it rather than firing on
           if !task.active then task.cancel()
-          else Async.dispatchTick(delivery, repeat)(() => task.deliver(body, repeat))
+          else dispatch(delivery, task)
         )
       )
     catch
@@ -161,9 +165,12 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
         val _ = future.cancel(false)
     }
 
-    def deliver(body: => Unit, repeat: Boolean): Unit =
+    def deliverOnce(body: => Unit): Unit =
       try if active then body
-      finally if !repeat then cancel()
+      finally cancel()
+
+    def deliverRepeating(body: => Unit): Unit =
+      if active then body
 
     def cancel(): Unit =
       cancelled.set(true)

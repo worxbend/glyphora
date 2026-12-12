@@ -171,13 +171,10 @@ object ColorDepth:
         case Ansi16     =>
           color match
             // clamped like the 256-color rung: raw channels are unchecked and squared in Int
-            case rgb: Color.Rgb                      =>
-              val (r, g, b) = Color.approximateRgb(rgb)
+            case _: Color.Rgb | _: Color.Indexed =>
+              val (r, g, b) = Color.approximateRgb(color)
               nearestNamed(r, g, b)
-            case Color.Indexed(index) if index >= 16 =>
-              val (r, g, b) = Color.approximateRgb(Color.Indexed(index))
-              nearestNamed(r, g, b)
-            case other                               => other
+            case other                           => other
 
   /** Rec.709 relative luminance of `color`, on the same 0-255 scale as its channels.
     *

@@ -691,9 +691,9 @@ final class Buffer(val area: Rect):
   /** Overwrites this buffer's contents with `source`'s, allocating nothing.
     *
     * The in-place counterpart of [[snapshot]]. A backend that keeps a baseline of the frame it last flushed needs a
-    * private copy of it, and taking that copy with `snapshot` allocates a fresh `Buffer` plus two grid-sized arrays on
-    * every frame — 10 000 cells on a 200x50 screen, at the tick rate. Recycling one buffer with this method gives the
-    * same private copy and allocates nothing at all.
+    * private copy of it, and taking that copy with `snapshot` allocates a fresh `Buffer` plus three grid-sized arrays
+    * (`cells`, `continuations`, and `directives`) on every frame — 10 000 cells on a 200x50 screen, at the tick rate.
+    * Recycling one buffer with this method gives the same private copy and allocates nothing at all.
     *
     * Both buffers must cover the same `area` and be owned by the calling thread, for the same reason [[snapshot]] must
     * be taken on the owning thread: the copy is unsynchronized, so another thread writing into `source` part-way
@@ -826,7 +826,9 @@ final class Buffer(val area: Rect):
   private def sameContinuations(that: Buffer): Boolean =
     java.util.Arrays.equals(continuations, that.continuations)
 
-  /** Hashes the area and every cell. See [[equals]] for why a mutable buffer must not be used as a hash-map key. */
+  /** Hashes the area, every cell, and the continuation flags. See [[equals]] for why a mutable buffer must not be used
+    * as a hash-map key.
+    */
   override def hashCode(): Int =
     var hash  = area.hashCode()
     var index = 0

@@ -49,11 +49,14 @@ private[widgets] final class DirectoryListings:
     if !requests.get(request.directory).contains(request) || !matchesDirectory then false
     else
       requests.remove(request.directory)
+      knownDirectories = None
       result match
         case Right(listing) =>
+          failures.remove(request.directory)
           listings(request.directory) = listing
-          knownDirectories = None
-        case Left(error)    => failures(request.directory) = error
+        case Left(error)    =>
+          listings.remove(request.directory)
+          failures(request.directory) = error
       true
 
   /** Forgets `directory`'s snapshot, generation and failure, or every directory's when `None`. */

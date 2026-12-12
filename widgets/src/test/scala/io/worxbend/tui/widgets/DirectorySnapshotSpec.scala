@@ -1,6 +1,8 @@
 package io.worxbend.tui.widgets
 
-import java.nio.file.{Files, Path}
+import java.io.{IOException, UncheckedIOException}
+import java.nio.file.{DirectoryIteratorException, Files, Path}
+import java.util.stream.Stream as JStream
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -115,3 +117,38 @@ final class DirectorySnapshotSpec extends AnyFunSuite:
     val expected      = Seq("▾ branch/", "    leaf")
     assert(trimmedLines(rendered(DirectoryTree(), state, 30, 3)).take(2) == expected)
     assert(state.directoriesToLoad.isEmpty)
+
+  test("acquisition preserves the primary iteration failure when closing the directory stream also throws"):
+    val directory = Files.createTempDirectory("glyphora-close-error")
+    try
+      val primary = new DirectoryIteratorException(new IOException("iteration failed"))
+      val onClose = new UncheckedIOException(new IOException("close failed"))
+      val result  = DirectoryListing.loadWith(
+        directory,
+        _ => JStream.generate[Path](() => throw primary).onClose(() => throw onClose),
+      )
+      assert(result == Left(primary))
+      assert(primary.getSuppressed.sameElements(Array[Throwable](onClose)))
+    finally Files.deleteIfExists(directory)
+
+  test("DirectoryListings install clears a prior failure when a retry succeeds"):
+    val store = DirectoryListings()
+    val error = new IllegalStateException("unavailable")
+    assert(store.install(store.begin(root), Left(error)))
+    assert(store.loadState(root) == DirectoryLoadState.Failed(error))
+    assert(store.install(store.begin(root), Right(listing)))
+    assert(store.loadState(root) == DirectoryLoadState.Loaded)
+    assert(store.get(root).contains(listing))
+    assert(store.childrenOf(root) == Vector(child))
+    assert(store.isKnownDirectory(child))
+
+  test("DirectoryListings install clears a prior listing and known directories when a reload fails"):
+    val store = DirectoryListings()
+    assert(store.install(store.begin(root), Right(listing)))
+    assert(store.isKnownDirectory(child))
+    val error = new IllegalStateException("unavailable")
+    assert(store.install(store.begin(root), Left(error)))
+    assert(store.loadState(root) == DirectoryLoadState.Failed(error))
+    assert(store.get(root).isEmpty)
+    assert(store.childrenOf(root).isEmpty)
+    assert(!store.isKnownDirectory(child))

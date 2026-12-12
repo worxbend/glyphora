@@ -29,7 +29,7 @@ private[terminal] object TerminalInput:
   def readerFor(terminal: Terminal): NonBlockingReader =
     terminal match
       case _: AbstractUnixSysTerminal =>
-        NonBlocking.nonBlocking(terminal.getName, PolledStdin(), terminal.inputEncoding())
+        NonBlocking.nonBlocking(terminal.getName, polledStream(), terminal.inputEncoding())
       case system: PosixSysTerminal   =>
         system.getPty.getSlaveInput match
           case input: NonBlockingInputStream =>
@@ -37,7 +37,21 @@ private[terminal] object TerminalInput:
           case _                             => terminal.reader()
       case _                          => terminal.reader()
 
-  private final class PolledStdin extends NonBlockingInputStream:
+  private[terminal] def polledStream(): NonBlockingInputStream =
+    polledStream(() => stdin.available(), () => stdin.read(), () => CLibrary.isatty(StdinFd) != 0)
+
+  private[terminal] def polledStream(
+      available: () => Int,
+      readByte: () => Int,
+      isTty: () => Boolean,
+  ): NonBlockingInputStream =
+    PolledStdin(available, readByte, isTty)
+
+  private final class PolledStdin(
+      available: () => Int,
+      readByte: () => Int,
+      isTty: () => Boolean,
+  ) extends NonBlockingInputStream:
     private var peeked: Int = NoPeeked
 
     override def read(timeout: Long, peek: Boolean): Int =
@@ -51,16 +65,15 @@ private[terminal] object TerminalInput:
       @tailrec
       def loop(remaining: Long): Int =
         if Thread.interrupted() then throw InterruptedIOException()
-        if stdin.available() > 0 then stdin.read()
-        else if CLibrary.isatty(StdinFd) == 0 then NonBlockingInputStream.EOF
+        if available() > 0 then readByte()
+        else if !isTty() then NonBlockingInputStream.EOF
+        else if timeout > 0 && remaining <= 0 then NonBlockingInputStream.READ_EXPIRED
         else
-          val slice = if timeout <= 0 then PollSliceMillis else math.min(PollSliceMillis, math.max(1L, remaining))
+          val slice         = if timeout <= 0 then PollSliceMillis else math.min(PollSliceMillis, remaining)
           try Thread.sleep(slice)
           catch case _: InterruptedException => throw InterruptedIOException()
-          if timeout > 0 then
-            val nextRemaining = timeout - (System.nanoTime() - started) / NanosPerMilli
-            if nextRemaining > 0 then loop(nextRemaining)
-            else NonBlockingInputStream.READ_EXPIRED
-          else loop(remaining)
+          val nextRemaining =
+            if timeout > 0 then timeout - (System.nanoTime() - started) / NanosPerMilli else remaining
+          loop(nextRemaining)
 
       loop(timeout)

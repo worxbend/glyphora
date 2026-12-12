@@ -21,15 +21,6 @@ import io.worxbend.tui.core.{
 }
 import io.worxbend.tui.widgets as w
 
-/** The heights of every child at `width`, or `None` if any one of them cannot say how tall it is.
-  *
-  * `Measured` treats `None` as "unmeasurable", never as zero, so a container whose children are not all measurable has
-  * no measurement of its own to give. Every container in this file answers through this.
-  */
-private def measuredHeights(children: Seq[Element], width: Int): Option[Seq[Int]] =
-  val heights = children.map(_.intrinsicHeight(width))
-  Option.when(heights.forall(_.nonEmpty))(heights.flatten)
-
 /** A container that arranges its children along an axis, so `.gap`/`.center`/`.spaceBetween` can be typed to the
   * containers they actually do something on instead of silently being the identity everywhere else.
   *
@@ -229,22 +220,33 @@ final case class PanelElement(
     */
   private[dsl] override def intrinsicWidth(height: Int): Option[Int] =
     val chrome = chromeCells.width
-    constrainedWidth(
-      Option
-        .when(content.nonEmpty)(
-          content.map(child => child.withProps(child.props.copy(constraint = None)).intrinsicWidth(height))
-        )
-        .fold(Option(0))(widths => Option.when(widths.forall(_.nonEmpty))(widths.flatten.max))
-        .map(_ + chrome)
-    )
+    if content.isEmpty then constrainedWidth(Some(chrome))
+    else
+      var widest     = Int.MinValue
+      var measurable = true
+      val iter       = content.iterator
+      while iter.hasNext && measurable do
+        val child = iter.next()
+        child.withProps(child.props.copy(constraint = None)).intrinsicWidth(height) match
+          case Some(w) => if w > widest then widest = w
+          case None    => measurable = false
+      constrainedWidth(if measurable then Some(widest + chrome) else None)
 
   /** The rows this panel's chrome and children need at `width` — what [[intrinsicHeight]] answers once
     * [[constrainedHeight]] has found no explicit constraint of the caller's own to honour instead.
     */
   private def framedHeight(width: Int): Option[Int] =
-    val chrome = chromeCells
-    val gaps   = spacing * math.max(0, content.size - 1)
-    measuredHeights(content, math.max(0, width - chrome.width)).map(_.sum + gaps + chrome.height)
+    val chrome     = chromeCells
+    val gaps       = spacing * math.max(0, content.size - 1)
+    val innerWidth = math.max(0, width - chrome.width)
+    var total      = 0
+    var measurable = true
+    val iter       = content.iterator
+    while iter.hasNext && measurable do
+      iter.next().intrinsicHeight(innerWidth) match
+        case Some(h) => total += h
+        case None    => measurable = false
+    if measurable then Some(total + gaps + chrome.height) else None
 
   /** The columns and rows the frame costs the content: borders, captions with no border under them, and padding.
     *

@@ -139,23 +139,30 @@ final class AsciicastRecorder(out: Writer, nanoTime: () => Long, epochSeconds: (
     // The encoder addresses absolute terminal cells, so the recorded screen reaches the area's far corner: under an
     // inline viewport the strip sits at the bottom of a taller terminal, and a header sized to the strip alone would
     // have every row clamped onto the player's last line.
-    val width   = frame.area.right
-    val height  = frame.area.bottom
-    if previous.isEmpty then
-      startedAt = now
-      out.write(
-        s"""{"version":2,"width":$width,"height":$height,"timestamp":${epochSeconds()},""" +
-          s""""env":{"TERM":"xterm-256color","SHELL":"/bin/sh"}}\n"""
-      )
-    val elapsed = String.format(Locale.ROOT, "%.6f", Double.box((now - startedAt) / 1e9))
-    previous.filter(shown => shown.area.right != width || shown.area.bottom != height).foreach { _ =>
-      out.write(s"""[$elapsed,"r","${width}x$height"]\n""")
-    }
+    val width  = frame.area.right
+    val height = frame.area.bottom
     previous match
-      case Some(shown) if shown.area == frame.area => writeOutput(elapsed, "", encoder.encode(shown, frame.buffer))
-      case _                                       =>
+      case None        =>
+        val elapsed = writeHeader(width, height, now)
         writeOutput(elapsed, AsciicastRecorder.Preamble, encoder.encodeAll(frame.buffer))
+      case Some(shown) =>
+        val elapsed = formatElapsed(now)
+        if shown.area.right != width || shown.area.bottom != height then
+          out.write(s"""[$elapsed,"r","${width}x$height"]\n""")
+        if shown.area == frame.area then writeOutput(elapsed, "", encoder.encode(shown, frame.buffer))
+        else writeOutput(elapsed, AsciicastRecorder.Preamble, encoder.encodeAll(frame.buffer))
     previous = Some(frame.buffer)
+
+  private def writeHeader(width: Int, height: Int, now: Long): String =
+    startedAt = now
+    out.write(
+      s"""{"version":2,"width":$width,"height":$height,"timestamp":${epochSeconds()},""" +
+        s""""env":{"TERM":"xterm-256color","SHELL":"/bin/sh"}}\n"""
+    )
+    formatElapsed(now)
+
+  private def formatElapsed(now: Long): String =
+    String.format(Locale.ROOT, "%.6f", Double.box((now - startedAt) / 1e9))
 
   /** Writes one `"o"` event whose data is `prefix` then `data`, escaped straight into `out` rather than concatenated
     * into frame-sized intermediates first; an event with no data at all is not written.

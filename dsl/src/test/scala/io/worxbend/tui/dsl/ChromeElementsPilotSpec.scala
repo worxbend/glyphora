@@ -368,3 +368,18 @@ final class ChromeElementsPilotSpec extends AnyFunSuite with PilotFixture:
     assert(scrollState.offset == 1)
     assert(bar.open.contains(0))
     quitApp(pilot)
+
+  test("toolbar: partitions controls in order, ignores out-of-range hidden indices, and unwraps decorated overflow"):
+    val state = ToolbarState()
+    val items = List(button("A")(()), button("B")(()), button("C")(()))
+    state.recordHidden(Seq(-1, 2, 99))
+    state.toggle()
+    val bar   = ToolbarElement(items, gap = 1, divider = None, overflow = Some(state))
+    assert(bar.children.dropRight(2).map(_.debugName) == Seq("button", "button"))
+    assert(ToolbarOverflowElement.unwrap(RevealElement(bar.children.last, "k")).exists(_.items.size == 1))
+
+    val onlyOutOfRange = ToolbarState()
+    onlyOutOfRange.recordHidden(Seq(99))
+    onlyOutOfRange.toggle()
+    val untouched      = ToolbarElement(items, gap = 1, divider = None, overflow = Some(onlyOutOfRange))
+    assert(untouched.children.size == 3)

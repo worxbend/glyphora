@@ -467,9 +467,8 @@ object AnsiParser:
     /** An ESC inside an OSC or control string: a following `\` is the ST terminator. */
     case StringEsc
 
-/** The line an [[AnsiParser]] is rewriting after a `\r`, one entry per display column: a grapheme cluster on the column
-  * it starts at, and an empty string on each further column a wide cluster covers. Built from the line's spans when an
-  * overwrite needs it and turned back into spans straight after, so the append path never pays for it.
+/** One column of a [[LineCells]] row: a grapheme cluster at its leading column, or empty on continuation columns,
+  * paired with its [[Style]].
   */
 private final case class CellSlot(cluster: String, style: Style)
 

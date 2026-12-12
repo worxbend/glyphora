@@ -133,3 +133,25 @@ final class MeasurementSpec extends AnyFunSuite with PilotFixture:
     assert(state.offset == 0)
     pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
     assert(pilot.awaitTermination())
+
+  test("panel intrinsicWidth and intrinsicHeight short-circuit on the first unmeasurable child"):
+    var probes = 0
+    val tail   = new Element:
+      type Self = Element
+      val props: ElementProps                                            = ElementProps()
+      def widget: io.worxbend.tui.core.Widget                            = (_, _) => ()
+      private[dsl] def withProps(p: ElementProps): Self                  = this
+      private[dsl] override def intrinsicHeight(width: Int): Option[Int] =
+        probes += 1
+        Some(1)
+      private[dsl] override def intrinsicWidth(height: Int): Option[Int] =
+        probes += 1
+        Some(1)
+
+    val box = panel(spacer, tail)
+    assert(box.intrinsicHeight(20).isEmpty)
+    assert(box.intrinsicWidth(20).isEmpty)
+    assert(probes == 0)
+    assert(panel().intrinsicWidth(20).contains(2))
+    assert(panel().intrinsicHeight(20).contains(2))
+    assert(panel(text("hi"), text("wider")).intrinsicWidth(20).contains(7))

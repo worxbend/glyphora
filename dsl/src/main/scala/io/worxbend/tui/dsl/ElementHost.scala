@@ -476,12 +476,18 @@ final class ElementHost:
         val consumed = pointer.continue(event).getOrElse {
           lastTree.exists(EventRouter.dispatchMouse(_, event, target, targetPaths.get))
         }
-        val delivery = Option.when(event.kind == MouseEventKind.Down) {
-          val pressedTree  = lastTree
-          val pressedPaths = targetPaths.toMap
-          val pressedHit   = target
-          (next: MouseEvent) => pressedTree.exists(EventRouter.dispatchMouse(_, next, pressedHit, pressedPaths.get))
-        }
+        val delivery =
+          if consumed && event.kind == MouseEventKind.Down then
+            target.map { hit =>
+              val pressedTree = lastTree
+              val pressedPath = targetPaths.get(hit.target)
+              val pressedHit  = Some(hit)
+              (next: MouseEvent) =>
+                pressedTree.exists(
+                  EventRouter.dispatchMouse(_, next, pressedHit, t => if t == hit.target then pressedPath else None)
+                )
+            }
+          else None
         pointer.delivered(
           event,
           target,

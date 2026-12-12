@@ -151,20 +151,23 @@ final case class ToolbarElement(
   override def debugName: String                          = "toolbar"
   private[dsl] override def layoutOnly: Boolean           = overflow.isEmpty
 
-  /** The hidden controls' indices while the overflow popup is open, else empty. */
-  private def floated: Seq[Int] = overflow.filter(_.open).fold(Seq.empty)(_.hidden.filter(controls.indices.contains))
-
   override def children: Seq[Element] =
     if decorated.nonEmpty then decorated
     else
-      val hidden = floated
-      overflow.filter(_ => hidden.nonEmpty) match
+      overflow.filter(s => s.open && s.hidden.nonEmpty) match
         case Some(state) =>
-          val (inPopup, onStrip) = controls.indices.partition(hidden.contains)
-          onStrip.map(controls) ++ Seq(
-            MenuScrimElement(() => state.close()),
-            ToolbarOverflowElement.of(inPopup.map(controls), () => state.close()),
-          )
+          val hiddenSet  = state.hidden.toSet
+          val inPopup    = Vector.newBuilder[Element]
+          val onStrip    = Vector.newBuilder[Element]
+          controls.iterator.zipWithIndex.foreach { (control, index) =>
+            if hiddenSet.contains(index) then inPopup += control else onStrip += control
+          }
+          val popupItems = inPopup.result()
+          if popupItems.isEmpty then controls
+          else
+            onStrip += MenuScrimElement(() => state.close())
+            onStrip += ToolbarOverflowElement.of(popupItems, () => state.close())
+            onStrip.result()
         case None        => controls
 
   private def strip(items: Seq[Element]): w.Toolbar =
@@ -177,28 +180,39 @@ final case class ToolbarElement(
     )
 
   def widget: Widget =
-    val shown  = children
-    val hidden = floated
+    val shown = children
     overflow match
-      case Some(_) if hidden.nonEmpty && shown.size >= 2 =>
-        val current = strip(shown.dropRight(2))
-        val popup   = ToolbarOverflowElement(hidden.map(controls))
-        (area, buffer) =>
-          current.render(area, buffer)
-          if !area.isEmpty then
-            val marker = area.right - CharWidth.of(OverflowMarker)
-            buffer.setString(marker, area.y, OverflowMarker, props.style.patch(Style.Default.dim), area.right - marker)
-            if !props.inert then
-              val placed = overflowTarget(area, popup.width, popup.height)
-              if !placed.isEmpty then
-                val frame = Popups.frame(area, 1 + popup.height)
-                Popups.float(area, buffer, placed, Seq(shown(shown.size - 2) -> frame), shown.last)
-      case Some(state)                                   =>
-        val current = strip(shown)
-        (area, buffer) =>
-          state.recordHidden(current.hidden(area.width))
-          current.render(area, buffer)
-      case None                                          => strip(shown)
+      case Some(state) =>
+        val openPopup =
+          if shown.size >= 2 then
+            val popupElem = shown.last
+            ToolbarOverflowElement.unwrap(popupElem).map(popup => (popup, popupElem, shown(shown.size - 2)))
+          else None
+        openPopup match
+          case Some((popup, popupElem, scrim)) =>
+            val current = strip(shown.dropRight(2))
+            (area, buffer) =>
+              current.render(area, buffer)
+              if !area.isEmpty then
+                val marker = area.right - CharWidth.of(OverflowMarker)
+                buffer.setString(
+                  marker,
+                  area.y,
+                  OverflowMarker,
+                  props.style.patch(Style.Default.dim),
+                  area.right - marker,
+                )
+                if !props.inert then
+                  val placed = overflowTarget(area, popup.width, popup.height)
+                  if !placed.isEmpty then
+                    val frame = Popups.frame(area, 1 + popup.height)
+                    Popups.float(area, buffer, placed, Seq(scrim -> frame), popupElem)
+          case None                            =>
+            val current = strip(shown)
+            (area, buffer) =>
+              state.recordHidden(current.hidden(area.width))
+              current.render(area, buffer)
+      case None        => strip(shown)
 
   /** Where the popup goes, in screen coordinates: right-aligned under the `»` marker — or above the strip when the
     * frame has less room below than the popup needs and more above — clipped to the frame.
@@ -279,6 +293,14 @@ private[dsl] final case class ToolbarOverflowElement(
     Some((event, _) => event.kind == MouseEventKind.Down)
 
 private[dsl] object ToolbarOverflowElement:
+
+  /** Unwraps any decorator layers around a [[ToolbarOverflowElement]]. */
+  @annotation.tailrec
+  def unwrap(element: Element): Option[ToolbarOverflowElement] =
+    element match
+      case popup: ToolbarOverflowElement => Some(popup)
+      case decorator: DecoratingElement  => unwrap(decorator.inner)
+      case _                             => None
 
   /** The popup over `items`, closed by `close` on the release that ends a click anywhere inside it. */
   def of(items: Seq[Element], close: () => Unit): ToolbarOverflowElement =

@@ -51,10 +51,7 @@ private[tui] object FrameText:
     */
   def row(buffer: Buffer, y: Int): String =
     val text = StringBuilder()
-    var x    = buffer.area.x
-    while x < buffer.area.right do
-      if !buffer.isContinuation(x, y) then text ++= buffer.get(x, y).symbol
-      x += 1
+    appendRow(buffer, y, text)
     text.result()
 
   /** [[row]] with trailing whitespace dropped, in one linear pass: a `\s+$` regex backtracks quadratically over every
@@ -63,20 +60,17 @@ private[tui] object FrameText:
     */
   private def strippedRow(buffer: Buffer, y: Int): String =
     val text = StringBuilder()
-    var keep = 0
-    var x    = buffer.area.x
-    while x < buffer.area.right do
-      if !buffer.isContinuation(x, y) then
-        val symbol = buffer.get(x, y).symbol
-        val start  = text.length
-        text ++= symbol
-        var i      = 0
-        while i < symbol.length do
-          if !isAsciiWhitespace(symbol.charAt(i)) then keep = start + i + 1
-          i += 1
-      x += 1
-    text.setLength(keep)
+    appendRow(buffer, y, text)
+    var end  = text.length
+    while end > 0 && isAsciiWhitespace(text.charAt(end - 1)) do end -= 1
+    text.setLength(end)
     text.result()
+
+  private def appendRow(buffer: Buffer, y: Int, text: StringBuilder): Unit =
+    var x = buffer.area.x
+    while x < buffer.area.right do
+      if !buffer.isContinuation(x, y) then text ++= buffer.get(x, y).symbol
+      x += 1
 
   private def isAsciiWhitespace(c: Char): Boolean =
     c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r'

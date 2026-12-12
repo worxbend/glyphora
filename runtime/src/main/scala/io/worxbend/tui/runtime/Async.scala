@@ -99,18 +99,11 @@ object Async:
   ): Unit =
     val delivery = captureTarget().reserve()
     val errors   = onError.forInvocation(delivery.enqueue)
-    try
-      onWorker {
-        try
-          attempt(work) match
-            case Right(value) => delivery.enqueue(() => onResult(value))
-            case Left(error)  => errors.handle(error)
-        finally delivery.releaseIfUnused()
-      }
-    catch
-      case NonFatal(error) =>
-        delivery.cancel()
-        throw error
+    submitToWorker(delivery) { reserved =>
+      attempt(work) match
+        case Right(value) => reserved.enqueue(() => onResult(value))
+        case Left(error)  => errors.handle(error)
+    }
 
   /** Like [[run]] but delivers `Right(value)` or `Left(throwable)` to `onDone` on the render thread — no ambient error
     * handler needed. The idiomatic way to drive a load into `Signal[Either[Throwable, A]]` (or a loading/error state).
@@ -120,11 +113,17 @@ object Async:
     */
   def runCatching[A](work: => A)(onDone: Either[Throwable, A] => Unit): Unit =
     val delivery = captureTarget().reserve()
+    submitToWorker(delivery) { reserved =>
+      val outcome = attempt(work)
+      reserved.enqueue(() => onDone(outcome))
+    }
+
+  private def submitToWorker(delivery: RenderThread.RenderLoop#Delivery)(
+      body: RenderThread.RenderLoop#Delivery => Unit
+  ): Unit =
     try
       onWorker {
-        try
-          val outcome = attempt(work)
-          delivery.enqueue(() => onDone(outcome))
+        try body(delivery)
         finally delivery.releaseIfUnused()
       }
     catch
@@ -137,7 +136,7 @@ object Async:
     * `RejectedExecutionException` synchronously on owner overload.
     */
   def after(delay: FiniteDuration)(body: => Unit): Cancelable =
-    scheduleCancelable(body, repeat = false)(scheduleOnce(_, delay))
+    scheduleCancelable(body)(scheduleOnce(_, delay), dispatchOnce)
 
   /** The floor for a repeating interval: `scheduleAtFixedRate` rejects a non-positive period. */
   private val MinIntervalMillis: Long = 1L
@@ -151,7 +150,7 @@ object Async:
     * the wake failed stays accepted. A tick that finds its owner closed retires the timer (see the class notes).
     */
   def every(interval: FiniteDuration)(body: => Unit): Cancelable =
-    scheduleCancelable(body, repeat = true)(scheduleRepeating(_, interval))
+    scheduleCancelable(body)(scheduleRepeating(_, interval), dispatchRepeating)
 
   /** Arms `task` once on the shared timer thread, `delay` from now. Shared with [[TaskScope]]. */
   private[runtime] def scheduleOnce(task: Runnable, delay: FiniteDuration): Future[?] =
@@ -164,16 +163,21 @@ object Async:
     val millis = math.max(MinIntervalMillis, interval.toMillis)
     scheduler.scheduleAtFixedRate(task, millis, millis, TimeUnit.MILLISECONDS)
 
-  /** One timer firing's hand-off to the owner: a repeating tick coalesces through `enqueueRepeating`, a one-shot
-    * enqueues once, and a throwing dispatch goes to [[reportDispatchFailure]] rather than ending a periodic task inside
-    * its own future. Shared with [[TaskScope]], whose timers run on the same scheduler.
+  /** One-shot timer firing's hand-off to the owner: enqueues `body` once, and routes a throwing dispatch to
+    * [[reportDispatchFailure]]. Shared with [[TaskScope]], whose timers run on the same scheduler.
     */
-  private[runtime] def dispatchTick(delivery: RenderThread.RenderLoop#Delivery, repeat: Boolean)(
-      body: () => Unit
-  ): Unit =
-    try
-      if repeat then delivery.enqueueRepeating(body)
-      else delivery.enqueue(body)
+  private[runtime] def dispatchOnce(delivery: RenderThread.RenderLoop#Delivery, body: () => Unit): Unit =
+    guardDispatch(delivery.enqueue(body))
+
+  /** Repeating timer firing's hand-off to the owner: coalesces `body` through `enqueueRepeating`, and routes a throwing
+    * dispatch to [[reportDispatchFailure]] rather than ending a periodic task inside its own future. Shared with
+    * [[TaskScope]], whose timers run on the same scheduler.
+    */
+  private[runtime] def dispatchRepeating(delivery: RenderThread.RenderLoop#Delivery, body: () => Unit): Unit =
+    guardDispatch(delivery.enqueueRepeating(body))
+
+  private def guardDispatch(dispatch: => Unit): Unit =
+    try dispatch
     catch case NonFatal(error) => reportDispatchFailure(error)
 
   /** `work`'s value, or its non-fatal failure as a `Left`; a fatal error still propagates. */
@@ -209,7 +213,10 @@ object Async:
     * hold a scheduler entry for the life of the JVM. The future is kept in an `AtomicReference` because the first
     * firing can precede `schedule` returning; a firing that finds it unset leaves the entry for the next one.
     */
-  private def scheduleCancelable(body: => Unit, repeat: Boolean)(schedule: Runnable => Future[?]): Cancelable =
+  private def scheduleCancelable(body: => Unit)(
+      schedule: Runnable => Future[?],
+      dispatch: (RenderThread.RenderLoop#Delivery, () => Unit) => Unit,
+  ): Cancelable =
     val target = captureTarget()
     if target.isClosed then () => ()
     else
@@ -222,7 +229,7 @@ object Async:
         scheduled.set(
           schedule(() =>
             if target.isClosed then retire()
-            else dispatchTick(delivery, repeat)(() => body)
+            else dispatch(delivery, () => body)
           )
         )
         if target.isClosed then retire()

@@ -251,9 +251,11 @@ final case class AutocompleteElement(
   def maxSuggestions(count: Int): AutocompleteElement = copy(maxSuggestions = count)
 
   private def matches: Seq[String] =
-    val query = state.input.value
-    if query.isEmpty then Seq.empty
-    else suggestions.filter(Fuzzy.matcher(query)).take(maxSuggestions)
+    if maxSuggestions <= 0 then Seq.empty
+    else
+      val query = state.input.value
+      if query.isEmpty then Seq.empty
+      else suggestions.iterator.filter(Fuzzy.matcher(query)).take(maxSuggestions).toVector
 
   /** The row the highlight actually lands on: `state.highlighted` survives edits that shorten the match list, so it is
     * clamped here rather than at every place that writes it. Both the rendered highlight and the row Enter accepts go
