@@ -83,24 +83,43 @@ object GridLayout:
     * decides how many row tracks to solve.
     */
   def autoFlow(columns: Int, items: Seq[GridItem]): Seq[GridPlacement] =
-    val width    = math.max(1, columns)
-    val explicit =
-      items.map(item => item.position.map(cell => GridPlacement(cell.row, cell.col, item.rowSpan, item.colSpan)))
-    // Keep occupied rectangles, not one allocation per spanned cell. Searches advance between rectangle edges.
-    val taken    = scala.collection.mutable.ArrayBuffer.from(explicit.flatten)
-    var cursor   = 0L
-    items.zip(explicit).map { (item, slot) =>
-      slot.getOrElse {
-        val cols       = math.min(width, math.max(1, item.colSpan))
-        val rows       = math.max(1, item.rowSpan)
-        val (row, col) = nextSlot(width, rows, cols, cursor, taken)
-        // Coordinates beyond the public Int domain are unpaintable, rather than wrapping into an earlier row.
-        val placement  = GridPlacement(math.min(row, Int.MaxValue.toLong).toInt, col, rows, cols)
-        taken += placement
-        cursor = row * width + col + cols
-        placement
+    val width = math.max(1, columns)
+    // Keep occupied rectangles sorted by column so `nextSlot` can scan them without per-row sorting or filtering.
+    val taken = scala.collection.mutable.ArrayBuffer.empty[GridPlacement]
+    items.foreach { item =>
+      item.position.foreach { cell =>
+        taken += GridPlacement(cell.row, cell.col, item.rowSpan, item.colSpan)
       }
     }
+    if taken.length > 1 then taken.sortInPlaceBy(_.col)
+
+    val placements = Vector.newBuilder[GridPlacement]
+    placements.sizeHint(items)
+    var cursor     = 0L
+    val it         = items.iterator
+    while it.hasNext do
+      val item = it.next()
+      item.position match
+        case Some(cell) =>
+          placements += GridPlacement(cell.row, cell.col, item.rowSpan, item.colSpan)
+        case None       =>
+          val cols       = math.min(width, math.max(1, item.colSpan))
+          val rows       = math.max(1, item.rowSpan)
+          val (row, col) = nextSlot(width, rows, cols, cursor, taken)
+          // Coordinates beyond the public Int domain are unpaintable, rather than wrapping into an earlier row.
+          val placement  = GridPlacement(math.min(row, Int.MaxValue.toLong).toInt, col, rows, cols)
+          insertSortedByCol(taken, placement)
+          cursor = row * width + col + cols
+          placements += placement
+    placements.result()
+
+  private def insertSortedByCol(
+      taken: scala.collection.mutable.ArrayBuffer[GridPlacement],
+      placement: GridPlacement,
+  ): Unit =
+    var idx = taken.length
+    while idx > 0 && taken(idx - 1).col > placement.col do idx -= 1
+    taken.insert(idx, placement)
 
   /** Finds a sparse slot without reserving it. The row stays widened even beyond paintable Int coordinates so the
     * caller advances its cursor from the searched row, not the saturated public placement.
@@ -117,21 +136,32 @@ object GridLayout:
     var found = false
     var col   = 0
     while !found && row <= Int.MaxValue do
-      val blockers                     = taken.filter(p => p.row.toLong < row + rows && p.row.toLong + p.rows > row)
-      def freeColumn(start: Int): Long =
-        var candidate = start.toLong
-        blockers.sortBy(_.col).foreach { p =>
-          if p.col.toLong < candidate + cols && p.col.toLong + p.cols > candidate then candidate = p.col.toLong + p.cols
-        }
-        candidate
-      val candidate                    = freeColumn(from)
+      var candidate       = from.toLong
+      var prefixCandidate = 0L
+      var minEndRow       = Long.MaxValue
+      val rowEnd          = row + rows
+      var i               = 0
+      val len             = taken.length
+      while i < len do
+        val p    = taken(i)
+        val pEnd = p.row.toLong + p.rows
+        if p.row.toLong < rowEnd && pEnd > row then
+          if pEnd < minEndRow then minEndRow = pEnd
+          val pCol   = p.col.toLong
+          val pRight = pCol + p.cols
+          if pCol < candidate + cols && pRight > candidate then candidate = pRight
+          if from > 0 && pCol < prefixCandidate + cols && pRight > prefixCandidate then prefixCandidate = pRight
+        i += 1
+
       if candidate + cols <= width then
         col = candidate.toInt
         found = true
       else
         // A sparse cursor can leave a usable prefix behind; it is available again on the very next row.
-        val next = if from > 0 && freeColumn(0) + cols <= width then row + 1
-        else blockers.map(p => p.row.toLong + p.rows).filter(_ > row).minOption.getOrElse(row + 1)
+        val next =
+          if from > 0 && prefixCandidate + cols <= width then row + 1
+          else if minEndRow < Long.MaxValue then minEndRow
+          else row + 1
         row = next
         from = 0
     (row, col)

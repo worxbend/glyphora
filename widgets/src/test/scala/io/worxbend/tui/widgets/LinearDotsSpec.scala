@@ -35,3 +35,18 @@ final class LinearDotsSpec extends AnyFunSuite:
 
   test("a cell takes the style of its brightest slot"):
     assert(drawn(1.0, 0.25).style == Head)
+
+  test("oversized rects do not overflow slots or throw ArrayIndexOutOfBoundsException"):
+    val verticalBuffer = Buffer(Rect(0, 0, 1, 2))
+    val verticalDots   =
+      LinearDots(Rect(0, 0, 1, 1_073_741_825), LinearAxis.Vertical, CanvasResolution.Braille, "•")
+    assert(verticalDots.slots == 0)
+    verticalDots.render(Array(1.0, 1.0, 1.0, 1.0), verticalBuffer, _ => Head)
+    assert(verticalBuffer.get(0, 0) == Cell.Empty)
+
+    val horizontalBuffer = Buffer(Rect(0, 0, 2, 1))
+    val horizontalDots   =
+      LinearDots(Rect(0, 0, Int.MaxValue, 1), LinearAxis.Horizontal, CanvasResolution.Braille, "•")
+    assert(horizontalDots.slots == 0)
+    horizontalDots.render(Array(1.0, 1.0), horizontalBuffer, _ => Head)
+    assert(horizontalBuffer.get(0, 0) == Cell.Empty)

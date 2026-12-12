@@ -51,8 +51,8 @@ private[terminal] final class PasteProgress:
       if keepsPasteChar(c.toChar) then content.append(c.toChar)
     tail.append(c.toChar)
     if tail.length > PasteEnd.length then tail.deleteCharAt(0)
-    if isTerminator(tail) then
-      if !delivered then trimTerminator(content, read)
+    if isTerminator() then
+      if !delivered then trimTerminator()
       true
     else false
 
@@ -69,19 +69,19 @@ private[terminal] final class PasteProgress:
 
   /** Drops whatever part of the paste terminator was appended to `content`.
     *
-    * `charsRead` counts everything consumed from the wire, the terminator included, while `content` holds only what
-    * fitted under [[PasteLimit]] — so the terminator's own characters are in `content` exactly when the payload stayed
-    * under the cap, and only that many of them are trimmed off the end.
+    * `read` counts everything consumed from the wire, the terminator included, while `content` holds only what fitted
+    * under [[PasteLimit]] — so the terminator's own characters are in `content` exactly when the payload stayed under
+    * the cap, and only that many of them are trimmed off the end.
     */
-  private def trimTerminator(content: StringBuilder, charsRead: Int): Unit =
-    val payloadChars        = charsRead - PasteEnd.length
+  private def trimTerminator(): Unit =
+    val payloadChars        = read - PasteEnd.length
     val terminatorCharsKept = math.max(0, content.length - payloadChars)
     content.setLength(content.length - terminatorCharsKept)
 
   /** Whether the rolling tail *is* the paste terminator. Compared character by character so that a payload the size of
     * a file costs no allocation per byte.
     */
-  private def isTerminator(tail: StringBuilder): Boolean =
+  private def isTerminator(): Boolean =
     tail.length == PasteEnd.length && {
       var offset = 0
       var same   = true
@@ -102,4 +102,4 @@ private[terminal] object PasteProgress:
   /** How many paste characters one batch may consume before yielding, without abandoning resynchronization. A wake
     * preserves the unfinished batch's budget, so repeated wakes cannot postpone its boundary indefinitely.
     */
-  private[terminal] val PasteDrainLimit: Int = PasteLimit * 16
+  private val PasteDrainLimit: Int = PasteLimit * 16

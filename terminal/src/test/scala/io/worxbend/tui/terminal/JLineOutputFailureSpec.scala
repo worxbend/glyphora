@@ -221,3 +221,18 @@ final class JLineOutputFailureSpec extends AnyFunSuite:
       assert(backend.setPointerShape(PointerShape.Text).isLeft)
       assert(backend.pointerShape == PointerShape.Default)
     finally terminal.close()
+
+  test("appendLines failure below PrintWriter still requests a full redraw"):
+    val device   = Device()
+    val terminal =
+      LineDisciplineTerminal("append-device-failure", "xterm-256color", device, UTF_8, Terminal.SignalHandler.SIG_IGN)
+    val backend  = JLine3Backend.wrapping(terminal, ColorDepth.TrueColor)
+    val buffer   = Buffer(Rect(0, 0, 2, 1))
+    buffer.setString(0, 0, "ok", Style.Default)
+    try
+      assert(backend.draw(buffer).isRight)
+      assert(!backend.redrawOwed)
+      device.failing = true
+      assert(backend.appendLines(1).isLeft)
+      assert(backend.redrawOwed)
+    finally terminal.close()

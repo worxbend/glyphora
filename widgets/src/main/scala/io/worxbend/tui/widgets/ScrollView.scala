@@ -54,11 +54,15 @@ final class ScrollViewState extends VersionedState:
     * `scrollView` calls it for the focused child and for elements marked `.ensureVisible`.
     */
   def reveal(top: Int, height: Int): Unit =
-    val bottom   = top + math.max(0, height)
-    val overlaps = top < offset + lastViewportHeight && bottom > offset
+    val bottom    = top.toLong + math.max(0, height).toLong
+    val windowEnd = offset.toLong + lastViewportHeight.toLong
+    val overlaps  = top.toLong < windowEnd && bottom > offset.toLong
     if height > lastViewportHeight && overlaps then ()
     else if top < offset then scrollTo(top)
-    else if bottom > offset + lastViewportHeight then scrollTo(math.min(top, bottom - lastViewportHeight))
+    else if bottom > windowEnd then
+      val target =
+        math.max(Int.MinValue.toLong, math.min(Int.MaxValue.toLong, math.min(top.toLong, bottom - lastViewportHeight)))
+      scrollTo(target.toInt)
 
   /** The identity of the last visibility request the DSL's `scrollView` acted on, so a request that persists across
     * frames scrolls once rather than pinning the view; `None` once no request is present. Written only by the DSL.
@@ -151,14 +155,15 @@ final case class ScrollView(
         if state.offset != 0 then state.offset = 0
         search.foreach(_.record(Vector.empty, 0))
       else
+        state.lastViewportHeight = area.height
+        state.lastContentHeight = contentHeight
+        val clamped        = math.max(0, math.min(state.offset, contentHeight - area.height))
+        if clamped != state.offset then state.offset = clamped
         val overflows      = contentHeight > area.height
         val scrollbarWidth = if showScrollbar && overflows then 1 else 0
         val contentWidth   = area.width - scrollbarWidth
-        if contentWidth > 0 then
-          state.lastViewportHeight = area.height
-          state.lastContentHeight = contentHeight
-          val clamped   = math.max(0, math.min(state.offset, contentHeight - area.height))
-          if clamped != state.offset then state.offset = clamped
+        if contentWidth <= 0 then search.foreach(_.record(Vector.empty, 0))
+        else
           val document  = Rect(0, 0, contentWidth, contentHeight)
           val offscreen = search.filter(_.isActive) match
             case Some(active) => searchedOffscreen(active, state, area, contentWidth, document)

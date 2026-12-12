@@ -4,7 +4,7 @@ package io.worxbend.tui.runtime
   * whoever owns the scope learns what was read and can subscribe to changes. Reads that should not subscribe anything
   * use `peek` instead — or [[ReactiveScope.untracked]] when an API demands a scope.
   */
-trait ReactiveScope:
+sealed trait ReactiveScope:
   private[runtime] def track(dependency: Subscribable): Unit
 
 /** A tracking scope for a repeatedly re-evaluated computation (an app's `view`): reads subscribe `onInvalidate`, and
@@ -76,13 +76,17 @@ object ReactiveScope:
       def markStale(): Unit                                              =
         ownership.check()
         onInvalidate()
-    dependency => dependency.subscribe(subscriber)
+    apply(_.subscribe(subscriber))
 
   /** Reads through this scope subscribe nothing — equivalent to `peek`, for tests and non-reactive contexts. */
-  val untracked: ReactiveScope = _ => ()
+  val untracked: ReactiveScope = apply(_ => ())
 
   /** An [[onInvalidation]] scope that also prunes subscriptions not renewed each generation — the right scope for a
     * render loop's repeatedly evaluated view.
     */
   def generational(onInvalidate: () => Unit): GenerationalScope =
     GenerationalScope(onInvalidate)
+
+  private[runtime] def apply(onTrack: Subscribable => Unit): ReactiveScope =
+    new ReactiveScope:
+      private[runtime] def track(dependency: Subscribable): Unit = onTrack(dependency)

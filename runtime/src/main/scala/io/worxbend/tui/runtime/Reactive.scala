@@ -209,9 +209,10 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
           "directly or through a cycle of other Computed values"
       )
     renewed.clear()
-    val recomputeScope: ReactiveScope = dependency =>
+    val recomputeScope: ReactiveScope = ReactiveScope { dependency =>
       dependency.subscribe(this)
       val _ = renewed.add(dependency)
+    }
     val epochBefore                   = dirtyEpoch
     recomputing = true
     val value                         =

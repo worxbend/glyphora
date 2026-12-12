@@ -115,84 +115,163 @@ final case class Block(
 
   def render(outer: Rect, buffer: Buffer): Unit =
     if !outer.isEmpty then
-      val area    = frame(outer)
+      val area              = frame(outer)
       // painted first, so the frame, the fill and the titles all win wherever they meet the band
       if area != outer then shadow.foreach(_.render(area, outer, buffer))
       // `mapStyle` with `patch`, not `setStyle`: the panel background has to layer *onto* whatever is already there,
       // keeping each cell's foreground colour and modifiers. `setStyle` would replace them outright.
       if style != Style.Default then buffer.mapStyle(area)(_.patch(style))
-      val glyphs  = borderSet.getOrElse(BorderGlyphs.of(borderType))
-      val top     = area.y
-      val bottom  = area.bottom - 1
-      val left    = area.x
-      val right   = area.right - 1
+      val glyphs            = borderSet.getOrElse(BorderGlyphs.of(borderType))
+      val top               = area.y
+      val bottom            = area.bottom - 1
+      val left              = area.x
+      val right             = area.right - 1
       // a corner needs both of its sides and a cell of its own to live in; where one is drawn, the edges leave that
       // cell to it, so no cell of the frame is written twice and `mergeBorders` sees only what was there before
-      val corners = area.width > 1 && area.height > 1
-      if borders.hasAny(Borders.Left) then verticalEdge(buffer, area, left, glyphs.verticalLeft, corners)
+      val corners           = area.width > 1 && area.height > 1
+      val resolvedEdgeStyle = if borderStyle == Style.Default then style else style.patch(borderStyle)
+      if borders.hasAny(Borders.Left) then
+        verticalEdge(buffer, area, left, glyphs.verticalLeft, corners, resolvedEdgeStyle)
       if borders.hasAny(Borders.Right) && area.width > 1 then
-        verticalEdge(buffer, area, right, glyphs.verticalRight, corners)
-      if borders.hasAny(Borders.Top) then horizontalEdge(buffer, area, top, glyphs.horizontalTop, corners)
+        verticalEdge(buffer, area, right, glyphs.verticalRight, corners, resolvedEdgeStyle)
+      if borders.hasAny(Borders.Top) then
+        horizontalEdge(buffer, area, top, glyphs.horizontalTop, corners, resolvedEdgeStyle)
       if borders.hasAny(Borders.Bottom) && area.height > 1 then
-        horizontalEdge(buffer, area, bottom, glyphs.horizontalBottom, corners)
+        horizontalEdge(buffer, area, bottom, glyphs.horizontalBottom, corners, resolvedEdgeStyle)
       if corners then
-        corner(buffer, left, top, glyphs.topLeft, Borders.Top, Borders.Left)
-        corner(buffer, right, top, glyphs.topRight, Borders.Top, Borders.Right)
-        corner(buffer, left, bottom, glyphs.bottomLeft, Borders.Bottom, Borders.Left)
-        corner(buffer, right, bottom, glyphs.bottomRight, Borders.Bottom, Borders.Right)
-      if titles.nonEmpty then renderTitles(buffer, area)
+        corner(buffer, left, top, glyphs.topLeft, Borders.Top, Borders.Left, resolvedEdgeStyle)
+        corner(buffer, right, top, glyphs.topRight, Borders.Top, Borders.Right, resolvedEdgeStyle)
+        corner(buffer, left, bottom, glyphs.bottomLeft, Borders.Bottom, Borders.Left, resolvedEdgeStyle)
+        corner(buffer, right, bottom, glyphs.bottomRight, Borders.Bottom, Borders.Right, resolvedEdgeStyle)
+      if titles.nonEmpty then
+        val resolvedCaptionStyle =
+          if titleStyle == Style.Default then resolvedEdgeStyle else resolvedEdgeStyle.patch(titleStyle)
+        renderTitles(buffer, area, resolvedCaptionStyle)
 
   /** One horizontal run, minus the two cells the corners own when there are corners. */
-  private def horizontalEdge(buffer: Buffer, area: Rect, y: Int, glyph: String, corners: Boolean): Unit =
+  private def horizontalEdge(
+      buffer: Buffer,
+      area: Rect,
+      y: Int,
+      glyph: String,
+      corners: Boolean,
+      resolvedEdgeStyle: Style,
+  ): Unit =
     val from = if corners && borders.hasAny(Borders.Left) then area.x + 1 else area.x
     val to   = if corners && borders.hasAny(Borders.Right) then area.right - 1 else area.right
     var x    = from
-    while x < to do
-      put(buffer, x, y, glyph)
-      x += 1
+    if mergeBorders == MergeStrategy.Replace then
+      val cell = Cell(glyph, resolvedEdgeStyle)
+      while x < to do
+        buffer.set(x, y, cell)
+        x += 1
+    else
+      while x < to do
+        putMerged(buffer, x, y, glyph, resolvedEdgeStyle)
+        x += 1
 
   /** One vertical run, minus the two cells the corners own when there are corners. */
-  private def verticalEdge(buffer: Buffer, area: Rect, x: Int, glyph: String, corners: Boolean): Unit =
+  private def verticalEdge(
+      buffer: Buffer,
+      area: Rect,
+      x: Int,
+      glyph: String,
+      corners: Boolean,
+      resolvedEdgeStyle: Style,
+  ): Unit =
     val from = if corners && borders.hasAny(Borders.Top) then area.y + 1 else area.y
     val to   = if corners && borders.hasAny(Borders.Bottom) then area.bottom - 1 else area.bottom
     var y    = from
-    while y < to do
-      put(buffer, x, y, glyph)
-      y += 1
+    if mergeBorders == MergeStrategy.Replace then
+      val cell = Cell(glyph, resolvedEdgeStyle)
+      while y < to do
+        buffer.set(x, y, cell)
+        y += 1
+    else
+      while y < to do
+        putMerged(buffer, x, y, glyph, resolvedEdgeStyle)
+        y += 1
 
-  private def corner(buffer: Buffer, x: Int, y: Int, glyph: String, first: Borders, second: Borders): Unit =
-    if borders.hasAny(first) && borders.hasAny(second) then put(buffer, x, y, glyph)
+  private def corner(
+      buffer: Buffer,
+      x: Int,
+      y: Int,
+      glyph: String,
+      first: Borders,
+      second: Borders,
+      resolvedEdgeStyle: Style,
+  ): Unit =
+    if borders.hasAny(first) && borders.hasAny(second) then
+      if mergeBorders == MergeStrategy.Replace then buffer.set(x, y, Cell(glyph, resolvedEdgeStyle))
+      else putMerged(buffer, x, y, glyph, resolvedEdgeStyle)
 
   /** Writes one border glyph, joining it to whatever box-drawing glyph is already there when asked to.
     *
-    * Under the default [[MergeStrategy.Replace]] this is a plain `buffer.set` and costs nothing extra; under `Exact` or
-    * `Fuzzy` the cell underneath is read first and the two glyphs are combined, which is what turns the seam between
-    * two touching panels into `┬`/`┴` instead of a doubled corner. Titles do not come through here — they are drawn by
-    * `LineRenderer` afterwards and must overwrite the border they sit on.
+    * Under `Exact` or `Fuzzy` the cell underneath is read first and the two glyphs are combined, which is what turns
+    * the seam between two touching panels into `┬`/`┴` instead of a doubled corner. Titles do not come through here —
+    * they are drawn by `LineRenderer` afterwards and must overwrite the border they sit on.
     */
-  private def put(buffer: Buffer, x: Int, y: Int, glyph: String): Unit =
-    val resolved =
-      if mergeBorders == MergeStrategy.Replace then glyph
-      else BorderMerge.merge(buffer.get(x, y).symbol, glyph, mergeBorders)
-    buffer.set(x, y, Cell(resolved, edgeStyle))
+  private def putMerged(buffer: Buffer, x: Int, y: Int, glyph: String, resolvedEdgeStyle: Style): Unit =
+    val resolved = BorderMerge.merge(buffer.get(x, y).symbol, glyph, mergeBorders)
+    buffer.set(x, y, Cell(resolved, resolvedEdgeStyle))
 
   /** Draws every title into its border.
     *
-    * The iteration is over the fixed `(position, alignment)` grid rather than over a `groupBy` of the titles, because a
-    * `Map`'s iteration order is unspecified: two titles that overlap on a narrow block would then paint in a different
-    * order from one run to the next, and a golden-frame test would flap. Six passes over a short `Seq` costs nothing.
+    * Groups are painted in the fixed `(position, alignment)` slot order rather than a `Map`'s unspecified iteration
+    * order, so overlapping titles on a narrow block always paint deterministically.
     */
-  private def renderTitles(buffer: Buffer, area: Rect): Unit =
+  private def renderTitles(buffer: Buffer, area: Rect, resolvedCaptionStyle: Style): Unit =
     val insetLeft  = if borders.hasAny(Borders.Left) then 1 else 0
     val insetRight = if borders.hasAny(Borders.Right) then 1 else 0
     val available  = area.width - insetLeft - insetRight
     if available > 0 then
-      for
-        position  <- TitlePosition.values
-        alignment <- Alignment.values
-      do
-        val group = titles.filter(title => title.position == position && title.alignment == alignment)
-        if group.nonEmpty then renderTitleGroup(buffer, area, position, alignment, group, insetLeft, available)
+      if titles.sizeIs == 1 then
+        val title = titles.head
+        renderTitleLine(
+          buffer,
+          area,
+          title.position,
+          title.alignment,
+          title.line,
+          insetLeft,
+          available,
+          resolvedCaptionStyle,
+        )
+      else
+        val buckets = Array.fill(6)(List.empty[BlockTitle])
+        val iter    = titles.iterator
+        while iter.hasNext do
+          val title = iter.next()
+          val slot  = Block.slotIndex(title.position, title.alignment)
+          buckets(slot) = title :: buckets(slot)
+        var slot    = 0
+        while slot < 6 do
+          val group = buckets(slot)
+          if group.nonEmpty then
+            val (position, alignment) = Block.TitleSlots(slot)
+            if group.tail.isEmpty then
+              renderTitleLine(
+                buffer,
+                area,
+                position,
+                alignment,
+                group.head.line,
+                insetLeft,
+                available,
+                resolvedCaptionStyle,
+              )
+            else
+              renderTitleGroup(
+                buffer,
+                area,
+                position,
+                alignment,
+                group.reverse,
+                insetLeft,
+                available,
+                resolvedCaptionStyle,
+              )
+          slot += 1
 
   /** Writes one `(position, alignment)` group as a single space-separated run on its border. */
   private def renderTitleGroup(
@@ -200,41 +279,64 @@ final case class Block(
       area: Rect,
       position: TitlePosition,
       alignment: Alignment,
-      group: Seq[BlockTitle],
+      group: List[BlockTitle],
       insetLeft: Int,
       available: Int,
+      resolvedCaptionStyle: Style,
   ): Unit =
-    // Each title keeps its own base style: the group is drawn as one row, so the row cannot carry per-title styles in
-    // `Line.style`. Folding a title's base style into its spans with `Span.under` puts it exactly where the cascade
-    // wants it — under each span's own style, over whatever the block's caption style says — instead of dropping it.
-    val spansOf = (title: BlockTitle) => title.line.under(title.line.style).spans
-    val line    = Line(group.map(spansOf).reduce((left, right) => left ++ Seq(Span.raw(" ")) ++ right))
-    val y       = position match
+    val builder = Seq.newBuilder[Span]
+    var first   = true
+    var rest    = group
+    while rest.nonEmpty do
+      val title = rest.head
+      if !first then builder += Block.SpaceSpan
+      first = false
+      // Each title keeps its own base style: the group is drawn as one row, so the row cannot carry per-title styles in
+      // `Line.style`. Folding a non-default base style into its spans puts it exactly where the cascade wants it —
+      // under each span's own style, over whatever the block's caption style says — instead of dropping it.
+      val spans =
+        if title.line.style == Style.Default then title.line.spans
+        else title.line.under(title.line.style).spans
+      builder ++= spans
+      rest = rest.tail
+    renderTitleLine(
+      buffer,
+      area,
+      position,
+      alignment,
+      Line(builder.result()),
+      insetLeft,
+      available,
+      resolvedCaptionStyle,
+    )
+
+  private def renderTitleLine(
+      buffer: Buffer,
+      area: Rect,
+      position: TitlePosition,
+      alignment: Alignment,
+      line: Line,
+      insetLeft: Int,
+      available: Int,
+      resolvedCaptionStyle: Style,
+  ): Unit =
+    val y         = position match
       case TitlePosition.Top    => area.y
       case TitlePosition.Bottom => area.bottom - 1
-    val width   = math.min(line.width, available)
-    val startX  = alignment.originAt(area.x + insetLeft, available, width)
-    val _       = LineRenderer.render(buffer, startX, y, line, available - (startX - area.x - insetLeft), captionStyle)
-
-  /** The style the border glyphs and titles are drawn in: the whole-area [[style]] with [[borderStyle]] layered on top.
-    *
-    * Layering rather than replacing is what keeps a panel's background continuous. If the border were drawn in
-    * `borderStyle` alone, a block given a blue background and a bold border would paint the frame with no background at
-    * all and leave a one-cell hole around the panel; with the layering, `borderStyle` only has to say what is
-    * *different* about the border.
-    */
-  private def edgeStyle: Style = style.patch(borderStyle)
-
-  /** The style the titles are drawn in: the border's own style with [[titleStyle]] layered on top.
-    *
-    * Titles start from the border style rather than from the block's fill because a title is written *into* the border
-    * row and has to sit on the same background as the frame around it. `titleStyle` then says only what is different
-    * about the caption — bold for a panel name, dim for a status — without having to restate the colours of the frame,
-    * and a block that leaves it at `Style.Default` draws its titles exactly as it did before the field existed. A
-    * [[io.worxbend.tui.core.Span]] inside the title line still layers over this, so one word of a caption can be
-    * coloured without touching the rest.
-    */
-  private def captionStyle: Style = edgeStyle.patch(titleStyle)
+    val lineWidth = line.width
+    val width     = math.min(lineWidth, available)
+    val startX    = alignment.originAt(area.x + insetLeft, available, width)
+    val _         = LineRenderer.render(
+      buffer,
+      startX,
+      y,
+      line,
+      available - (startX - area.x - insetLeft),
+      resolvedCaptionStyle,
+      Alignment.Left,
+      0,
+      lineWidth,
+    )
 
   private def borderWidth(side: Borders): Int =
     if borders.hasAny(side) then 1 else 0
@@ -251,3 +353,25 @@ final case class Block(
     if borders.hasAny(side) then 1
     else if titles.exists(_.position == position) then 1
     else 0
+
+object Block:
+  private val SpaceSpan: Span = Span.raw(" ")
+
+  private val TitleSlots: Array[(TitlePosition, Alignment)] = Array(
+    (TitlePosition.Top, Alignment.Left),
+    (TitlePosition.Top, Alignment.Center),
+    (TitlePosition.Top, Alignment.Right),
+    (TitlePosition.Bottom, Alignment.Left),
+    (TitlePosition.Bottom, Alignment.Center),
+    (TitlePosition.Bottom, Alignment.Right),
+  )
+
+  private def slotIndex(position: TitlePosition, alignment: Alignment): Int =
+    val pos   = position match
+      case TitlePosition.Top    => 0
+      case TitlePosition.Bottom => 3
+    val align = alignment match
+      case Alignment.Left   => 0
+      case Alignment.Center => 1
+      case Alignment.Right  => 2
+    pos + align

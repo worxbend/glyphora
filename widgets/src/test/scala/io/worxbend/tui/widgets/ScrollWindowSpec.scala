@@ -59,3 +59,15 @@ final class ScrollWindowSpec extends AnyFunSuite:
   test("an empty viewport or empty content answers zero"):
     assert(ScrollWindow.offsetFor(offset = 5, selected = Some(2), total = 0, viewportHeight = 5) == 0)
     assert(ScrollWindow.offsetFor(offset = 5, selected = Some(2), total = 20, viewportHeight = 0) == 2)
+
+  test("extreme selection indices and item heights do not overflow Int bounds"):
+    assert(ScrollWindow.offsetFor(offset = 0, selected = Some(Int.MinValue), total = 20, viewportHeight = 5) == 0)
+    assert(
+      ScrollWindow.offsetFor(offset = 10, selected = Some(Int.MinValue), total = 20, viewportHeight = 5, padding = 2) ==
+        0
+    )
+    assert(
+      ScrollWindow.offsetFor(offset = 0, selected = Some(Int.MaxValue), total = 20, viewportHeight = 5, padding = 2) ==
+        15
+    )
+    assert(ScrollWindow.offsetForItems(offset = 0, selected = Some(1), heights = Seq(Int.MaxValue, 1), 5) == 1)

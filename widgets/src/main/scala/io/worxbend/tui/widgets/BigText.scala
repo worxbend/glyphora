@@ -19,23 +19,27 @@ final case class BigText(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      var x     = area.x
-      var index = 0
-      while index < content.length && x < area.right do
+      var x: Long = area.x.toLong
+      var index   = 0
+      while index < content.length && x < area.right.toLong do
         val codePoint = content.codePointAt(index)
         index += Character.charCount(codePoint)
-        val glyph     = BigText.glyphFor(codePoint)
-        if x + BigText.GlyphWidth <= area.right then drawGlyph(buffer, area, x, glyph)
-        x += BigText.GlyphWidth + 1
+        if x + BigText.GlyphWidth <= area.right.toLong then
+          drawGlyph(buffer, area, x.toInt, BigText.glyphFor(codePoint))
+        x += BigText.GlyphWidth + 1L
 
   /** Paints one glyph's `#` pixels at column `x`, clipped to the area's rows. */
   private def drawGlyph(buffer: Buffer, area: Rect, x: Int, glyph: Vector[String]): Unit =
-    glyph.zipWithIndex.foreach { (row, dy) =>
-      if dy < area.height then
-        row.zipWithIndex.foreach { (bit, dx) =>
-          if bit == '#' then buffer.set(x + dx, area.y + dy, pixelCell)
-        }
-    }
+    val rows = math.min(glyph.length, area.height)
+    var dy   = 0
+    while dy < rows do
+      val row  = glyph(dy)
+      val cols = row.length
+      var dx   = 0
+      while dx < cols do
+        if row.charAt(dx) == '#' then buffer.set(x + dx, area.y + dy, pixelCell)
+        dx += 1
+      dy += 1
 
   /** The cells this banner occupies when rendered: one glyph box per character with a blank column between them. The
     * height it is given makes no difference — a glyph is always [[BigText.GlyphHeight]] rows, clipped if there is less

@@ -46,6 +46,21 @@ final class GridLayoutSpec extends AnyFunSuite:
     val placed = GridLayout.autoFlow(4, Seq(GridItem.at(0, 2, 10, 2), GridItem.auto, GridItem.span(1, 2)))
     assert(placed == Seq(GridPlacement(0, 2, 10, 2), GridPlacement(0, 0), GridPlacement(1, 0, 1, 2)))
 
+  test("auto-flow handles out-of-order explicit columns and interleaved flowed items"):
+    val placed = GridLayout.autoFlow(
+      4,
+      Seq(GridItem.at(0, 3), GridItem.at(0, 1), GridItem.auto, GridItem.auto, GridItem.auto),
+    )
+    assert(
+      placed == Seq(
+        GridPlacement(0, 3),
+        GridPlacement(0, 1),
+        GridPlacement(0, 0),
+        GridPlacement(0, 2),
+        GridPlacement(1, 0),
+      )
+    )
+
   test("widened occupied row ends saturate public coordinates without wrapping the cursor"):
     val placed = GridLayout.autoFlow(
       2,
@@ -81,3 +96,11 @@ final class GridLayoutSpec extends AnyFunSuite:
     assert(GridAreas.parse("a a", "b").isLeft)
     assert(GridAreas.parse("a a", "a b").isLeft)
     assert(GridAreas.parse("a b a").isLeft)
+
+  test("non-rectangular error reporting uses deterministic row-major first-seen order even with 5+ areas"):
+    assert(
+      GridAreas.parse("a b c d e", "b a c d e") == Left("grid area 'a' is not a rectangle")
+    )
+    assert(
+      GridAreas.parse("e d c b a", "d e c b a") == Left("grid area 'e' is not a rectangle")
+    )

@@ -96,7 +96,9 @@ private[widgets] object Selection:
     if count <= 0 then None
     else
       val start = current.getOrElse(0)
-      (1 to count).iterator.map(step => math.floorMod(start + delta * step, count)).find(isSelectable)
+      (1 to count).iterator
+        .map(step => java.lang.Math.floorMod(start.toLong + delta.toLong * step, count))
+        .find(isSelectable)
 
   /** `current` moved by `delta` places within `items`, addressed by value rather than by index.
     *

@@ -59,17 +59,23 @@ private[widgets] object BlockLadder:
     val height  = bottom - top + 1
     var eighths = eighthsOf(value, ceiling, height)
     var y       = bottom
-    while y >= top && eighths > 0 do
-      val levelIndex = math.min(eighths, 8)
-      paintRow(buffer, x, columns, y, set.eighths(levelIndex - 1), style)
-      eighths -= levelIndex
-      y -= 1
-    set.empty.foreach { glyph =>
-      // whatever is left of the column above the fill: from where the loop above stopped up to the chart's top row
-      while y >= top do
-        paintRow(buffer, x, columns, y, glyph, style)
+    if y >= top && eighths >= 8 then
+      val fullCell = Cell(set.eighths(7), style)
+      while y >= top && eighths >= 8 do
+        paintRowCell(buffer, x, columns, y, fullCell)
+        eighths -= 8
         y -= 1
-    }
+    if y >= top && eighths > 0 then
+      paintRowCell(buffer, x, columns, y, Cell(set.eighths(eighths - 1), style))
+      y -= 1
+    set.empty match
+      case Some(glyph) if y >= top =>
+        val emptyCell = Cell(glyph, style)
+        // whatever is left of the column above the fill: from where the loop above stopped up to the chart's top row
+        while y >= top do
+          paintRowCell(buffer, x, columns, y, emptyCell)
+          y -= 1
+      case _                       => ()
 
   /** How many whole cells of an `extent`-cell track a bar covers, partial leading cell included.
     *
@@ -112,20 +118,25 @@ private[widgets] object BlockLadder:
       set: BarSet = BarSet.Eighths,
   ): Unit =
     val width   = right - left + 1
-    val ladder  = sideways(set.eighths)
     var eighths = eighthsOf(value, ceiling, width)
     var x       = left
-    while x <= right && eighths > 0 do
-      val levelIndex = math.min(eighths, 8)
-      paintColumn(buffer, x, rows, y, ladder(levelIndex - 1), style)
-      eighths -= levelIndex
-      x += 1
-    set.empty.foreach { glyph =>
-      // whatever is left of the track past the fill: from where the loop above stopped up to the bar's last column
-      while x <= right do
-        paintColumn(buffer, x, rows, y, glyph, style)
+    if x <= right && eighths >= 8 then
+      val fullCell = Cell(sidewaysGlyph(set.eighths, 7), style)
+      while x <= right && eighths >= 8 do
+        paintColumnCell(buffer, x, rows, y, fullCell)
+        eighths -= 8
         x += 1
-    }
+    if x <= right && eighths > 0 then
+      paintColumnCell(buffer, x, rows, y, Cell(sidewaysGlyph(set.eighths, eighths - 1), style))
+      x += 1
+    set.empty match
+      case Some(glyph) if x <= right =>
+        val emptyCell = Cell(glyph, style)
+        // whatever is left of the track past the fill: from where the loop above stopped up to the bar's last column
+        while x <= right do
+          paintColumnCell(buffer, x, rows, y, emptyCell)
+          x += 1
+      case _                         => ()
 
   /** The fill of an `extent`-cell track, in eighths of a cell: `value` clamped onto `0..ceiling`, scaled, and rounded
     * to the nearest eighth.
@@ -147,25 +158,28 @@ private[widgets] object BlockLadder:
     * straight through; that is why the substitution is a lookup rather than a second ladder on the set, which would
     * make every caller define a sideways spelling of a glyph that does not have one.
     */
-  private def sideways(eighths: Vector[String]): Vector[String] =
-    eighths.map(glyph => Sideways.getOrElse(glyph, glyph))
+  private def sidewaysGlyph(eighths: Vector[String], index: Int): String =
+    if eighths eq Eighths then LeftEighths(index)
+    else
+      val glyph = eighths(index)
+      Sideways.getOrElse(glyph, glyph)
 
   private val Sideways: Map[String, String] = Eighths.zip(LeftEighths).toMap
 
-  /** Writes one glyph down the `rows` cells a bar occupies in column `x`. A thick bar is a thin bar repeated downwards,
+  /** Writes one cell down the `rows` cells a bar occupies in column `x`. A thick bar is a thin bar repeated downwards,
     * so there is one loop for it rather than a second algorithm.
     */
-  private def paintColumn(buffer: Buffer, x: Int, rows: Int, y: Int, glyph: String, style: Style): Unit =
+  private def paintColumnCell(buffer: Buffer, x: Int, rows: Int, y: Int, cell: Cell): Unit =
     var row = 0
     while row < rows do
-      buffer.set(x, y + row, Cell(glyph, style))
+      buffer.set(x, y + row, cell)
       row += 1
 
-  /** Writes one glyph across the `columns` cells a bar occupies on row `y`. A wide bar is a thin bar repeated sideways,
+  /** Writes one cell across the `columns` cells a bar occupies on row `y`. A wide bar is a thin bar repeated sideways,
     * so there is one loop for it rather than a second algorithm.
     */
-  private def paintRow(buffer: Buffer, x: Int, columns: Int, y: Int, glyph: String, style: Style): Unit =
+  private def paintRowCell(buffer: Buffer, x: Int, columns: Int, y: Int, cell: Cell): Unit =
     var column = 0
     while column < columns do
-      buffer.set(x + column, y, Cell(glyph, style))
+      buffer.set(x + column, y, cell)
       column += 1

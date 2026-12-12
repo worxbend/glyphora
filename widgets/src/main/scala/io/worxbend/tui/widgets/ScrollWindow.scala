@@ -26,23 +26,23 @@ private[widgets] object ScrollWindow:
     * to reveal — the selection does reach the edge row rather than the list scrolling past its own contents.
     */
   def offsetFor(offset: Int, selected: Option[Int], total: Int, viewportHeight: Int, padding: Int = 0): Int =
-    val maxOffset = math.max(0, total - viewportHeight)
-    val clamped   = math.max(0, math.min(offset, maxOffset))
+    val maxOffset = math.max(0L, math.min(Int.MaxValue.toLong, total.toLong - viewportHeight.toLong))
+    val clamped   = math.max(0L, math.min(offset.toLong, maxOffset))
     selected match
-      case None        => clamped
+      case None        => clamped.toInt
       case Some(index) =>
-        val pad     = math.max(0, math.min(padding, (viewportHeight - 1) / 2))
+        val pad     = math.max(0L, math.min(padding.toLong, (viewportHeight.toLong - 1L) / 2L))
         // the highest offset that still leaves `pad` rows of content visible above the selection, and the lowest that
         // leaves `pad` rows visible below it. With `pad == 0` these are exactly the old two branches.
-        val highest = math.max(0, index - pad)
-        val lowest  = math.max(0, index + pad - viewportHeight + 1)
+        val highest = math.max(0L, index.toLong - pad)
+        val lowest  = math.max(0L, index.toLong + pad - viewportHeight.toLong + 1L)
         val nudged  =
           if clamped > highest then highest
           else if clamped < lowest then lowest
           else clamped
         // the selection is caller-owned, so clamp rather than trust it: an index outside the content must never become
         // an offset outside the content, because callers index their content with the result directly.
-        math.max(0, math.min(nudged, maxOffset))
+        math.max(0L, math.min(nudged, maxOffset)).toInt
 
   /** The offset to render at when the items are not all the same height — [[offsetFor]]'s counterpart for a list whose
     * rows come in blocks, such as a [[ListView]] carrying multi-line items.
@@ -79,7 +79,7 @@ private[widgets] object ScrollWindow:
       // every item away and paint a blank area over content the reader can still be shown the top of.
       val maxOffset             =
         var index = count
-        var taken = 0
+        var taken = 0L
         while index > 0 && taken + rows(index - 1) <= viewportHeight do
           taken += rows(index - 1)
           index -= 1
@@ -95,7 +95,7 @@ private[widgets] object ScrollWindow:
             // from the selection — never further than a viewport — and never below the selection itself, so an item
             // taller than the viewport shows its top. The window advances to it only when it sits below `clamped`.
             var start = target
-            var span  = rows(target)
+            var span  = rows(target).toLong
             while start > clamped && span + rows(start - 1) <= viewportHeight do
               start -= 1
               span += rows(start)

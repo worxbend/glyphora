@@ -197,7 +197,7 @@ final case class ListView(
     * the cost its own `iterator.drop` carries.
     */
   private def window(offset: Int, count: Int, limit: Int): Vector[(String | Line | Text, Int)] =
-    val end = math.min(count, offset + limit)
+    val end = math.min(count.toLong, offset.toLong + math.max(0, limit)).toInt
     if end <= offset then Vector.empty
     else
       items match
@@ -214,11 +214,11 @@ final case class ListView(
       // a list that has been emptied — a filter matched nothing, the last row was deleted — used to keep its stale
       // selection and offset, which reappeared the moment items came back and pointed at whatever now sat at that
       // index. Nothing can be selected in an empty list, so repair the state rather than leaving it to the app.
-      state.clearSelection()
+      if state.selected.isDefined || state.offset != 0 then state.clearSelection()
     else if !area.isEmpty then
       val count    = items.size
       val selected = Selection.clamped(state.selected, count)
-      state.selected = selected
+      if state.selected != selected then state.selected = selected
       drawItems(area, buffer, resolveWindow(area, state, selected, count), selected)
 
   /** The visible items, each with its rows and index, and the scroll offset they start at, written back to `state`.
@@ -241,7 +241,7 @@ final case class ListView(
       state.rememberLayout(items, layout)
       offset = offsetFor(layout, state, selected, count, area.height)
       visible = window(offset, count, area.height).map((item, index) => (linesOf(item), index))
-    state.offset = offset
+    if state.offset != offset then state.offset = offset
     visible
 
   private def offsetFor(layout: ListLayout, state: ListState, selected: Option[Int], count: Int, height: Int): Int =

@@ -46,7 +46,9 @@ private[widgets] final class LinearDots(
     case LinearAxis.Vertical   => math.max(0, area.height)
 
   /** Positions the track carries — what [[LinearMotion.intensities]] wants for `slots`. */
-  val slots: Int = cells * slotsPerCell
+  val slots: Int =
+    val total = cells.toLong * slotsPerCell
+    if total > Int.MaxValue then 0 else total.toInt
 
   /** The one-cell-thick rectangle the dots are actually accumulated over.
     *
@@ -66,21 +68,22 @@ private[widgets] final class LinearDots(
   def render(intensities: Array[Double], buffer: Buffer, styleFor: Double => Style): Unit =
     if !area.isEmpty then
       val surface = SubCellSurface(trackArea, resolution, marker)
-      // brightest intensity seen in each *cell*, which is what decides that cell's one style
-      val peaks   = new Array[Double](surface.cellCount)
-      val drawn   = math.min(cells, intensities.length / slotsPerCell)
-      var index   = 0
-      while index < drawn do
-        var sub = 0
-        while sub < slotsPerCell do
-          val intensity = intensities(index * slotsPerCell + sub)
-          val level     = levelFor(intensity)
-          if level > 0 then
-            lightLadder(surface, index, sub, level)
-            peaks(index) = math.max(peaks(index), intensity)
-          sub += 1
-        index += 1
-      surface.flush(buffer, slot => styleFor(peaks(slot / surface.slotsPerCell)))
+      if surface.cellCount > 0 then
+        // brightest intensity seen in each *cell*, which is what decides that cell's one style
+        val peaks = new Array[Double](surface.cellCount)
+        val drawn = math.min(surface.cellCount, intensities.length / slotsPerCell)
+        var index = 0
+        while index < drawn do
+          var sub = 0
+          while sub < slotsPerCell do
+            val intensity = intensities(index * slotsPerCell + sub)
+            val level     = levelFor(intensity)
+            if level > 0 then
+              lightLadder(surface, index, sub, level)
+              peaks(index) = math.max(peaks(index), intensity)
+            sub += 1
+          index += 1
+        surface.flush(buffer, slot => styleFor(peaks(slot / surface.slotsPerCell)))
 
   /** Lights the dots one slot contributes at brightness `level`.
     *

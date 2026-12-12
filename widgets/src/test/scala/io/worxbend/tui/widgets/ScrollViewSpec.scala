@@ -112,3 +112,22 @@ final class ScrollViewSpec extends AnyFunSuite:
     assert(search.matches.isEmpty)
     state.last()
     assert(state.offset == 0)
+
+  test("rendering at width 1 with overflowing scrollbar updates state bounds, clamps offset, and clears search"):
+    val state  = ScrollViewState()
+    val search = SearchState()
+    search.query = "row"
+    val wide   = io.worxbend.tui.core.Buffer(io.worxbend.tui.core.Rect(0, 0, 10, 3))
+    view.render(wide.area, wide, state, search)
+    assert(search.matches.nonEmpty)
+    state.scrollTo(5)
+    assert(state.offset == 5)
+
+    // Narrow to width 1 with a shorter content height (6 > 4): contentWidth == 0, maxOffset == 2
+    val shorter = ScrollView(tallContent, contentHeight = 6)
+    val narrow  = io.worxbend.tui.core.Buffer(io.worxbend.tui.core.Rect(0, 0, 1, 4))
+    shorter.render(narrow.area, narrow, state, search)
+    assert(state.lastViewportHeight == 4)
+    assert(state.lastContentHeight == 6)
+    assert(state.offset == 2)
+    assert(search.matches.isEmpty)

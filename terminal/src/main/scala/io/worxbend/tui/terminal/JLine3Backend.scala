@@ -61,7 +61,9 @@ final class JLine3Backend private (
     */
   @volatile private[terminal] var pointerShape = PointerShape.Default
 
-  /** The taskbar progress last shown, so a handover can clear it and the reacquire put it back; `None` once cleared. */
+  /** The taskbar progress last shown, so a handover can clear it and the reacquire put it back; `TaskbarState.Cleared`
+    * once cleared.
+    */
   @volatile private[terminal] var taskbarState: TaskbarState = TaskbarState.Cleared
   // how many rows an inline run reserved on the primary screen, so the dressing choreography can park the cursor below
   // the frame such a run leaves behind
@@ -556,12 +558,14 @@ final class JLine3Backend private (
     }
 
   def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
-    val event = pump.poll(timeout)
+    val generation = pixelsGeneration
+    val event      = pump.poll(timeout)
     // a mode 2048 report measured the window it announced, so its pixel fields are the answer the next `windowSize`
-    // would otherwise spend a round trip on — stamped with the generation current now, which a later SIGWINCH outdates
-    pump
-      .takeInBandPixels()
-      .foreach(pixels => pixelCache = Some(JLine3Backend.PixelEntry(pixelsGeneration, Some(pixels))))
+    // would otherwise spend a round trip on — stamped with the generation from before the poll and dropped if a
+    // SIGWINCH bumped it in between, so pre-SIGWINCH pixels can never be stored under the new generation
+    pump.takeInBandPixels().foreach { pixels =>
+      if generation == pixelsGeneration then pixelCache = Some(JLine3Backend.PixelEntry(generation, Some(pixels)))
+    }
     event
 
   /** Cuts short an in-flight [[readEvent]]. Safe from any thread. */
@@ -727,8 +731,9 @@ final class JLine3Backend private (
         screenOwnership.synchronized {
           if suspendedState.isDefined then requestFullRedraw()
           else
-            write(AnsiSequences.scrollUp(n))
-            requestFullRedraw()
+            // A failed flush can still have scrolled the screen. Either way the baseline is no longer trustworthy.
+            try write(AnsiSequences.scrollUp(n))
+            finally requestFullRedraw()
         }
       }
 
@@ -853,8 +858,8 @@ final class JLine3Backend private (
     *
     * Every sequence goes out under the monitor, so a Ctrl+Z cannot land between leaving the alternate screen and the
     * write and aim it at the user's shell. The monitor is reentrant, so a caller that needs a wider critical section —
-    * `draw`'s single batched frame, [[ReplyQueries.probeCapabilities]]' five queries, the two teardown paths — simply
-    * takes it and calls this.
+    * `draw`'s single batched frame, [[ReplyQueries.probeCapabilities]]'s queries, the two teardown paths — simply takes
+    * it and calls this.
     */
   private def write(sequence: String): Unit =
     screenOwnership.synchronized {

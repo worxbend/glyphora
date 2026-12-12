@@ -97,3 +97,8 @@ final class SelectionSpec extends AnyFunSuite:
     assert(Selection.previousSelectable(None, 4, _ => false).isEmpty)
     assert(Selection.nextSelectable(None, 0, _ => true).isEmpty)
   }
+
+  test("wrapping near Int.MaxValue and Int.MinValue does not overflow") {
+    assert(Selection.nextSelectable(Some(Int.MaxValue), 3, _ => true).contains(2))
+    assert(Selection.previousSelectable(Some(Int.MinValue), 3, _ => true).contains(0))
+  }

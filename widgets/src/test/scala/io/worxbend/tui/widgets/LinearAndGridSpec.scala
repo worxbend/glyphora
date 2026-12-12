@@ -240,3 +240,14 @@ final class LinearAndGridSpec extends AnyFunSuite:
     val normalBuf = Buffer(Rect(0, 0, 4, 1))
     SpinnerGrid(0.millis).render(Rect(Int.MaxValue - 2, 0, 5, 1), normalBuf)
     assert((0 until 4).forall(x => normalBuf.get(x, 0) == Cell.Empty))
+
+  test("LinearSpinner on an oversized vertical or horizontal Braille rect does not crash"):
+    val vBuf = Buffer(Rect(0, 0, 1, 2))
+    LinearSpinner(300.millis, LinearSpinnerOptions(axis = LinearAxis.Vertical))
+      .render(Rect(0, 0, 1, 1_073_741_825), vBuf)
+    assert(vBuf.get(0, 0) == Cell.Empty)
+
+    val hBuf = Buffer(Rect(0, 0, 2, 1))
+    LinearSpinner(300.millis, LinearSpinnerOptions(axis = LinearAxis.Horizontal))
+      .render(Rect(0, 0, Int.MaxValue, 1), hBuf)
+    assert(hBuf.get(0, 0) == Cell.Empty)

@@ -178,3 +178,30 @@ final class ListViewSpec extends AnyFunSuite:
     assert(trimmedLines(buffer) == Seq("  alpha", "  beta"))
     assert(buffer.get(2, 1).style.modifiers.hasAny(Modifiers.Bold))
     assert(!buffer.get(2, 0).style.modifiers.hasAny(Modifiers.Bold))
+
+  test("rendering with already-valid state does not bump state.version"):
+    val state = ListState(selected = Some(1), offset = 0)
+    val _     = rendered(widget, state, 10, 3)
+    val v1    = state.version
+    val _     = rendered(widget, state, 10, 3)
+    assert(state.version == v1)
+
+    val empty = ListView(Seq.empty)
+    val _     = rendered(empty, state, 10, 3)
+    val v2    = state.version
+    val _     = rendered(empty, state, 10, 3)
+    assert(state.version == v2)
+
+  test("rendering with an area height near Int.MaxValue and positive offset does not drop visible items"):
+    val buffer   = io.worxbend.tui.core.Buffer(io.worxbend.tui.core.Rect(0, 0, 10, 2))
+    val hugeText = io.worxbend.tui.core.Text(
+      new scala.collection.immutable.IndexedSeq[Line]:
+        def length: Int           = Int.MaxValue
+        def apply(idx: Int): Line = Line.raw("row")
+    )
+    val list     = ListView(Seq(hugeText, "target"))
+    val state    = ListState(selected = Some(1), offset = 1)
+    list.render(io.worxbend.tui.core.Rect(0, 0, 10, Int.MaxValue), buffer, state)
+    assert(state.offset == 1)
+    assert(buffer.get(0, 0).symbol == ">")
+    assert(buffer.get(2, 0).symbol == "t")

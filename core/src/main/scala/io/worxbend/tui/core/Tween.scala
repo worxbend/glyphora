@@ -14,8 +14,14 @@ final case class Tween(
 ):
 
   def at(elapsed: FiniteDuration): Double =
-    val progress = Progress.normalized(elapsed, duration)
-    from + (to - from) * easing(progress)
+    val t = easing(Progress.normalized(elapsed, duration))
+    if t == 0.0 then from
+    else if t == 1.0 then to
+    else if from == to then from
+    else
+      val span = to - from
+      if span.isInfinite then from * (1.0 - t) + to * t
+      else from + span * t
 
   /** Whether the tween has reached `to` at `elapsed`; always true for a non-positive `duration`, as [[at]] reads it. */
   def isDone(elapsed: FiniteDuration): Boolean =

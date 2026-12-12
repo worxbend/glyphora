@@ -51,6 +51,24 @@ final class MotionSpec extends AnyFunSuite:
     assert(tween.at(500.millis) == 5.0)
     assert(tween.at(1.second) == 10.0)
 
+  test("wide finite bounds that overflow Double subtraction interpolate without NaN or Infinity"):
+    val tween = Tween(-1e308, 1e308, 1.second, Easing.Linear)
+    assert(tween.at(0.nanos) == -1e308)
+    assert(tween.at(500.millis) == 0.0)
+    assert(tween.at(1.second) == 1e308)
+    assert(Tween(-1e308, 1e308, Duration.Zero).at(0.nanos) == 1e308)
+
+  test("infinite tween endpoints preserve endpoints and equal-infinity constants without NaN"):
+    val constantInf = Tween(Double.PositiveInfinity, Double.PositiveInfinity, 1.second, Easing.Linear)
+    assert(constantInf.at(0.nanos) == Double.PositiveInfinity)
+    assert(constantInf.at(500.millis) == Double.PositiveInfinity)
+    assert(constantInf.at(1.second) == Double.PositiveInfinity)
+
+    val toInf = Tween(0.0, Double.PositiveInfinity, 1.second, Easing.Linear)
+    assert(toInf.at(0.nanos) == 0.0)
+    assert(toInf.at(500.millis) == Double.PositiveInfinity)
+    assert(toInf.at(1.second) == Double.PositiveInfinity)
+
   test("a spring converges on its target and reports settled"):
     val spring = Spring(frequency = 8.0, damping = 1.0)
     var state  = Spring.State(0.0, 0.0)

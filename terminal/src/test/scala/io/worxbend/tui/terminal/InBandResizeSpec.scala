@@ -4,11 +4,13 @@ import io.worxbend.tui.core.{Event, Size}
 
 import org.jline.terminal.impl.LineDisciplineTerminal
 import org.jline.terminal.{Size as JLineSize, Terminal}
+import org.jline.utils.NonBlockingReader
 
 import org.scalatest.funsuite.AnyFunSuite
 
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.DurationInt
 
@@ -109,3 +111,43 @@ final class InBandResizeSpec extends AnyFunSuite:
     pump.postForcedResize(Size(80, 24))
     pump.postResize(Size(80, 24))
     assert(pump.poll(50.millis) == Right(Some(Event.Resize(Size(80, 24)))))
+
+  test("a SIGWINCH during readEvent discards in-band pixels from before the signal"):
+    val sink     = ByteArrayOutputStream()
+    val raced    = AtomicBoolean(false)
+    val terminal = new LineDisciplineTerminal(
+      "glyphora-in-band-race",
+      "xterm-256color",
+      sink,
+      UTF_8,
+      Terminal.SignalHandler.SIG_IGN,
+    ):
+      private val self                         = this
+      private val baseReader                   = super.reader()
+      private val hooked                       = new NonBlockingReader:
+        override protected def read(timeout: Long, isPeek: Boolean): Int                     =
+          if !raced.getAndSet(true) then
+            self.processInputBytes("\u001b[48;30;100;600;1000t".getBytes(UTF_8))
+            (self: Terminal).setSize(JLineSize.of(120, 40))
+            self.raise(Terminal.Signal.WINCH)
+          if isPeek then baseReader.peek(timeout) else baseReader.read(timeout)
+        override def readBuffered(cbuf: Array[Char], off: Int, len: Int, timeout: Long): Int =
+          baseReader.readBuffered(cbuf, off, len, timeout)
+        override def shutdown(): Unit                                                        = baseReader.shutdown()
+        override def close(): Unit                                                           = baseReader.close()
+      override def reader(): NonBlockingReader = hooked
+
+    val backend = JLine3Backend.wrapping(
+      terminal,
+      ColorDepth.TrueColor,
+      knownCapabilities = Some(TerminalCapabilities.unknown),
+    )
+    try
+      assert(backend.enableRawMode().isRight)
+      assert(backend.readEvent(150.millis) == Right(Some(Event.Resize(Size(100, 30)))))
+      sink.reset()
+      val size = backend.windowSize
+      assert(size == Right(WindowSize(Size(120, 40), None)))
+      assert(sink.toString(UTF_8).contains(AnsiSequences.RequestTextAreaPixels))
+    finally
+      val _ = backend.close()

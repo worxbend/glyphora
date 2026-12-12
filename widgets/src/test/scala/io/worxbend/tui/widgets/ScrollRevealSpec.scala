@@ -45,3 +45,12 @@ final class ScrollRevealSpec extends AnyFunSuite:
     state.scrollTo(3)
     state.reveal(0, 10)
     assert(state.offset == 3)
+
+  test("reveal with huge height or near-max offset does not overflow"):
+    val state = measured()
+    state.reveal(5, Int.MaxValue)
+    assert(state.offset == 5)
+
+    state.offset = Int.MaxValue
+    state.reveal(2, 2)
+    assert(state.offset == 2)

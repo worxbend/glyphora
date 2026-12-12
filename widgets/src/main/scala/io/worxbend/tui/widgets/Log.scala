@@ -67,6 +67,7 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
     follow = true
 
   def scrollUp(count: Int = 1): Unit =
+    if follow then offset = math.max(0, ring.size - math.max(1, lastViewportHeight))
     follow = false
     offset = math.min(Int.MaxValue.toLong, math.max(0L, offset.toLong - count)).toInt
 
@@ -78,9 +79,13 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
     * disagree with what is on screen. Render thread only, like every other method here.
     */
   def scrollDown(count: Int = 1): Unit =
-    val maxOffset = math.max(0, ring.size - lastViewportHeight)
-    offset = math.max(0L, math.min(maxOffset.toLong, offset.toLong + count)).toInt
-    if offset >= maxOffset then follow = true
+    val maxOffset = math.max(0, ring.size - math.max(1, lastViewportHeight))
+    if follow then
+      offset = maxOffset
+      follow = true
+    else
+      offset = math.max(0L, math.min(maxOffset.toLong, offset.toLong + count)).toInt
+      if offset >= maxOffset then follow = true
 
   /** Jumps to the oldest line, detaching follow — the Home key's move. Mirrors `LogConsoleState.scrollToTop`. */
   def scrollToTop(): Unit =

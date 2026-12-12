@@ -86,18 +86,21 @@ final case class BarChart(
 
   /** Upright bars across the area, labels on the last row. */
   private def renderVertical(area: Rect, buffer: Buffer): Unit =
-    val showLabels  = ColumnChart.showLabels(area, data.map((label, _) => label))
-    val chartHeight = ColumnChart.chartHeight(area, showLabels)
-    if area.isEmpty || data.isEmpty || chartHeight <= 0 || barWidth <= 0 then ()
-    else
-      val ceiling = scaleCeiling
-      val stride  = ColumnChart.stride(barWidth, barGap)
-      data.zipWithIndex.foreach { case ((label, value), index) =>
-        val barLeft = ColumnChart.barLeftAt(area, index, stride)
-        if ColumnChart.fits(area, barLeft, barWidth) then
+    if !area.isEmpty && data.nonEmpty && barWidth > 0 then
+      val showLabels  = area.height >= 2 && hasNonEmptyLabel
+      val chartHeight = ColumnChart.chartHeight(area, showLabels)
+      if chartHeight > 0 then
+        val ceiling = scaleCeiling
+        val stride  = ColumnChart.stride(barWidth, barGap)
+        val iter    = data.iterator
+        var index   = 0
+        var barLeft = area.x.toLong
+        while iter.hasNext && barLeft + barWidth.toLong <= area.right.toLong do
+          val (label, value) = iter.next()
+          val barLeftInt     = barLeft.toInt
           BlockLadder.fillColumn(
             buffer,
-            x = barLeft,
+            x = barLeftInt,
             columns = barWidth,
             bottom = area.y + chartHeight - 1,
             top = area.y,
@@ -106,25 +109,27 @@ final case class BarChart(
             style = BarStyling.styleAt(barStyle, barStyleFor, index, value),
             set = barSet,
           )
-          if showLabels then ColumnChart.drawCentredLabel(buffer, area, barLeft, barWidth, label, labelStyle)
-          if showValues then drawValueAbove(buffer, area, barLeft, chartHeight, value, ceiling)
-      }
+          if showLabels then ColumnChart.drawCentredLabel(buffer, area, barLeftInt, barWidth, label, labelStyle)
+          if showValues then drawValueAbove(buffer, area, barLeftInt, chartHeight, value, ceiling)
+          index += 1
+          barLeft += stride
 
   /** Bars growing rightwards down the area, labels right-aligned in a gutter on the left. */
   private def renderHorizontal(area: Rect, buffer: Buffer): Unit =
-    val labels     = data.map((label, _) => label)
-    val showLabels = RowChart.showLabels(area, labels)
-    val gutter     = RowChart.labelGutter(area, labels, showLabels)
-    val plotLeft   = area.x + gutter
-    val plotWidth  = area.width - gutter
-    if area.isEmpty || data.isEmpty || plotWidth <= 0 || barHeight <= 0 then ()
-    else
-      val ceiling = scaleCeiling
-      val stride  = RowChart.stride(barHeight, barGap)
-      data.zipWithIndex.foreach { case ((label, value), index) =>
-        val barTop = RowChart.barTopAt(area, index, stride)
-        if RowChart.fits(area, barTop, barHeight) then
-          val barTopInt = barTop.toInt
+    if !area.isEmpty && data.nonEmpty && barHeight > 0 then
+      val gutter    = horizontalGutter(area)
+      val plotLeft  = area.x + gutter
+      val plotWidth = area.width - gutter
+      if plotWidth > 0 then
+        val ceiling    = scaleCeiling
+        val stride     = RowChart.stride(barHeight, barGap)
+        val areaBottom = math.min(area.y.toLong + area.height.toLong, Int.MaxValue.toLong + 1L)
+        val iter       = data.iterator
+        var index      = 0
+        var barTop     = RowChart.barTopAt(area, 0, stride)
+        while iter.hasNext && barTop + barHeight.toLong <= areaBottom do
+          val (label, value) = iter.next()
+          val barTopInt      = barTop.toInt
           BlockLadder.fillRow(
             buffer,
             y = barTopInt,
@@ -138,7 +143,31 @@ final case class BarChart(
           )
           if gutter > 0 then RowChart.drawGutterLabel(buffer, area, barTopInt, gutter, label, labelStyle)
           if showValues then drawValueBeside(buffer, barTopInt, plotLeft, plotWidth, value, ceiling)
-      }
+          index += 1
+          barTop += stride
+
+  private def hasNonEmptyLabel: Boolean =
+    val iter  = data.iterator
+    var found = false
+    while iter.hasNext && !found do
+      val (label, _) = iter.next()
+      if label.nonEmpty then found = true
+    found
+
+  private def horizontalGutter(area: Rect): Int =
+    if area.width < 4 then 0
+    else
+      val iter        = data.iterator
+      var hasNonEmpty = false
+      var maxWidth    = 0
+      while iter.hasNext do
+        val (label, _) = iter.next()
+        if label.nonEmpty then
+          hasNonEmpty = true
+          val width = CharWidth.of(label)
+          if width > maxWidth then maxWidth = width
+      if !hasNonEmpty then 0
+      else math.min(maxWidth + 1, area.width / 2)
 
   /** Writes an upright bar's value on the row above its top, centred over the bar and dropped when it does not fit. */
   private def drawValueAbove(
@@ -153,8 +182,10 @@ final case class BarChart(
     val filled  = BlockLadder.filledCells(value, ceiling, chartHeight)
     val labelY  = area.y + chartHeight - filled - 1
     val fitsRow = labelY >= area.y
-    if fitsRow && CharWidth.of(text) <= barWidth then
-      buffer.setString(Alignment.Center.originAt(barLeft, barWidth, CharWidth.of(text)), labelY, text, valueStyle)
+    if fitsRow then
+      val textWidth = CharWidth.of(text)
+      if textWidth <= barWidth then
+        buffer.setString(Alignment.Center.originAt(barLeft, barWidth, textWidth), labelY, text, valueStyle)
 
   /** Writes a sideways bar's value in the track just right of the bar's end, dropped when it does not fit. */
   private def drawValueBeside(
@@ -172,4 +203,12 @@ final case class BarChart(
 
   /** The top of the scale, at least one so an all-zero series cannot divide by zero. */
   private def scaleCeiling: Long =
-    math.max(1L, max.getOrElse(data.map((_, value) => value).max))
+    max match
+      case Some(ceiling) => math.max(1L, ceiling)
+      case None          =>
+        val iter     = data.iterator
+        var maxValue = Long.MinValue
+        while iter.hasNext do
+          val (_, value) = iter.next()
+          if value > maxValue then maxValue = value
+        math.max(1L, maxValue)

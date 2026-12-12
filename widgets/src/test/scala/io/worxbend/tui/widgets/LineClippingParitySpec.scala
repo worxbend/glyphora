@@ -92,3 +92,24 @@ final class LineClippingParitySpec extends AnyFunSuite:
       assert(written == at - x)
       assert(actual == expected, s"bufferWidth=$bufferWidth budget=$budget skip=$skip alignment=$alignment x=$x")
   }
+
+  test("maxWidth = Int.MaxValue with positive x renders Left text and does not overflow Center/Right origins") {
+    val line   = Line.raw("abc")
+    val buffer = Buffer(Rect(0, 0, 10, 1))
+    val drawn  = LineRenderer.render(buffer, 2, 0, line, Int.MaxValue)
+    assert(drawn == 3)
+    assert(buffer.get(2, 0).symbol == "a")
+    assert(buffer.get(3, 0).symbol == "b")
+    assert(buffer.get(4, 0).symbol == "c")
+
+    // Right alignment with x > drawnWidth and Int.MaxValue budget must not wrap start negative and write into buffer
+    val rightBuffer = Buffer(Rect(0, 0, 10, 1))
+    val rightDrawn  = LineRenderer.render(rightBuffer, 5, 0, line, Int.MaxValue, alignment = Alignment.Right)
+    assert(rightDrawn >= 0)
+    assert((0 until 10).forall(col => rightBuffer.get(col, 0).symbol == " "))
+
+    val centerBuffer = Buffer(Rect(0, 0, 10, 1))
+    val centerDrawn  = LineRenderer.render(centerBuffer, 5, 0, line, Int.MaxValue, alignment = Alignment.Center)
+    assert(centerDrawn >= 0)
+    assert((0 until 10).forall(col => centerBuffer.get(col, 0).symbol == " "))
+  }

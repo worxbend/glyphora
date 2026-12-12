@@ -108,3 +108,24 @@ final class LogSpec extends AnyFunSuite:
     Log().render(buffer.area, buffer, state)
     assert(state.follow)
     assert(trimmedLines(buffer) == Seq("line 3", "line 4", "line 5"))
+
+  test("scrollUp while following after new lines are appended scrolls back from the tail, not the stale offset"):
+    val state  = filled(3)
+    val buffer = Buffer(Rect(0, 0, 10, 3))
+    Log().render(buffer.area, buffer, state) // establishes offset = 0, lastViewportHeight = 3
+    (4 to 10).foreach(n => state.append(s"line $n"))
+    state.scrollUp(2)
+    assert(!state.follow)
+    assert(state.offset == 5)
+    val scrolled = Buffer(Rect(0, 0, 10, 3))
+    Log().render(scrolled.area, scrolled, state)
+    assert(trimmedLines(scrolled) == Seq("line 6", "line 7", "line 8"))
+
+  test("scrollDown while following resolves to the tail instead of advancing from a stale offset"):
+    val state  = filled(3)
+    val buffer = Buffer(Rect(0, 0, 10, 3))
+    Log().render(buffer.area, buffer, state)
+    (4 to 10).foreach(n => state.append(s"line $n"))
+    state.scrollDown(2)
+    assert(state.follow)
+    assert(state.offset == 7)

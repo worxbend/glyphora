@@ -422,3 +422,9 @@ final class ReactiveSpec extends AnyFunSuite:
     assert(seenSecond == 1)
     assert(shared.subscriberCount == 0)
     assert(source.subscriberCount == 0)
+
+  test("ReactiveScope is sealed against external subtypes"):
+    assertDoesNotCompile("val scope: ReactiveScope = _ => ()")
+    assertDoesNotCompile(
+      "new ReactiveScope { private[runtime] def track(dependency: Subscribable): Unit = () }"
+    )

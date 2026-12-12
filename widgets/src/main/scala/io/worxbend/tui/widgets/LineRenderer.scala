@@ -61,9 +61,15 @@ private[widgets] object LineRenderer:
       lineWidth: Int,
   ): Int =
     // what is left of the line once the skipped columns are gone is what has to be placed, not the whole line
-    val drawnWidth = math.max(0, lineWidth - math.max(0, skipWidth))
-    val start      = alignment.originAt(x, maxWidth, drawnWidth)
-    val cursor     = RowCursor(buffer, y, start, x + maxWidth)
+    val drawnWidth = math.max(0L, lineWidth.toLong - math.max(0, skipWidth))
+    val gap        = math.max(0L, math.max(0, maxWidth).toLong - drawnWidth)
+    val startLong  = alignment match
+      case Alignment.Left   => x.toLong
+      case Alignment.Center => x.toLong + gap / 2L
+      case Alignment.Right  => x.toLong + gap
+    val start      = math.max(Int.MinValue.toLong, math.min(Int.MaxValue.toLong, startLong)).toInt
+    val right      = math.min(Int.MaxValue.toLong, x.toLong + math.max(0, maxWidth)).toInt
+    val cursor     = RowCursor(buffer, y, start, right)
     var remaining  = math.max(0, skipWidth)
     var truncated  = false
     // Stream even unscrolled lines: Buffer.setLine's ASCII fast-path check scans an entire single span.
