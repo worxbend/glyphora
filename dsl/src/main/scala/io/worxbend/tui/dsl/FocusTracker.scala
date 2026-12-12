@@ -82,9 +82,21 @@ private[dsl] final class FocusTracker(private[dsl] val bounds: NodeBounds = Node
   // Render invocation, not clipped hit area: offscreen scroll content remains reachable so Tab can reveal it.
   private val rendered         = mutable.Set.empty[Int]
   private val renderedPointers = mutable.Set.empty[Int]
+  private val slidingStrips    = mutable.Map.empty[Int, Int]
   private var placementsKnown  = false
 
   private def eligibleIndex(index: Int): Boolean = !placementsKnown || rendered.contains(index)
+
+  // Off-window controls inside a rendered sliding strip (ToolbarElement) stay reachable via group arrows so the strip
+  // can slide to reveal them, whereas an unrendered member of a non-sliding layout or unplaced strip stays skipped.
+  private def slidingMemberEligible(index: Int): Boolean =
+    eligibleIndex(index) || slidingStrips.get(index).exists { stripId =>
+      slidingStrips.exists { (memberIndex, owner) => owner == stripId && eligibleIndex(memberIndex) }
+    }
+
+  private[dsl] def clearSlidingMembers(): Unit = slidingStrips.clear()
+
+  private[dsl] def recordSlidingMember(index: Int, stripId: Int): Unit = slidingStrips(index) = stripId
 
   def isPlaced(target: InputTarget): Boolean = target match
     case InputTarget.Focus(index) => eligibleIndex(index)
@@ -119,6 +131,7 @@ private[dsl] final class FocusTracker(private[dsl] val bounds: NodeBounds = Node
     bounds.clearTargets()
     rendered.clear()
     renderedPointers.clear()
+    slidingStrips.clear()
     placementsKnown = false
 
   /** Re-anchors focus against the focus keys of the tree that is about to render (depth-first order, `None` for unkeyed
@@ -270,7 +283,7 @@ private[dsl] final class FocusTracker(private[dsl] val bounds: NodeBounds = Node
     * group or the group has a single member, so the arrow keeps bubbling.
     */
   def moveInGroup(forward: Boolean): Boolean =
-    scopeOf(focusedIndex).group.map(membersOf).filter(_.size > 1) match
+    scopeOf(focusedIndex).group.map(group => membersOf(group).filter(slidingMemberEligible)).filter(_.size > 1) match
       case Some(members) =>
         val at = members.indexOf(focusedIndex)
         if at < 0 then false

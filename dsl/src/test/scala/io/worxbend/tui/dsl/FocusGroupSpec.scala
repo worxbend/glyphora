@@ -84,3 +84,70 @@ final class FocusGroupSpec extends AnyFunSuite with PilotFixture:
     run(app) { pilot =>
       assert(focusAfter(pilot, app, "alt+right") == Some("tl"))
     }
+
+  test("Right and Left inside a focus group skip unrendered members and keep input working"):
+    var enterClicks = 0
+    val app         = new KeyedApp:
+      def view(using ReactiveScope, Theme): Element =
+        focusGroup(
+          column(
+            button("1")(enterClicks += 1).key("g1").length(1),
+            button("2")(()).key("g2").length(0),
+            button("3")(()).key("g3").length(1),
+          )
+        )
+    run(app) { pilot =>
+      assert(pilot.readOnRenderThread(app.focused) == Some("g1"))
+      assert(focusAfter(pilot, app, "right") == Some("g3"))
+      assert(focusAfter(pilot, app, "right") == Some("g1"))
+      assert(focusAfter(pilot, app, "left") == Some("g3"))
+      assert(focusAfter(pilot, app, "left") == Some("g1"))
+      pilot.press("enter").waitForIdle()
+      assert(enterClicks == 1)
+    }
+
+  test("arrows do not move focus onto an unrendered sibling when only one focus group member is rendered"):
+    var parentRight = 0
+    val app         = new KeyedApp:
+      def view(using ReactiveScope, Theme): Element =
+        focusGroup(
+          column(
+            button("only")(()).key("only").length(1),
+            button("hidden")(()).key("hidden").length(0),
+          )
+        ).onKeyEvent {
+          case KeyEvent(KeyCode.Right, KeyModifiers.None) =>
+            parentRight += 1
+            true
+          case _                                          => false
+        }
+    run(app) { pilot =>
+      assert(pilot.readOnRenderThread(app.focused) == Some("only"))
+      assert(focusAfter(pilot, app, "right") == Some("only"))
+      assert(parentRight == 1)
+    }
+
+  test("arrows do not move focus into an unrendered toolbar strip inside a focus group"):
+    var parentRight = 0
+    val app         = new KeyedApp:
+      def view(using ReactiveScope, Theme): Element =
+        focusGroup(
+          column(
+            button("only")(()).key("only").length(1),
+            ToolbarElement(
+              Seq(button("t1")(()).key("t1"), button("t2")(()).key("t2")),
+              gap = 1,
+              divider = None,
+            ).length(0),
+          )
+        ).onKeyEvent {
+          case KeyEvent(KeyCode.Right, KeyModifiers.None) =>
+            parentRight += 1
+            true
+          case _                                          => false
+        }
+    run(app) { pilot =>
+      assert(pilot.readOnRenderThread(app.focused) == Some("only"))
+      assert(focusAfter(pilot, app, "right") == Some("only"))
+      assert(parentRight == 1)
+    }

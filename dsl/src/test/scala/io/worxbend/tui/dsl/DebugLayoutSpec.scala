@@ -56,3 +56,90 @@ final class DebugLayoutSpec extends AnyFunSuite with PilotFixture:
     pilot.waitForIdle()
     assert(pilot.screenLines.head.trim == "header")
     assert(!pilot.screenText.contains("┌"))
+
+  test("an ensureVisible child with non-zero bounds is not marked red as zero-sized"):
+    val backend = HeadlessBackend(Size(24, 6))
+    val app     = new TuiApp:
+      override protected def debugLayout: Boolean   = true
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          text("visible").ensureVisible.length(1),
+          button("save")(()).ensureVisible.length(1),
+        )
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    val marks   = for
+      y <- 0 until 6
+      x <- 0 until 24
+      if pilot.cellAt(x, y).style.bg.contains(Color.Red)
+    yield (x, y)
+    assert(marks.isEmpty, marks)
+
+  test("scrollView children scrolled out of view do not spill outlines or red zero-size markers outside viewport"):
+    val backend = HeadlessBackend(Size(24, 7))
+    val state   = ScrollViewState()
+    val app     = new TuiApp:
+      override protected def debugLayout: Boolean   = true
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          text("header1").length(1),
+          text("    h2").length(1),
+          scrollView(
+            column((0 until 6).map(i => text(s"row $i").length(1))*),
+            6,
+            state,
+          ).length(3),
+          text("    f1").length(1),
+          text("footer2").length(1),
+        )
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.readOnRenderThread(state.scrollDown(1))
+    pilot.waitForIdle()
+    assert(pilot.readOnRenderThread(state.offset) == 1)
+    val marks   = for
+      y <- 0 until 7
+      x <- 0 until 24
+      if pilot.cellAt(x, y).style.bg.contains(Color.Red)
+    yield (x, y)
+    assert(marks.isEmpty, marks)
+    // blank cells on the second header and first footer row stay blank — the inner outline stays in rows 2..4
+    assert(pilot.cellAt(1, 1).symbol == " ")
+    assert(pilot.cellAt(1, 5).symbol == " ")
+
+  test("a genuinely zero-sized child inside a scrollView viewport is still marked while scrolled-off siblings are not"):
+    val backend = HeadlessBackend(Size(24, 7))
+    val state   = ScrollViewState()
+    val app     = new TuiApp:
+      override protected def debugLayout: Boolean   = true
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          text("header1").length(1),
+          text("header2").length(1),
+          scrollView(
+            column(
+              text("row 0").length(1),
+              text("row 1").length(1),
+              text("gone").length(0),
+              text("row 2").length(1),
+              text("row 3").length(1),
+              text("row 4").length(1),
+            ),
+            5,
+            state,
+          ).length(3),
+          text("footer1").length(1),
+          text("footer2").length(1),
+        )
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.readOnRenderThread(state.scrollDown(1))
+    pilot.waitForIdle()
+    assert(pilot.readOnRenderThread(state.offset) == 1)
+    val marks   = for
+      y <- 0 until 7
+      x <- 0 until 24
+      if pilot.cellAt(x, y).style.bg.contains(Color.Red)
+    yield (x, y)
+    // row 0 scrolled off above (y=1), row 1 at y=2, `gone` at y=3, row 2 at y=3, row 3 at y=4, row 4 off (y=5)
+    assert(marks == Seq((0, 3)), marks)

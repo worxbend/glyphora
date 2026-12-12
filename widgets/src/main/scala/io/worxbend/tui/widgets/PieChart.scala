@@ -15,6 +15,7 @@ final case class PieChart(
   def render(area: Rect, buffer: Buffer): Unit =
     val total = data.map((_, value) => weight(value)).sum
     if !area.isEmpty && total.isFinite && total > 0 then
+      val palette     = SeriesPalette.resolve(styles)
       val legendWidth = if showLegend then LegendFit.width(data.map((label, _) => label), LegendPadding) else 0
       // a legend wider than the area would otherwise push the disc — and the legend's own left edge — outside it
       val discWidth   = math.max(0, area.width - legendWidth)
@@ -35,10 +36,10 @@ final case class PieChart(
             val angle  = (math.atan2(dy, dx) + math.Pi) / (2 * math.Pi) // 0..1 around the disc
             val sector = cumulative.indexWhere(edge => angle * total <= edge)
             val index  = if sector < 0 then data.size - 1 else sector
-            buffer.set(x, y, Cell("█", SeriesPalette.cycle(styles, index)))
+            buffer.set(x, y, Cell("█", SeriesPalette.cycle(palette, index)))
           x += 1
         y += 1
-      if showLegend then renderLegend(area, buffer, discWidth, total)
+      if showLegend then renderLegend(area, buffer, discWidth, total, palette)
 
   /** How many times wider than tall a terminal cell is, as a divisor: horizontal distances are halved so the disc reads
     * as a circle rather than an ellipse.
@@ -51,7 +52,13 @@ final case class PieChart(
   /** A slice's share of the disc: negative, NaN and infinite values take none. */
   private def weight(value: Double): Double = if value.isFinite && value > 0 then value else 0.0
 
-  private def renderLegend(area: Rect, buffer: Buffer, discWidth: Int, total: Double): Unit =
+  private def renderLegend(
+      area: Rect,
+      buffer: Buffer,
+      discWidth: Int,
+      total: Double,
+      palette: IndexedSeq[Style],
+  ): Unit =
     data.take(area.height).zipWithIndex.foreach { case ((label, value), index) =>
       val percent = math.round(weight(value) / total * 100)
       val entry   = s"■ $label $percent%"
@@ -60,6 +67,6 @@ final case class PieChart(
         x,
         area.y + index,
         CharWidth.substringByWidth(entry, area.right - x),
-        SeriesPalette.cycle(styles, index),
+        SeriesPalette.cycle(palette, index),
       )
     }

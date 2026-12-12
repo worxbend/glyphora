@@ -1,5 +1,7 @@
 package io.worxbend.tui.core
 
+import scala.concurrent.duration.FiniteDuration
+
 import Spring.State
 
 /** A damped-spring integrator (à la Charm's Harmonica) for physical, non-linear motion — scrolling, progress fills,
@@ -58,6 +60,14 @@ final case class Spring(frequency: Double = 6.0, damping: Double = 0.7, deltaTim
     settled(state.position, state.velocity, target, epsilon)
 
 object Spring:
+
+  /** A [[Spring]] whose fixed tick interval is given as a `FiniteDuration` rather than raw seconds.
+    *
+    * Delegates to the primary constructor, so non-positive durations, non-positive or non-finite parameters, and
+    * numerically unstable combinations throw `IllegalArgumentException`.
+    */
+  def withStep(deltaTime: FiniteDuration, frequency: Double = 6.0, damping: Double = 0.7): Spring =
+    Spring(frequency, damping, deltaTime.toNanos / 1e9)
 
   /** Position and velocity at one tick of a [[Spring]] — the value [[Spring.step]] takes and returns, named so the
     * integration loop reads as what it is instead of as a `(Double, Double)` whose field order the caller has to

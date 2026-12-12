@@ -104,3 +104,8 @@ final class RectSpec extends AnyFunSuite:
     assert(Rect(Position(rect).x, Position(rect).y, Size(rect).width, Size(rect).height) == rect)
     assert(Size(Rect.Zero) == Size.Zero)
     assert(Position(Rect.Zero) == Position.Origin)
+
+  test("Rect(position, size) reconstructs a rect from its Position and Size"):
+    val rect = Rect(3, 4, 10, 6)
+    assert(Rect(Position(rect), Size(rect)) == rect)
+    assert(Rect(Position.Origin, Size.Zero) == Rect.Zero)

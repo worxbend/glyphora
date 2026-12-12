@@ -92,3 +92,11 @@ final class StackedBarChartSpec extends AnyFunSuite:
   test("a max of zero draws nothing rather than dividing by zero"):
     val chart = StackedBarChart(Seq(("", Seq(4L))), barWidth = 1, barGap = 0, max = Some(0))
     assert(trimmedLines(rendered(chart, 1, 4)).forall(_.isEmpty))
+
+  test("stacked bar chart cycles a List palette identically to a Vector palette"):
+    val styles = List(Style.Default.withFg(Color.Yellow), Style.Default.withFg(Color.Magenta))
+    val data   = Seq(("x", Seq(1L, 1L, 1L)))
+    assert(
+      rendered(StackedBarChart(data, barWidth = 1, styles = styles), 3, 4) ==
+        rendered(StackedBarChart(data, barWidth = 1, styles = styles.toVector), 3, 4)
+    )

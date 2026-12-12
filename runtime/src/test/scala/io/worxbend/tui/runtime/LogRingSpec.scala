@@ -71,3 +71,23 @@ final class LogRingSpec extends AnyFunSuite:
       logger.log(Level.WARNING, "{0} of {1} failed", Array[AnyRef](Integer.valueOf(2), Integer.valueOf(5)))
       assert(ring.snapshot.map(_.message) == Vector("2 of 5 failed"))
     finally bridge.cancel()
+
+  test("JulBridge defaults null level, message, and loggerName on a LogRecord"):
+    assert(JulBridge.levelOf(null) == LogLevel.Info) // scalafix:ok DisableSyntax; JUL Level may be null
+    val ring   = LogRing(10)
+    val logger = Logger.getLogger("io.worxbend.tui.runtime.LogRingSpec.nulls")
+    logger.setUseParentHandlers(false)
+    val bridge = JulBridge.attach(ring, logger)
+    try
+      val julRecord =
+        new java.util.logging.LogRecord(Level.INFO, null): // scalafix:ok DisableSyntax; JUL permits null message
+          override def getLevel: Level = null // scalafix:ok DisableSyntax; custom LogRecord may return null
+      julRecord.setLoggerName(null) // scalafix:ok DisableSyntax; JUL permits null logger name
+      logger.getHandlers.foreach(_.publish(julRecord))
+      val records   = ring.snapshot
+      assert(records.size == 1)
+      assert(records.head.level == LogLevel.Info)
+      assert(records.head.logger == "")
+      assert(records.head.message == "")
+      assert(records.head.throwable.isEmpty)
+    finally bridge.cancel()

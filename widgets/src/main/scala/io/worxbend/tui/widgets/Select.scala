@@ -12,6 +12,23 @@ final case class Select(
 ) extends Widget:
 
   def render(area: Rect, buffer: Buffer): Unit =
-    if !area.isEmpty && options.nonEmpty then
-      val index = math.max(0, math.min(selected, options.size - 1))
-      buffer.setString(area.x, area.y, CharWidth.substringByWidth(s"◀ ${options(index)} ▶", area.width), style)
+    if !area.isEmpty then
+      selectedOption.foreach { current =>
+        buffer.setString(area.x, area.y, CharWidth.substringByWidth(s"◀ $current ▶", area.width), style)
+      }
+
+  private def selectedOption: Option[String] =
+    options match
+      case indexed: scala.collection.IndexedSeq[?] =>
+        if indexed.isEmpty then None
+        else Some(options(math.max(0, math.min(selected, indexed.size - 1))))
+      case _                                       =>
+        val iter = options.iterator
+        if !iter.hasNext then None
+        else
+          var current = iter.next()
+          var step    = 0
+          while step < selected && iter.hasNext do
+            current = iter.next()
+            step += 1
+          Some(current)

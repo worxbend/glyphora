@@ -26,3 +26,32 @@ final class NonInteractivePolicySpec extends AnyFunSuite:
     assert(plain.hashCode != RunnerConfig.Default.hashCode)
     assert(plain.toString == "RunnerConfig(nonInteractive=Plain)")
     assert(RunnerConfig.Default.toString == "RunnerConfig.Default")
+
+  test("Fail.awaitIdle stays Fail and reports no idle timeout"):
+    assert(NonInteractivePolicy.Fail.awaitIdle(1.second) == NonInteractivePolicy.Fail)
+    assert(NonInteractivePolicy.Fail.idleTimeout.isEmpty)
+
+  test("nested AwaitingIdle flattens to a single wrapper around the underlying printing policy"):
+    val chained = NonInteractivePolicy.PrintFinalFrame.awaitIdle(1.second).awaitIdle(2.seconds)
+    assert(chained == NonInteractivePolicy.AwaitingIdle(NonInteractivePolicy.PrintFinalFrame, 2.seconds))
+    assert(chained.output == NonInteractivePolicy.PrintFinalFrame)
+    assert(chained.idleTimeout.contains(2.seconds))
+
+    val nested = NonInteractivePolicy.AwaitingIdle(
+      NonInteractivePolicy.AwaitingIdle(NonInteractivePolicy.Plain, 1.second),
+      2.seconds,
+    )
+    assert(nested.awaitIdle(3.seconds) == NonInteractivePolicy.AwaitingIdle(NonInteractivePolicy.Plain, 3.seconds))
+    assert(nested.output == NonInteractivePolicy.Plain)
+    assert(nested.idleTimeout.contains(2.seconds))
+
+  test("directly constructed AwaitingIdle(Fail, _) normalizes back to Fail semantics"):
+    val wrappedFail = NonInteractivePolicy.AwaitingIdle(NonInteractivePolicy.Fail, 1.second)
+    assert(wrappedFail.output == NonInteractivePolicy.Fail)
+    assert(wrappedFail.idleTimeout.isEmpty)
+    assert(wrappedFail.awaitIdle(2.seconds) == NonInteractivePolicy.Fail)
+
+    val nestedFail = NonInteractivePolicy.AwaitingIdle(wrappedFail, 2.seconds)
+    assert(nestedFail.output == NonInteractivePolicy.Fail)
+    assert(nestedFail.idleTimeout.isEmpty)
+    assert(nestedFail.awaitIdle(3.seconds) == NonInteractivePolicy.Fail)

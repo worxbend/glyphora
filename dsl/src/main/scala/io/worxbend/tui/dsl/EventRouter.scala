@@ -87,9 +87,10 @@ private[dsl] object EventRouter:
       paths: InputTarget => Option[List[Int]] = _ => None,
   ): Boolean =
     hit.flatMap(found => targetPath(root, found.target, paths)).getOrElse(Nil) match
-      // a press on a disabled control lands on it and stops there: nothing under it, and nothing around it, hears it
-      case target :: _ if target.props.isDisabled => false
-      case path                                   => path.exists(handlesMouse(_, event, hit))
+      // non-wheel events on a disabled control land on it and stop there; wheel events still reach enabled scrollables
+      case target :: _ if target.props.isDisabled && !reachesOuterBuiltin(event.kind) =>
+        false
+      case path => path.exists(handlesMouse(_, event, hit))
 
   /** Whether the captured input node itself is draggable, rather than only one of its ancestors. */
   def targetDraggable(root: Element, target: InputTarget, paths: InputTarget => Option[List[Int]]): Boolean =
@@ -145,11 +146,13 @@ private[dsl] object EventRouter:
 
   /** The user's `onMouseEvent` first, then the framework's own behavior for this element. */
   private def handlesMouse(element: Element, event: MouseEvent, hit: Option[MouseHit]): Boolean =
-    element.props.onMouse.exists(_(event)) ||
-      element.props.onMouseContext.exists(handler =>
-        layoutArea(element, hit).exists(area => handler(MouseContext.of(event, area)))
-      ) ||
-      builtinArea(element, event, hit).exists(area => element.builtinMouseHandler.exists(_(event, area)))
+    !element.props.isDisabled && (
+      element.props.onMouse.exists(_(event)) ||
+        element.props.onMouseContext.exists(handler =>
+          layoutArea(element, hit).exists(area => handler(MouseContext.of(event, area)))
+        ) ||
+        builtinArea(element, event, hit).exists(area => element.builtinMouseHandler.exists(_(event, area)))
+    )
 
   /** The area a built-in behavior runs against, and the gate on whether it runs at all.
     *

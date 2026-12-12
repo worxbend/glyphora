@@ -150,6 +150,9 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     val ch = math.max(0, math.min(h, height))
     Rect(x + (width - cw) / 2, y + (height - ch) / 2, cw, ch)
 
+  /** A rectangle of `size` centered inside this one, clamped to these bounds. */
+  def centered(size: Size): Rect = centered(size.width, size.height)
+
   /** This rectangle shrunk to at most `container`'s extent and then *moved* so that it lies fully inside it.
     *
     * This is not [[intersection]], which crops. A 40×10 dialog whose right edge runs three columns past the screen
@@ -199,3 +202,6 @@ object Rect:
   val Zero: Rect = Rect(0, 0, 0, 0)
 
   def apply(size: Size): Rect = Rect(0, 0, size.width, size.height)
+
+  /** A rectangle anchored at `position` with extent `size` — the inverse of `(rect.position, rect.size)`. */
+  def apply(position: Position, size: Size): Rect = Rect(position.x, position.y, size.width, size.height)

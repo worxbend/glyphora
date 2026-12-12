@@ -37,16 +37,20 @@ final case class Breadcrumb(
     * column it starts at relative to the area and the columns it takes. Separators lie between consecutive segments.
     */
   def segments(width: Int): Seq[Breadcrumb.Segment] =
+    layoutSegments(width).map((segment, _) => segment)
+
+  private def layoutSegments(width: Int): Seq[(Breadcrumb.Segment, String)] =
     if width <= 0 then Seq.empty
     else
-      var x = 0
+      val sepWidth = CharWidth.of(separator)
+      var x        = 0
       folded(width).zipWithIndex.map { case (item, position) =>
-        if position > 0 then x += CharWidth.of(separator)
+        if position > 0 then x += sepWidth
         val label = labelOf(item, width)
         val start = x
         val w     = CharWidth.of(label)
         x += w
-        Breadcrumb.Segment(item, start, w)
+        (Breadcrumb.Segment(item, start, w), label)
       }
 
   /** The index of the item drawn at column `x` (relative to the area) of a `width`-column trail; `None` over a
@@ -57,17 +61,17 @@ final case class Breadcrumb(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      val y = area.y
-      segments(area.width).zipWithIndex.foreach { case (segment, position) =>
+      val y        = area.y
+      val sepWidth = CharWidth.of(separator)
+      layoutSegments(area.width).zipWithIndex.foreach { case ((segment, label), position) =>
         if position > 0 then
-          val sepX = area.x + segment.x - CharWidth.of(separator)
+          val sepX = area.x + segment.x - sepWidth
           buffer.setString(
             sepX,
             y,
             CharWidth.substringByWidth(separator, area.right - sepX),
             style.patch(separatorStyle),
           )
-        val label     = labelOf(segment.item, area.width)
         val itemStyle =
           if segment.item.contains(items.size - 1) then style.patch(currentStyle)
           else if segment.item.isEmpty then style.patch(separatorStyle)
@@ -81,10 +85,10 @@ final case class Breadcrumb(
     item.fold(CharWidth.substringByWidth(ellipsis, width)) { index =>
       val label = items(index)
       if CharWidth.of(label) <= width then label
-      else if CharWidth.of(ellipsis) > width then CharWidth.substringByWidth(ellipsis, width)
       else
-        val room = math.max(0, width - CharWidth.of(ellipsis))
-        CharWidth.substringByWidth(label, room) + ellipsis
+        val ellipsisWidth = CharWidth.of(ellipsis)
+        if ellipsisWidth > width then CharWidth.substringByWidth(ellipsis, width)
+        else CharWidth.substringByWidth(label, width - ellipsisWidth) + ellipsis
     }
 
   /** The items shown at `width`: the whole trail when it fits, else first + fold + the longest tail that fits, else

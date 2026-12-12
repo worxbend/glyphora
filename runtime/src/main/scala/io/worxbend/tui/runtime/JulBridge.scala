@@ -30,15 +30,19 @@ object JulBridge:
   }
 
   /** JUL's seven levels folded onto the five [[LogLevel]]s: `FINEST`/`FINER` are trace, `FINE`/`CONFIG` debug, and a
-    * custom level is placed by its integer value against the standard ones.
+    * custom level is placed by its integer value against the standard ones. A `null` level defaults to
+    * [[LogLevel.Info]].
     */
   def levelOf(level: Level): LogLevel =
-    val value = level.intValue
-    if value >= Level.SEVERE.intValue then LogLevel.Error
-    else if value >= Level.WARNING.intValue then LogLevel.Warning
-    else if value >= Level.INFO.intValue then LogLevel.Info
-    else if value >= Level.FINE.intValue then LogLevel.Debug
-    else LogLevel.Trace
+    Option(level) match
+      case None          => LogLevel.Info
+      case Some(present) =>
+        val value = present.intValue
+        if value >= Level.SEVERE.intValue then LogLevel.Error
+        else if value >= Level.WARNING.intValue then LogLevel.Warning
+        else if value >= Level.INFO.intValue then LogLevel.Info
+        else if value >= Level.FINE.intValue then LogLevel.Debug
+        else LogLevel.Trace
 
   private final class RingHandler(ring: LogRing) extends Handler:
 

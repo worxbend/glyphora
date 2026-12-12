@@ -16,12 +16,17 @@ import scala.concurrent.duration.Duration
   */
 final class EndOfInputSpec extends AnyFunSuite:
 
-  /** Delivers `before`, then reports end of input forever. Counts reads so a spinning loop is visible. */
+  /** Delivers `before`, then reports end of input forever. Counts reads and draws so spinning or post-EOF repaints are
+    * visible.
+    */
   private final class EndingBackend(before: Event*) extends Backend:
     private val scripted                                                  = scala.collection.mutable.Queue.from(before)
     var reads                                                             = 0
+    var draws                                                             = 0
     def size: Either[BackendError, Size]                                  = Right(Size(20, 3))
-    def draw(buffer: Buffer): Either[BackendError, Unit]                  = Right(())
+    def draw(buffer: Buffer): Either[BackendError, Unit]                  =
+      draws += 1
+      Right(())
     def enableRawMode()                                                   = Right(())
     def disableRawMode()                                                  = Right(())
     def enterAlternateScreen()                                            = Right(())
@@ -60,7 +65,7 @@ final class EndOfInputSpec extends AnyFunSuite:
 
   test("an application cannot keep the loop alive past the end of its input"):
     // Unlike Ctrl+C, this is not a request the app may decline: there is no input left to deliver, so a handler that
-    // asks for a redraw gets its frame and the loop still stops.
+    // asks for a redraw gets no post-EOF repaint and the loop still stops.
     val backend = EndingBackend()
     val result  = TerminalRunner(backend, RunnerConfig(tickRate = None)).run(
       _ => (),
@@ -69,3 +74,4 @@ final class EndOfInputSpec extends AnyFunSuite:
     )
     assert(result == Right(()))
     assert(backend.reads == 1)
+    assert(backend.draws == 1)

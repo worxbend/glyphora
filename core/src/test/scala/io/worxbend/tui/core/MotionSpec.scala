@@ -114,6 +114,15 @@ final class MotionSpec extends AnyFunSuite:
     val state  = Iterator.iterate(Spring.State(0.0, 0.0))(spring.step(_, 1.0)).take(10_000).find(spring.settled(_, 1.0))
     assert(state.isDefined)
 
+  test("Spring.withStep converts FiniteDuration to seconds and preserves defaults"):
+    assert(Spring.withStep(50.millis, frequency = 6.0, damping = 0.75) == Spring(6.0, 0.75, 0.05))
+    assert(Spring.withStep(20.millis) == Spring(deltaTime = 0.02))
+
+  test("Spring.withStep enforces the same duration and stability constraints"):
+    assertThrows[IllegalArgumentException](Spring.withStep(Duration.Zero))
+    assertThrows[IllegalArgumentException](Spring.withStep((-1).millis))
+    assertThrows[IllegalArgumentException](Spring.withStep(250.millis))
+
   test("an underdamped spring overshoots its target at least once"):
     val spring = Spring(frequency = 12.0, damping = 0.2)
     var state  = Spring.State(0.0, 0.0)

@@ -704,7 +704,7 @@ trait TuiApp:
     val policy =
       try config.nonInteractive
       catch case NonFatal(_) => NonInteractivePolicy.Fail
-    if policy == NonInteractivePolicy.Fail then None
+    if policy.output == NonInteractivePolicy.Fail then None
     else printTarget.map(target => runPrinting(policy, target))
 
   /** Drives the app over a [[PrintBackend]] at the target's size and writes what the policy asks for. The run ends on

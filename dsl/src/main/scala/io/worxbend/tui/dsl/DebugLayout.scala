@@ -26,54 +26,71 @@ private[dsl] object DebugLayout:
   def enabled(env: Map[String, String]): Boolean =
     env.get(EnvVar).map(_.trim.toLowerCase(java.util.Locale.ROOT)).exists(Set("1", "true", "yes"))
 
+  private final case class Family(parent: InspectedNode, visible: Rect, kids: Vector[InspectedNode])
+
   /** The overlay for `host`'s last frame, as a widget over the whole frame. */
   def overlay(host: ElementHost): Widget =
     (area, buffer) =>
       val all      = Inspector.nodes(host)
-      val withKids =
-        host.decoratedTree.fold(Vector.empty[(InspectedNode, Vector[InspectedNode])])(tree => families(tree, all))
-      withKids.foreach { case (parent, _) => parent.layout.foreach(rect => outline(buffer, rect.intersection(area))) }
-      withKids.foreach { case (parent, kids) => markZeroSized(buffer, area, parent, kids) }
+      val frame    = host.bounds.current
+      val withKids = host.decoratedTree.fold(Vector.empty[Family])(tree => families(tree, all, frame))
+      withKids.foreach(family => outline(buffer, family.visible.intersection(area)))
+      withKids.foreach(family => markZeroSized(buffer, area, family))
 
-  /** Each painted container with its direct children, pairing the decorated tree with the inspector's flat walk. */
+  /** Each painted container with its visible bounds and direct children, pairing the decorated tree with the
+    * inspector's flat walk.
+    */
   private def families(
       tree: Element,
       all: Vector[InspectedNode],
-  ): Vector[(InspectedNode, Vector[InspectedNode])] =
-    var next                                                                                 = 0
-    def walk(node: Element): (InspectedNode, Vector[(InspectedNode, Vector[InspectedNode])]) =
+      frame: NodeBoundsFrame,
+  ): Vector[Family] =
+    var next                                                 = 0
+    def walk(node: Element): (InspectedNode, Vector[Family]) =
       node match
         case viewport: ScrollViewportElement => walk(viewport.inner)
         case _                               =>
-          val self   = all(next)
+          val self    = all(next)
           next += 1
-          val walked = node.children.toVector.map(walk)
-          val own    = Option.when(walked.nonEmpty && self.layout.isDefined)(self -> walked.map(_._1))
+          val visible = ElementTreeSnapshot.Unwrapped.of(node).boundsId.flatMap(frame.entry).map(_.visible)
+          val walked  = node.children.toVector.map(walk)
+          val own     = for
+            vis <- visible
+            if walked.nonEmpty && self.layout.isDefined
+          yield Family(self, vis, walked.map(_._1))
           (self, own.toVector ++ walked.flatMap(_._2))
     walk(tree)._2
 
-  private def markZeroSized(buffer: Buffer, area: Rect, parent: InspectedNode, kids: Vector[InspectedNode]): Unit =
+  private def markZeroSized(buffer: Buffer, area: Rect, family: Family): Unit =
+    val parent     = family.parent
+    val kids       = family.kids
     val horizontal = parent.node match
-      case _: RowElement    => Some(true)
-      case _: ColumnElement => Some(false)
+      case r: RowElement    => Some((true, math.max(0, r.spacing)))
+      case c: ColumnElement => Some((false, math.max(0, c.spacing)))
       case _                => None
+    val clip       = family.visible.intersection(area)
     for
-      across <- horizontal
-      rect   <- parent.layout
+      (across, spacing) <- horizontal
+      rect              <- parent.layout
+      if !clip.isEmpty
     do
       kids.indices.filter(kids(_).layout.isEmpty).foreach { index =>
         val previous = kids.take(index).flatMap(_.layout).lastOption
         val start    = previous.fold(Position(rect.x, rect.y))(prev =>
-          if across then Position(prev.right, prev.y) else Position(prev.x, prev.bottom)
+          if across then Position(prev.right + spacing, prev.y) else Position(prev.x, prev.bottom + spacing)
         )
-        val clamped  = Position(
-          math.max(rect.x, math.min(start.x, rect.right - 1)),
-          math.max(rect.y, math.min(start.y, rect.bottom - 1)),
-        )
-        if area.contains(clamped) && rect.contains(clamped) then
-          val at   = ownerOf(buffer, clamped.x, clamped.y)
-          val cell = buffer.get(at)
-          buffer.set(at, if cell.isBlank then Cell("•", ZeroStyle) else cell.copy(style = ZeroStyle))
+        val clipped  =
+          if across then start.x < clip.x || (start.x >= clip.right && rect.right > clip.right)
+          else start.y < clip.y || (start.y >= clip.bottom && rect.bottom > clip.bottom)
+        if !clipped then
+          val clamped = Position(
+            math.max(clip.x, math.min(start.x, clip.right - 1)),
+            math.max(clip.y, math.min(start.y, clip.bottom - 1)),
+          )
+          if clip.contains(clamped) && rect.contains(clamped) then
+            val at   = ownerOf(buffer, clamped.x, clamped.y)
+            val cell = buffer.get(at)
+            buffer.set(at, if cell.isBlank then Cell("•", ZeroStyle) else cell.copy(style = ZeroStyle))
       }
 
   /** The cell a mark at `(x, y)` lands on: the wide grapheme that owns the column when it is a continuation, which

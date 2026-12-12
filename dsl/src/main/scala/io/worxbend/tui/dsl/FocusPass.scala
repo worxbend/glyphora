@@ -104,8 +104,10 @@ private[dsl] object FocusPass:
     // the scroll views enclosing the node being transformed, innermost first, each gathering the visibility request it
     // will act on before it paints — the focused descendant's, or the first `.ensureVisible` mark's
     private var revealing      = List.empty[PendingReveal]
+    private var activeToolbar  = Option.empty[Int]
 
     def run(root: Element): Element =
+      tracker.clearSlidingMembers()
       val decorated = transform(
         root,
         ancestorInert = false,
@@ -142,7 +144,13 @@ private[dsl] object FocusPass:
       signalDemands(element, states)
       val current      = inputWrapped(element, built, inert, disabled, states, inherited)
       markVisible(element, inert, nodeId)
+      val outerToolbar = activeToolbar
+      if !inert then
+        element match
+          case _: ToolbarElement => activeToolbar = Some(nodeId)
+          case _                 => ()
       val children     = transformChildren(element, current, inert, disabled, cascade, unselectable, aware)
+      activeToolbar = outerToolbar
       recordWrapped(element, current, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
         .withChildren(children)
 
@@ -206,6 +214,7 @@ private[dsl] object FocusPass:
       if index == tracker.focusedIndex then
         focusedTrail = Some(trail.reverse.toVector)
         revealing.foreach(_.focus(RevealProbe.focusId(index)))
+      activeToolbar.foreach(stripId => tracker.recordSlidingMember(index, stripId))
       sinks.onTargetPath(target, trail)
       sinks.onTargetNode(target, built)
       TrackedElement(
@@ -364,14 +373,16 @@ private[dsl] object FocusPass:
       case pointer: PointerElement => pointer.copy(inner = wrap(pointer.inner))
       case other                   => wrap(other)
 
-  /** `current` with a [[RevealElement]] around the node — under any input wrapper, for the reason [[boundsWrapped]]
-    * gives.
+  /** `current` with a [[RevealElement]] around the node — under any input or bounds wrapper, for the reason
+    * [[boundsWrapped]] gives and so `ElementTreeSnapshot`/`Inspector` keep finding `BoundsElement` first.
     */
   private def revealWrapped(current: Element, id: String): Element =
     current match
-      case tracked: TrackedElement => tracked.copy(inner = RevealElement(tracked.inner, id))
-      case pointer: PointerElement => pointer.copy(inner = RevealElement(pointer.inner, id))
-      case other                   => RevealElement(other, id)
+      case tracked: TrackedElement      => tracked.copy(inner = revealWrapped(tracked.inner, id))
+      case pointer: PointerElement      => pointer.copy(inner = revealWrapped(pointer.inner, id))
+      case bounds: BoundsElement        => bounds.copy(inner = revealWrapped(bounds.inner, id))
+      case caret: CaretOcclusionElement => caret.copy(inner = revealWrapped(caret.inner, id))
+      case other                        => RevealElement(other, id)
 
   /** A scroll view renders its content into an offscreen buffer, so every rect the content subtree is handed — and
     * hence every area recorded underneath it — is in content coordinates. Wrapping the content re-anchors those records

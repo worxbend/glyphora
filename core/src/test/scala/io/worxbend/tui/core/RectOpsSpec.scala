@@ -33,6 +33,12 @@ final class RectOpsSpec extends AnyFunSuite:
   test("centered inside a rect with a negative extent is empty, never negative"):
     assert(Rect(0, 0, -2, 3).centered(4, 1).width == 0)
 
+  test("centered(size) matches centered(width, height)"):
+    val outer = Rect(2, 3, 10, 6)
+    assert(outer.centered(Size(4, 2)) == outer.centered(4, 2))
+    assert(outer.centered(Size(20, 20)) == outer.centered(20, 20))
+    assert(outer.centered(Size(-4, 2)) == outer.centered(-4, 2))
+
   test("intersects is true only when the rects share a cell"):
     assert(Rect(0, 0, 4, 4).intersects(Rect(2, 2, 4, 4)))
     assert(!Rect(0, 0, 4, 4).intersects(Rect(4, 0, 4, 4)))
@@ -50,6 +56,7 @@ final class RectOpsSpec extends AnyFunSuite:
     assert(rect.size == Size(4, 5))
     // and the two halves put back together are the rect again
     assert(Rect(rect.position.x, rect.position.y, rect.size.width, rect.size.height) == rect)
+    assert(Rect(rect.position, rect.size) == rect)
 
   test("contains agrees whether it is given a Position or a coordinate pair"):
     val rect = Rect(2, 3, 4, 5)

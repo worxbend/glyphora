@@ -9,7 +9,7 @@ import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable, interrupti
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
 
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{Duration, DurationInt}
 import scala.util.chaining.scalaUtilChainingOps
 
 /** The production boundary for a wake that lands inside a sequence: [[EventPump.poll]] turns the interrupt into
@@ -53,3 +53,38 @@ final class EventPumpWakeSpec extends AnyFunSuite:
     returned.countDown()
     waker.get().foreach(_.join(5000))
     assert(!Thread.interrupted())
+
+  test("pause interrupts an active mid-sequence reply read and preserves the partial sequence"):
+    val inEscape = CountDownLatch(1)
+    val release  = CountDownLatch(1)
+    var step     = 0
+    val pump     = EventPump(
+      InputDecoder { _ =>
+        step += 1
+        if step == 1 then Esc
+        else if step == 2 then
+          inEscape.countDown()
+          try
+            val _ = release.await(5, TimeUnit.SECONDS)
+          catch case _: InterruptedException => throw new java.io.InterruptedIOException("pause")
+          NothingAvailable
+        else if step == 3 then 'x'.toInt
+        else NothingAvailable
+      }
+    )
+    val reply    = AtomicReference[Option[io.worxbend.tui.core.Position]](None)
+    val reader   = Thread(() => reply.set(pump.readCursorReport(Duration.Inf)), "reply-pause-reader")
+    reader.start()
+    try
+      assert(inEscape.await(5, TimeUnit.SECONDS))
+      pump.pause()
+      reader.join(5000)
+      assert(!reader.isAlive)
+      assert(reply.get().isEmpty)
+      pump.resume()
+      assert(pump.poll(100.millis) == Right(None))
+      assert(pump.poll(100.millis) == Right(Some(Event.Key(KeyEvent(KeyCode.Char('x'), KeyModifiers.Alt)))))
+    finally
+      release.countDown()
+      reader.interrupt()
+      reader.join(5000)

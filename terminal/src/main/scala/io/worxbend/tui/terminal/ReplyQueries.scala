@@ -28,7 +28,7 @@ import scala.concurrent.duration.{Duration, FiniteDuration}
 private[terminal] final class ReplyQueries(
     screenOwnership: AnyRef,
     emit: String => Unit,
-    decoder: InputDecoder,
+    pump: EventPump,
     env: Map[String, String],
 ):
 
@@ -65,17 +65,17 @@ private[terminal] final class ReplyQueries(
         emit(AnsiSequences.QueryTerminalVersion)
         emit(AnsiSequences.QueryPrimaryDeviceAttributes)
       }
-      decoder.readCapabilityReport(timeout)
+      pump.readCapabilityReport(timeout)
 
   /** Writes `ESC[6n` and waits up to `timeout` for the cursor report, or answers `None` when the terminal never does.
     */
   def cursorPosition(timeout: Duration): Option[Position] =
     emit(AnsiSequences.RequestCursorPosition)
-    decoder.readCursorReport(timeout)
+    pump.readCursorReport(timeout)
 
   /** Writes `ESC[14t` and waits up to `timeout` for the text-area size, or answers `None` when the terminal never
     * replies — the ordinary outcome, including on most Windows terminals.
     */
   def textAreaSize(timeout: FiniteDuration): Option[Size] =
     emit(AnsiSequences.RequestTextAreaPixels)
-    decoder.readTextAreaSize(timeout)
+    pump.readTextAreaSize(timeout)

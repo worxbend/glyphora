@@ -83,9 +83,8 @@ final case class Calendar(
 
   /** One row per header shown plus one per week row the month touches, at any width. */
   override def heightAt(width: Int): Option[Int] =
-    val _         = width
-    val yearMonth = clampedMonth
-    Some(headerRows + filledSlots(columnOf(yearMonth.atDay(1)), yearMonth.lengthOfMonth) / DaysPerWeek)
+    val _ = width
+    Some(headerRows + gridLayout(clampedMonth).totalSlots / DaysPerWeek)
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
@@ -108,12 +107,23 @@ final case class Calendar(
     val onDay   = column >= 0 && column < GridWidth && column % SlotStride < DayColumnWidth
     if area.isEmpty || !onDay || row < 0 || y >= area.bottom || dayLeft + DayColumnWidth > area.right then None
     else
-      val first   = clampedMonth.atDay(1)
-      val slot    = row * DaysPerWeek + column / SlotStride
-      val inMonth = slot >= columnOf(first) && slot < columnOf(first) + clampedMonth.lengthOfMonth
-      if inMonth || (showSurroundingDays && slot < filledSlots(columnOf(first), clampedMonth.lengthOfMonth)) then
-        dateAt(first, slot - columnOf(first))
+      val slot = row * DaysPerWeek + column / SlotStride
+      gridLayout(clampedMonth).slotDate(slot).map((date, _) => date)
+
+  private final case class GridLayout(first: LocalDate, firstColumn: Int, monthSlots: Int, totalSlots: Int):
+    def visibleSlots: Int = if showSurroundingDays then totalSlots else monthSlots
+
+    def slotDate(slot: Int): Option[(LocalDate, Boolean)] =
+      val inMonth = slot >= firstColumn && slot < monthSlots
+      if slot >= 0 && slot < visibleSlots && (inMonth || showSurroundingDays) then
+        dateAt(first, slot - firstColumn).map((_, inMonth))
       else None
+
+  private def gridLayout(yearMonth: YearMonth): GridLayout =
+    val first       = yearMonth.atDay(1)
+    val firstColumn = columnOf(first)
+    val length      = yearMonth.lengthOfMonth
+    GridLayout(first, firstColumn, firstColumn + length, filledSlots(firstColumn, length))
 
   /** The month named by `year` and `month`, clamped into what `YearMonth` accepts. */
   private def clampedMonth: YearMonth =
@@ -153,25 +163,18 @@ final case class Calendar(
     cut + " " * math.max(0, DayColumnWidth - CharWidth.of(cut))
 
   private def drawDays(area: Rect, buffer: Buffer, yearMonth: YearMonth): Unit =
-    val first       = yearMonth.atDay(1)
-    val firstColumn = columnOf(first)
-    val monthSlots  = firstColumn + yearMonth.lengthOfMonth
-    // with surrounding days the grid is filled out to the end of the last week the month touches, so no week row is
-    // left half-drawn; without them it stops at the last day of the month, as it always has
-    val slots       = if showSurroundingDays then filledSlots(firstColumn, yearMonth.lengthOfMonth) else monthSlots
-    (0 until slots).foreach { slot =>
-      val inMonth = slot >= firstColumn && slot < monthSlots
-      if inMonth || showSurroundingDays then
-        dateAt(first, slot - firstColumn).foreach { date =>
-          val x = area.x + (slot % DaysPerWeek) * SlotStride
-          val y = gridTop(area) + slot / DaysPerWeek
-          // a grid cell is two columns wide: drop the ones the area cannot hold rather than write past its edges
-          if x + DayColumnWidth <= area.right && y < area.bottom then
-            // `String.format`, not the `f` interpolator: `f"%2d"` formats through the default FORMAT locale (its
-            // digits and padding, not just its number grouping), which is exactly what this widget's own `locale`
-            // parameter exists to avoid — see the class Scaladoc.
-            buffer.setString(x, y, String.format(locale, "%2d", date.getDayOfMonth), styleFor(date, inMonth))
-        }
+    val grid = gridLayout(yearMonth)
+    (0 until grid.visibleSlots).foreach { slot =>
+      grid.slotDate(slot).foreach { (date, inMonth) =>
+        val x = area.x + (slot % DaysPerWeek) * SlotStride
+        val y = gridTop(area) + slot / DaysPerWeek
+        // a grid cell is two columns wide: drop the ones the area cannot hold rather than write past its edges
+        if x + DayColumnWidth <= area.right && y < area.bottom then
+          // `String.format`, not the `f` interpolator: `f"%2d"` formats through the default FORMAT locale (its
+          // digits and padding, not just its number grouping), which is exactly what this widget's own `locale`
+          // parameter exists to avoid — see the class Scaladoc.
+          buffer.setString(x, y, String.format(locale, "%2d", date.getDayOfMonth), styleFor(date, inMonth))
+      }
     }
 
   /** The style one day cell is drawn with: the calendar's `style` for a day of this month and `surroundingStyle` for a

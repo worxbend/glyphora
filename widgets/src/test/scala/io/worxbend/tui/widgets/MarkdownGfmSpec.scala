@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Color, Modifiers}
+import io.worxbend.tui.core.{Alignment, Color, Line, Modifiers, Span}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 import io.worxbend.tui.testsupport.GoldenFrames
 
@@ -78,3 +78,13 @@ final class MarkdownGfmSpec extends AnyFunSuite:
     val options = MarkdownOptions(bullets = Seq("-"), taskDone = "[x]", taskOpen = "[ ]", listIndent = 4)
     val buffer  = rendered(Markdown("- a\n  - b\n- [x] c", options = options), 20, 3)
     assert(trimmedLines(buffer) == Seq("- a", "    - b", "[x] c"))
+
+  test("MarkdownTable.lines handles short, empty, and over-wide rows without throwing"):
+    val header = Seq(Line(Seq(Span.raw("a"))), Line(Seq(Span.raw("b"))))
+    val rows   = Seq(
+      Seq.empty,
+      Seq(Line(Seq(Span.raw("1")))),
+      Seq(Line(Seq(Span.raw("2"))), Line(Seq(Span.raw("3"))), Line(Seq(Span.raw("extra")))),
+    )
+    val lines  = MarkdownTable.lines(header, Seq(Alignment.Left), rows, 20, MarkdownTheme(), TableOverflow.Wrap)
+    assert(lines.map(_.plainText.stripTrailing) == Seq("a │ b", "──┼──", "  │", "1 │", "2 │ 3"))

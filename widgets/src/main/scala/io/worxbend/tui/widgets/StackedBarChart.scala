@@ -33,11 +33,12 @@ final case class StackedBarChart(
     val maxTotal    = max.fold(tallest.toDouble)(_.toDouble)
     if area.isEmpty || data.isEmpty || chartHeight <= 0 || maxTotal <= 0 then ()
     else
-      val stride = ColumnChart.stride(barWidth, barGap)
+      val palette = SeriesPalette.resolve(styles)
+      val stride  = ColumnChart.stride(barWidth, barGap)
       data.zipWithIndex.foreach { case ((label, values), barIndex) =>
         val barLeft = ColumnChart.barLeftAt(area, barIndex, stride)
         if ColumnChart.fits(area, barLeft, barWidth) then
-          drawStack(buffer, area, barLeft, chartHeight, values, maxTotal)
+          drawStack(buffer, area, barLeft, chartHeight, values, maxTotal, palette)
           if showLabels then ColumnChart.drawCentredLabel(buffer, area, barLeft, barWidth, label, labelStyle)
       }
 
@@ -56,17 +57,19 @@ final case class StackedBarChart(
       chartHeight: Int,
       values: Seq[Long],
       maxTotal: Double,
+      palette: IndexedSeq[Style],
   ): Unit =
     var bottom = area.y + chartHeight
     values.zipWithIndex.foreach { (value, series) =>
       val cells = math.min(chartHeight.toLong, math.round(math.max(0L, value).toDouble / maxTotal * chartHeight)).toInt
       // each segment rounds up independently, so a tall stack can ask for more rows than the chart has
       val top   = math.max(area.y, bottom - cells)
+      val cell  = Cell("█", SeriesPalette.cycle(palette, series))
       var y     = top
       while y < bottom do
         var x = barLeft
         while x < barLeft + barWidth do
-          buffer.set(x, y, Cell("█", SeriesPalette.cycle(styles, series)))
+          buffer.set(x, y, cell)
           x += 1
         y += 1
       bottom = top

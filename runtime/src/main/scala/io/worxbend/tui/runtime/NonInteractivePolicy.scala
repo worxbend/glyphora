@@ -39,10 +39,9 @@ enum NonInteractivePolicy:
     * prints. `Fail` stays `Fail`; a policy already waiting takes the new timeout.
     */
   def awaitIdle(timeout: FiniteDuration): NonInteractivePolicy =
-    this match
-      case Fail                   => Fail
-      case AwaitingIdle(inner, _) => AwaitingIdle(inner, timeout)
-      case printing               => AwaitingIdle(printing, timeout)
+    output match
+      case Fail     => Fail
+      case printing => AwaitingIdle(printing, timeout)
 
   /** What is printed: this policy itself, or the one an
     * [[io.worxbend.tui.runtime.NonInteractivePolicy.AwaitingIdle AwaitingIdle]] wraps.
@@ -55,5 +54,5 @@ enum NonInteractivePolicy:
   /** How long the run may wait for the app to settle, when it waits at all. */
   def idleTimeout: Option[FiniteDuration] =
     this match
-      case AwaitingIdle(_, timeout) => Some(timeout)
-      case _                        => None
+      case AwaitingIdle(_, timeout) if output != Fail => Some(timeout)
+      case _                                          => None

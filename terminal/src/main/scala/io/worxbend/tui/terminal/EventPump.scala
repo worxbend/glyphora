@@ -1,18 +1,18 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Event, Size}
+import io.worxbend.tui.core.{Event, Position, Size}
 
 import java.io.InterruptedIOException
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
-import scala.concurrent.duration.Duration
+import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.util.control.NonFatal
 
 /** The wake/poll machinery behind [[JLine3Backend.readEvent]] and [[JLine3Backend.wake]]: the pending events the signal
   * handlers post, and the interruptible blocking read they are posted to.
   *
-  * Threading: [[poll]] runs on the render thread alone — it is the one reader of the decoder. [[postResize]],
-  * [[postInterrupt]] and [[wake]] are safe from any thread, which is what JLine's signal-dispatch thread and the
-  * runner's background work call them from.
+  * Threading: [[poll]] and the reply-query reads run on the render thread alone — `EventPump` is the one reader of the
+  * decoder. [[postResize]], [[postInterrupt]] and [[wake]] are safe from any thread, which is what JLine's
+  * signal-dispatch thread and the runner's background work call them from.
   */
 private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: Thread => Unit):
 
@@ -144,7 +144,38 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
       }
   }
 
-  /** Cuts short an in-flight [[poll]].
+  /** Reads the capability probe report under reader ownership, returning [[TerminalCapabilities.unknown]] if paused or
+    * interrupted.
+    */
+  def readCapabilityReport(timeout: FiniteDuration): TerminalCapabilities =
+    readReply(TerminalCapabilities.unknown)(decoder.readCapabilityReport(timeout))
+
+  /** Reads a cursor-position report under reader ownership, returning `None` if paused or interrupted. */
+  def readCursorReport(timeout: Duration): Option[Position] =
+    readReply(None)(decoder.readCursorReport(timeout))
+
+  /** Reads a text-area pixel-size report under reader ownership, returning `None` if paused or interrupted. */
+  def readTextAreaSize(timeout: FiniteDuration): Option[Size] =
+    readReply(None)(decoder.readTextAreaSize(timeout))
+
+  /** Collects the pixel size carried by the last in-band resize report, once. */
+  def takeInBandPixels(): Option[Size] =
+    readerOwnership.synchronized(decoder.takeInBandPixels())
+
+  private def readReply[A](fallback: => A)(read: => A): A = readerOwnership.synchronized {
+    pollingThread.set(Some(Thread.currentThread()))
+    try
+      if paused then fallback
+      else read
+    catch case _: InterruptedIOException => fallback
+    finally
+      interruptGuard.synchronized {
+        pollingThread.set(None)
+        val _ = Thread.interrupted()
+      }
+  }
+
+  /** Cuts short an in-flight [[poll]] or reply read.
     *
     * JLine's reader waits on a monitor and converts an interrupt into an `InterruptedIOException` that it throws *and
     * clears* (`NonBlockingReaderImpl.read`), so the reader stays usable and no buffered input is lost.

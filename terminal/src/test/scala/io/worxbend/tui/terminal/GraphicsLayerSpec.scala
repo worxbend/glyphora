@@ -313,6 +313,65 @@ final class GraphicsLayerSpec extends AnyFunSuite:
     assert(again.draw(other).isRight)
     assert(again.rawSequences.single.contains(kittyDisplay(1) + KittyGraphics.payload(image)))
 
+  test("headless scrollRegion forgets kitty pictures and redraws them on the next identical frame"):
+    val backend = kittyBackend()
+    assert(backend.draw(frame()).isRight)
+    assert(backend.scrollRegionUp(RowRange(0, 3), 1).isRight)
+    assert(backend.rawSequences.size == 2)
+    assert(backend.rawSequences(1) == KittyGraphics.delete(1))
+    assert(backend.draw(frame()).isRight)
+    assert(backend.rawSequences.size == 3)
+    assert(backend.rawSequences.last.contains(kittyDisplay(2)))
+
+  test("headless scrollRegion forgets iTerm2 pictures so the next identical frame emits them again"):
+    val backend = HeadlessBackend(Size(10, 4))
+    backend.capabilitiesTo(TerminalCapabilities(inlineImages = Support.Yes))
+    assert(backend.draw(frame()).isRight)
+    assert(backend.scrollRegionDown(RowRange(0, 3), 1).isRight)
+    assert(backend.rawSequences.size == 1)
+    assert(backend.draw(frame()).isRight)
+    assert(backend.rawSequences.size == 2)
+    assert(backend.rawSequences.last.contains(s"$Esc]1337;File=inline=1;"))
+
+  test("headless zero-line or out-of-range scroll leaves kitty pictures intact"):
+    val backend = kittyBackend()
+    assert(backend.draw(frame()).isRight)
+    assert(backend.scrollRegionUp(RowRange(0, 3), 0).isRight)
+    assert(backend.scrollRegionUp(RowRange(0, 100), 1).isLeft)
+    assert(backend.draw(frame()).isRight)
+    assert(backend.rawSequences.size == 1)
+
+  test("headless screen-disturbing operations force the next draw to delete and redraw kitty pictures"):
+    val operations: Seq[(String, HeadlessBackend => Unit)] = Seq(
+      ("clearRegion", b => assert(b.clearRegion(ClearType.All).isRight)),
+      ("enterAlternateScreen", b => assert(b.enterAlternateScreen().isRight)),
+      ("reserveInlineRows", b => assert(b.reserveInlineRows(2).isRight)),
+      ("appendLines", b => assert(b.appendLines(2).isRight)),
+      ("suspend", b => assert(b.suspend(()).isRight)),
+      ("requestFullRedraw", b => b.requestFullRedraw()),
+    )
+    for (name, disturb) <- operations do
+      val backend = kittyBackend()
+      assert(backend.draw(frame()).isRight, name)
+      disturb(backend)
+      assert(backend.draw(frame()).isRight, name)
+      assert(backend.rawSequences.size == 2, name)
+      assert(backend.rawSequences.last.startsWith(KittyGraphics.delete(1)), name)
+      assert(backend.rawSequences.last.contains(kittyDisplay(2)), name)
+      assert(backend.draw(frame()).isRight, name)
+      assert(backend.rawSequences.size == 2, name)
+
+  test("a failed headless draw preserves a pending graphics repaint for the retry"):
+    val backend = kittyBackend()
+    assert(backend.draw(frame()).isRight)
+    assert(backend.clearRegion(ClearType.All).isRight)
+    backend.failNext(HeadlessBackend.Op.Draw, BackendError.Io(new IOException("injected")))
+    assert(backend.draw(frame()).isLeft)
+    assert(backend.draw(frame()).isRight)
+    assert(backend.rawSequences.size == 2)
+    assert(backend.rawSequences.last.startsWith(KittyGraphics.delete(1)))
+    assert(backend.rawSequences.last.contains(kittyDisplay(2)))
+
   extension (sequences: Seq[String])
     private def single: String =
       assert(sequences.size == 1, sequences)

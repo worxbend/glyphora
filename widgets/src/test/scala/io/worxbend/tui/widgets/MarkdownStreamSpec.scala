@@ -88,3 +88,10 @@ final class MarkdownStreamSpec extends AnyFunSuite:
     assert(stream.markdown() eq stream.markdown())
     stream.clear()
     assert(stream.text.isEmpty)
+
+  test("MarkdownParser.runLengthAt returns None on out-of-bounds indices and the consumed length on valid runs"):
+    assert(MarkdownParser.runLengthAt("", 0).isEmpty)
+    assert(MarkdownParser.runLengthAt("**a**", -1).isEmpty)
+    assert(MarkdownParser.runLengthAt("**a**", 5).isEmpty)
+    assert(MarkdownParser.runLengthAt("**a**", 0).contains(5))
+    assert(MarkdownParser.runLengthAt("[x](u)", 0).contains(6))

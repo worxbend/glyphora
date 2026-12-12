@@ -155,28 +155,20 @@ final case class Chart(
     if area.width >= 3 && area.height >= 3 + titleRows then
       // Explicit labels win over the two auto-formatted bounds: `showLabels` is the shorthand for "label the axis
       // with its own range", and a caller who has said what the rows mean has answered that already.
-      val (yLow, yHigh) = (yBounds.min, yBounds.max)
-      val labels        =
-        if options.yLabels.nonEmpty then options.yLabels
-        else if options.showLabels then Seq(formatBound(yHigh), formatBound(yLow))
-        else Seq.empty
-      val gutter        = labelGutter(area, labels)
-      val axisX         = area.x + gutter
-      val plotTop       = area.y + options.yTitle.size
-      val axisRow       = area.bottom - 1 - options.xTitle.size - labelRows
+      val yLabelPlan = yAxisLabels
+      val gutter     = labelGutter(area, yLabelPlan.allLabels)
+      val axisX      = area.x + gutter
+      val plotTop    = area.y + options.yTitle.size
+      val axisRow    = area.bottom - 1 - options.xTitle.size - labelRows
       drawAxes(axisX, plotTop, axisRow, area.right, buffer)
-      val plotArea      = Rect(axisX + 1, plotTop, area.width - gutter - 1, axisRow - plotTop)
+      val plotArea   = Rect(axisX + 1, plotTop, area.width - gutter - 1, axisRow - plotTop)
       // One canvas pass per distinct (resolution, marker) pair, in the order those pairs first appear, so a chart
       // whose datasets override nothing is still exactly one pass drawing exactly the frame it always drew.
       groupedBySurface.foreach { case ((groupResolution, groupMarker), group) =>
         Canvas(xBounds, yBounds, group.map(shapeOf), marker = groupMarker, resolution = groupResolution)
           .render(plotArea, buffer)
       }
-      if gutter > 0 then
-        if options.yLabels.nonEmpty then drawYLabels(buffer, area.x, gutter, plotTop, axisRow)
-        else
-          drawLabel(buffer, area.x, gutter, plotTop, labels.head)
-          drawLabel(buffer, area.x, gutter, axisRow - 1, labels.last)
+      if gutter > 0 then drawYAxisLabels(yLabelPlan, buffer, area.x, gutter, plotTop, axisRow)
       if options.showLegend then drawLegend(plotArea, buffer)
       if labelRows > 0 then drawXLabels(buffer, axisX + 1, area.right, axisRow + 1)
       drawTitles(buffer, area, axisX)
@@ -248,6 +240,37 @@ final case class Chart(
             takenTo = start + span + 1
       }
 
+  private enum YAxisLabels:
+    case Empty
+    case AutoBounds(high: String, low: String)
+    case Explicit(labels: Seq[String])
+
+    def allLabels: Seq[String] = this match
+      case Empty              => Seq.empty
+      case AutoBounds(hi, lo) => Seq(hi, lo)
+      case Explicit(labels)   => labels
+
+  private def yAxisLabels: YAxisLabels =
+    if options.yLabels.nonEmpty then YAxisLabels.Explicit(options.yLabels)
+    else if options.showLabels then YAxisLabels.AutoBounds(formatBound(yBounds.max), formatBound(yBounds.min))
+    else YAxisLabels.Empty
+
+  private def drawYAxisLabels(
+      plan: YAxisLabels,
+      buffer: Buffer,
+      areaX: Int,
+      gutter: Int,
+      plotTop: Int,
+      axisRow: Int,
+  ): Unit =
+    plan match
+      case YAxisLabels.Empty              => ()
+      case YAxisLabels.AutoBounds(hi, lo) =>
+        drawLabel(buffer, areaX, gutter, plotTop, hi)
+        drawLabel(buffer, areaX, gutter, axisRow - 1, lo)
+      case YAxisLabels.Explicit(labels)   =>
+        drawYLabels(labels, buffer, areaX, gutter, plotTop, axisRow)
+
   /** Writes the y labels down the gutter left of the vertical rule, first label at the bottom.
     *
     * Bottom-to-top is the direction the axis itself runs: the first label describes the axis origin, which is the row
@@ -260,14 +283,21 @@ final case class Chart(
     * truncated to the gutter rather than allowed to run into the plot: unlike an x label there is no neighbouring
     * column to confuse it with, and a gutter is only ever as wide as the widest label asked for.
     */
-  private def drawYLabels(buffer: Buffer, areaX: Int, gutter: Int, plotTop: Int, axisRow: Int): Unit =
+  private def drawYLabels(
+      labels: Seq[String],
+      buffer: Buffer,
+      areaX: Int,
+      gutter: Int,
+      plotTop: Int,
+      axisRow: Int,
+  ): Unit =
     val rows = axisRow - plotTop + 1
     if rows > 0 then
-      options.yLabels.zipWithIndex.foreach { (label, index) =>
+      labels.zipWithIndex.foreach { (label, index) =>
         // the fraction of the axis this label sits at, measured from the origin row upward
         val fromBottom =
-          if options.yLabels.sizeIs <= 1 then 0
-          else math.round(index.toDouble * (rows - 1) / (options.yLabels.size - 1)).toInt
+          if labels.sizeIs <= 1 then 0
+          else math.round(index.toDouble * (rows - 1) / (labels.size - 1)).toInt
         val row        = axisRow - math.min(fromBottom, rows - 1)
         drawLabel(buffer, areaX, gutter, row, CharWidth.substringByWidth(label, gutter))
       }

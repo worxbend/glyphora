@@ -84,6 +84,22 @@ final class ElementTreeSnapshotSpec extends AnyFunSuite with PilotFixture:
         |        text @ 2,4 9x1""".stripMargin
     assert(ElementTreeSnapshot.render(host) == expected)
 
+  test("an ensureVisible element keeps its bounds in both ElementTreeSnapshot and Inspector"):
+    val host       = ElementHost()
+    host.enableFullBoundsRecording()
+    val view: View = column(
+      text("note").ensureVisible.length(1),
+      button("Save")(()).key("save").ensureVisible.length(1),
+    )
+    host.render(Rect(0, 0, 20, 4), Buffer(Rect(0, 0, 20, 4)), Theme.Dark, view)
+    val expected   =
+      """column @ 0,0 20x4
+        |  text Length(1) @ 0,0 20x1
+        |  button key=save focus=0 focused Length(1) @ 0,1 20x1""".stripMargin
+    assert(ElementTreeSnapshot.render(host) == expected)
+    val inspected  = Inspector.nodes(host)
+    assert(inspected.map(_.layout) == Vector(Some(Rect(0, 0, 20, 4)), Some(Rect(0, 0, 20, 1)), Some(Rect(0, 1, 20, 1))))
+
   test("rendered through a running app, the snapshot is read on the render thread"):
     val app     = new TuiApp:
       def view(using ReactiveScope, Theme): Element = settings

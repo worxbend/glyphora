@@ -90,6 +90,9 @@ private[terminal] final class InputDecoder(
   /** An overrun CSI scan still discarding towards its final byte when a wake landed. See [[scanCsi]]. */
   private var csiOverrun: Option[CsiProgress] = None
 
+  /** Whether the most recent [[decodeOnce]] was cut short mid-sequence by an `InterruptedIOException`. */
+  private var wakeInterrupted = false
+
   /** Whether the stream has already reported end of file.
     *
     * End of file is permanent, so this is a latch: once it is set, [[decode]] answers `Event.EndOfInput` without
@@ -125,6 +128,7 @@ private[terminal] final class InputDecoder(
 
   /** [[decode]] without the deferred queue: one read, one decode. */
   private def decodeOnce(timeoutMillis: Long): Option[Event] =
+    wakeInterrupted = false
     if ended then Some(Event.EndOfInput)
     else if paste.nonEmpty then paste.flatMap(decodePaste)
     else if controlString.nonEmpty then controlString.flatMap(resumeControlString)
@@ -141,7 +145,10 @@ private[terminal] final class InputDecoder(
         // interrupt on the read of `first` itself is left to the caller: nothing was consumed, and `EventPump` already
         // reads it as "nothing arrived".
         try decodeFirst(first)
-        catch case _: InterruptedIOException => None
+        catch
+          case _: InterruptedIOException =>
+            wakeInterrupted = true
+            None
 
   /** Reads the terminal's reply to a Device Status Report, giving up after `timeout`.
     *
@@ -215,6 +222,7 @@ private[terminal] final class InputDecoder(
         if unbounded then InputDecoder.UnboundedPollMillis
         else math.max(1L, (deadline - nanoTime()) / NanosPerMilli)
       decodeOnce(remaining).foreach(replies.defer)
+      if wakeInterrupted then throw new InterruptedIOException("wake")
     arrived()
 
   private def decodeFirst(first: Int): Option[Event] =
@@ -353,6 +361,7 @@ private[terminal] final class InputDecoder(
               catch
                 case _: InterruptedIOException =>
                   requeue(Seq(Esc))
+                  wakeInterrupted = true
                   None
         else
           val c = nextInSequence()
@@ -368,7 +377,9 @@ private[terminal] final class InputDecoder(
     catch
       // the wake consumed no character: the skip, its terminator state and its length budget stay exactly as they are,
       // and the next decode resumes discarding before it reads anything as a key
-      case _: InterruptedIOException => result
+      case _: InterruptedIOException =>
+        wakeInterrupted = true
+        result
 
   /** Mutable progress of a control-string skip, confined to the decoder's one reading thread and retained only until
     * the string ends. `consumed` is the budget behind [[MaxControlStringLength]]; a wake leaves it where it was.
@@ -445,6 +456,7 @@ private[terminal] final class InputDecoder(
         case wake: InterruptedIOException =>
           if progress.overrun then
             csiOverrun = Some(progress)
+            wakeInterrupted = true
             done = true
           else
             requeue('['.toInt +: progress.params.toSeq.map(_.toInt))
@@ -757,7 +769,10 @@ private[terminal] final class InputDecoder(
         progress.delivered = true
         progress.content.clear()
         Some(event)
-    catch case _: InterruptedIOException => None
+    catch
+      case _: InterruptedIOException =>
+        wakeInterrupted = true
+        None
 
   /** SS3 sequences (`ESC O x`): F1-F4, Home/End, the DECCKM application-mode cursor keys, and the DECKPAM application
     * keypad.

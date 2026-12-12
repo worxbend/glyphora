@@ -18,10 +18,17 @@ final class PersistedSpec extends AnyFunSuite:
 
   private def pumpUntil(deadlineMillis: Long)(done: => Boolean): Unit =
     val end = System.currentTimeMillis() + deadlineMillis
-    while !done && System.currentTimeMillis() < end do
+    while !(done && RenderThread.capture().isIdle) && System.currentTimeMillis() < end do
       RenderThread.drainPending()
       Thread.sleep(2)
     RenderThread.drainPending()
+
+  private def withFullDetachedQueue(body: => Unit): Unit =
+    pumpUntil(3000)(RenderThread.capture().isIdle)
+    try
+      (1 to RenderThread.DetachedQueueLimit).foreach(_ => RenderThread.runLater(()))
+      body
+    finally RenderThread.drainPending()
 
   private def withTempDir(body: Path => Unit): Unit =
     val dir = Files.createTempDirectory("glyphora-persisted")
@@ -117,10 +124,10 @@ final class PersistedSpec extends AnyFunSuite:
       val derived  = Computed(signal.get._2)
       assert(derived.peek == 0)
       // fill the detached owner's callback capacity, so the writer's Async.run is refused at admission
-      (1 to RenderThread.DetachedQueueLimit).foreach(_ => RenderThread.runLater(()))
-      signal.set("refused" -> 1)
-      assert(derived.peek == 1)
-      RenderThread.drainPending()
+      withFullDetachedQueue {
+        signal.set("refused" -> 1)
+        assert(derived.peek == 1)
+      }
       signal.set("written" -> 2)
       var reported = false
       val deadline = System.nanoTime() + 3_000_000_000L
@@ -158,10 +165,9 @@ final class PersistedSpec extends AnyFunSuite:
       val path   = dir.resolve("state.txt")
       val signal = Persisted.signal(path, "fresh" -> 0)(encode, decode)
       // fill the detached owner's callback capacity, so the write stays pending with no worker draining it
-      (1 to RenderThread.DetachedQueueLimit).foreach(_ => RenderThread.runLater(()))
-      signal.set("last" -> 9)
-      try
+      withFullDetachedQueue {
+        signal.set("last" -> 9)
         Persisted.flushPendingWrites(System.nanoTime() + 2_000_000_000L)
         assert(Files.readString(path) == "last|9")
-      finally RenderThread.drainPending()
+      }
     }

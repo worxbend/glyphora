@@ -67,7 +67,7 @@ final class EnvironmentOverridesSpec extends AnyFunSuite:
     val queries = ReplyQueries(
       Object(),
       query => { val _ = written += query },
-      decoder(csi("?62;1;4c")*),
+      EventPump(decoder(csi("?62;1;4c")*)),
       Map("GLYPHORA_NO_CAPABILITY_PROBE" -> "1"),
     )
     assert(queries.probeCapabilities(2.seconds) == TerminalCapabilities.unknown)

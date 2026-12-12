@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Rect}
+import io.worxbend.tui.core.{Buffer, Color, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -44,3 +44,11 @@ final class PieChartSpec extends AnyFunSuite:
   test("a negative slice reads 0% in the legend"):
     val lines = trimmedLines(rendered(PieChart(Seq(("a", 3.0), ("b", -1.0))), 30, 9))
     assert(lines.exists(_.endsWith("■ b 0%")))
+
+  test("pie chart cycles a List palette identically to a Vector palette"):
+    val styles = List(Style.Default.withFg(Color.Yellow), Style.Default.withFg(Color.Magenta))
+    val data   = Seq(("a", 1.0), ("b", 1.0), ("c", 1.0))
+    assert(
+      rendered(PieChart(data, styles = styles), 24, 7) ==
+        rendered(PieChart(data, styles = styles.toVector), 24, 7)
+    )

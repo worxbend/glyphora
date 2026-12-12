@@ -127,14 +127,15 @@ final class JLine3Backend private (
   private var terminalPausedByUs              = false
 
   private val frameEncoder  = FrameEncoder(colorDepth)
-  private val decoder       = InputDecoder(
-    timeoutMillis => inputReader.read(timeoutMillis),
-    escapeTimeoutMillis = EnvironmentOverrides.escapeDelayMillis(env),
+  private val pump          = EventPump(
+    InputDecoder(
+      timeoutMillis => inputReader.read(timeoutMillis),
+      escapeTimeoutMillis = EnvironmentOverrides.escapeDelayMillis(env),
+    )
   )
-  private val pump          = EventPump(decoder)
   // `write` is the backend's monitored write, passed the way TitleStack receives it: the collaborators emit through
   // it and so own no writer, no flush and no monitor of their own.
-  private val queries       = ReplyQueries(screenOwnership, sequence => write(sequence), decoder, env)
+  private val queries       = ReplyQueries(screenOwnership, sequence => write(sequence), pump, env)
   private val scrollRegions = ScrollRegions(sequence => write(sequence), terminal, baseline)
   private val titleStack    = TitleStack(sequence => Backend.attempt(write(sequence)))
   private val dressing      = TerminalDressing(this)
@@ -285,36 +286,46 @@ final class JLine3Backend private (
     */
   private[terminal] def dressRawMode(probe: Boolean): Either[BackendError, Unit] =
     Backend.attempt {
-      // first, before anything this backend does can move the cursor: this is where the shell's prompt was, and it is
-      // where `disableRawMode` has to put the cursor back. It matters most on a terminal with no alternate screen —
-      // the case `enterAlternateScreen` refuses outright — where the app draws over the shell's own scrollback and
-      // there is no screen switch to restore the prompt's position for it.
-      // Only on first entry: a second `enterRawMode` returns the raw attributes already in force, and saving those over
-      // the cooked ones would leave the shell raw after `disableRawMode`. Re-entering still re-applies raw mode.
-      if cookedAttributes.isEmpty then
-        write(AnsiSequences.SaveCursor)
-        cookedAttributes = Some(terminal.enterRawMode())
-      else
-        val _ = terminal.enterRawMode()
-      // Ask before telling. The probe has to come after raw mode — there is no reader for a reply before it — and
-      // before the modes below, so a terminal that denies one is never sent it at all.
-      // capabilities handed in at creation were probed by an earlier backend on this same terminal (see `create`): the
-      // round trip is skipped, and they were gated by the environment when they were probed
-      if probe then
-        probed = knownCapabilities.getOrElse(
-          JLine3Backend.gatedByEnvironment(queries.probeCapabilities(JLine3Backend.CapabilityProbeTimeout), env)
-        )
-      // modern input modes; a terminal that answered nothing still gets them, because an unsupported private mode is
-      // ignored by an overwhelming majority of terminals and switching the feature off on silence would disable it
-      // almost everywhere. Only an explicit denial skips one.
-      if probed.bracketedPaste.usable then write(AnsiSequences.EnableBracketedPaste)
-      if probed.focusReporting.usable then write(AnsiSequences.EnableFocusReporting)
-      acquireKeyboard()
-      if probed.colorSchemeUpdates.usable then write(AnsiSequences.EnableColorSchemeUpdates)
-      if probed.unicodeWidth.usable then write(AnsiSequences.EnableUnicodeWidth)
-      // the one mode gated on an explicit yes: the signal-driven resize it supplements already works everywhere, so
-      // there is nothing to gain from asking a terminal that never said it understands the report
-      if probed.inBandResize == Support.Yes then write(AnsiSequences.EnableInBandResize)
+      val calledUnlocked = !Thread.holdsLock(screenOwnership)
+      val entered        = screenOwnership.synchronized {
+        if calledUnlocked && suspendedState.isDefined then false
+        else
+          // first, before anything this backend does can move the cursor: this is where the shell's prompt was, and it is
+          // where `disableRawMode` has to put the cursor back. It matters most on a terminal with no alternate screen —
+          // the case `enterAlternateScreen` refuses outright — where the app draws over the shell's own scrollback and
+          // there is no screen switch to restore the prompt's position for it.
+          // Only on first entry: a second `enterRawMode` returns the raw attributes already in force, and saving those over
+          // the cooked ones would leave the shell raw after `disableRawMode`. Re-entering still re-applies raw mode.
+          if cookedAttributes.isEmpty then
+            write(AnsiSequences.SaveCursor)
+            cookedAttributes = Some(terminal.enterRawMode())
+          else
+            val _ = terminal.enterRawMode()
+          true
+      }
+      if entered then
+        // Ask before telling. The probe has to come after raw mode — there is no reader for a reply before it — and
+        // before the modes below, so a terminal that denies one is never sent it at all.
+        // capabilities handed in at creation were probed by an earlier backend on this same terminal (see `create`): the
+        // round trip is skipped, and they were gated by the environment when they were probed
+        if probe then
+          probed = knownCapabilities.getOrElse(
+            JLine3Backend.gatedByEnvironment(queries.probeCapabilities(JLine3Backend.CapabilityProbeTimeout), env)
+          )
+        screenOwnership.synchronized {
+          if !calledUnlocked || suspendedState.isEmpty then
+            // modern input modes; a terminal that answered nothing still gets them, because an unsupported private mode is
+            // ignored by an overwhelming majority of terminals and switching the feature off on silence would disable it
+            // almost everywhere. Only an explicit denial skips one.
+            if probed.bracketedPaste.usable then write(AnsiSequences.EnableBracketedPaste)
+            if probed.focusReporting.usable then write(AnsiSequences.EnableFocusReporting)
+            acquireKeyboard()
+            if probed.colorSchemeUpdates.usable then write(AnsiSequences.EnableColorSchemeUpdates)
+            if probed.unicodeWidth.usable then write(AnsiSequences.EnableUnicodeWidth)
+            // the one mode gated on an explicit yes: the signal-driven resize it supplements already works everywhere, so
+            // there is nothing to gain from asking a terminal that never said it understands the report
+            if probed.inBandResize == Support.Yes then write(AnsiSequences.EnableInBandResize)
+        }
     }
 
   /** Re-pushes the kitty keyboard flags with "report event types" added.
@@ -406,9 +417,11 @@ final class JLine3Backend private (
     if rows <= 0 then Right(())
     else
       Backend.attempt {
-        write("\n".repeat(rows))
-        inlineRows = rows
-        requestFullRedraw()
+        screenOwnership.synchronized {
+          write("\n".repeat(rows))
+          inlineRows = rows
+          requestFullRedraw()
+        }
       }
 
   override def keepInlineRows(rows: Int): Either[BackendError, Unit] =
@@ -546,7 +559,7 @@ final class JLine3Backend private (
     val event = pump.poll(timeout)
     // a mode 2048 report measured the window it announced, so its pixel fields are the answer the next `windowSize`
     // would otherwise spend a round trip on — stamped with the generation current now, which a later SIGWINCH outdates
-    decoder
+    pump
       .takeInBandPixels()
       .foreach(pixels => pixelCache = Some(JLine3Backend.PixelEntry(pixelsGeneration, Some(pixels))))
     event

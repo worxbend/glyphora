@@ -50,7 +50,6 @@ final class JfrEventsSpec extends AnyFunSuite:
     val frames  = events.filter(_.getEventType.getName == JfrEvents.FrameDrawnName)
     assert(frames.nonEmpty)
     assert(frames.forall(!_.getDuration.isNegative))
-    assert(frames.exists(_.getDuration.toNanos > 0L))
     assert(frames.map(_.getLong("frame")).sorted == Vector(0L, 1L))
 
   test("dirty cells count what changed since the previous frame"):

@@ -81,6 +81,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   private var printAboveTrips                          = 0 // guarded by printedLines
   private val rawWrites                                = Recorded[String]()
   private val graphics                                 = GraphicsLayer()
+  private val graphicsRepaintRequested                 = RedrawRequest()
   private val clears                                   = Recorded[ClearType]()
   private val insertedBlocks                           = Recorded[Buffer]()
   private val sizeRequests                             = Recorded[Size]()
@@ -113,11 +114,12 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   def draw(buffer: Buffer): Either[BackendError, Unit] =
     attempt(Op.Draw) {
       // the same picture bookkeeping the JLine backend runs, so an app's images can be tested against either answer
-      val pictures = graphics.compose(buffer, ImageProtocol.select(reported), repaintAll = false)
+      val repaintAll = graphicsRepaintRequested.claim()
+      val pictures   = graphics.compose(buffer, ImageProtocol.select(reported), repaintAll = repaintAll)
       if !pictures.isEmpty then rawWrites.add(pictures.before + pictures.after)
       pictures.commit()
       lastFrame = Some(buffer.snapshot)
-      val _        = drawCounter.incrementAndGet()
+      val _          = drawCounter.incrementAndGet()
     }
 
   def enableRawMode(): Either[BackendError, Unit] =
@@ -130,7 +132,10 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
       Right(())
 
   def enterAlternateScreen(): Either[BackendError, Unit] =
-    attempt(Op.EnterAlternateScreen) { alternateScreen = true }
+    attempt(Op.EnterAlternateScreen) {
+      alternateScreen = true
+      graphicsRepaintRequested.raise()
+    }
 
   def leaveAlternateScreen(): Either[BackendError, Unit] =
     alternateScreen = false
@@ -170,7 +175,10 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     Right(())
 
   override def reserveInlineRows(rows: Int): Either[BackendError, Unit] =
-    attempt(Op.ReserveInlineRows) { inlineRows = math.max(0, rows) }
+    attempt(Op.ReserveInlineRows) {
+      inlineRows = math.max(0, rows)
+      if rows > 0 then graphicsRepaintRequested.raise()
+    }
 
   override def keepInlineRows(rows: Int): Either[BackendError, Unit] =
     keptRows = Some(math.max(0, rows))
@@ -261,6 +269,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     */
   override def requestFullRedraw(): Unit =
     val _ = fullRedrawCounter.incrementAndGet()
+    graphicsRepaintRequested.raise()
 
   /** Records the request and, unlike a real emulator, honours it.
     *
@@ -300,6 +309,9 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     if lines <= 0 then Right(())
     else
       ScrollRegions.fits(region, terminalSize).map { _ =>
+        val pictures = graphics.forgetAll(ImageProtocol.select(reported))
+        if !pictures.isEmpty then rawWrites.add(pictures.before)
+        pictures.commit()
         scrolls.add((region, lines, direction))
         lastFrame = lastFrame.map(frame => ScrollDirection.shifted(frame, region, lines, direction))
       }
@@ -322,9 +334,11 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     finally
       alternateScreen = wasAlt
       rawMode = wasRaw
+      graphicsRepaintRequested.raise()
 
   override def clearRegion(kind: ClearType): Either[BackendError, Unit] =
     clears.add(kind)
+    graphicsRepaintRequested.raise()
     Right(())
 
   override def writeRaw(sequence: String): Either[BackendError, Unit] =
@@ -363,6 +377,7 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
     if n <= 0 then Right(())
     else
       val _ = appendedLineCounter.addAndGet(n.toLong)
+      graphicsRepaintRequested.raise()
       Right(())
 
   /** Releases the simulated terminal, so a test can assert the runner tore everything down on its way out. There is no

@@ -70,5 +70,6 @@ object ElementTreeSnapshot:
         case tracked: TrackedElement      => of(tracked.inner).copy(focusIndex = Some(tracked.index))
         case pointer: PointerElement      => of(pointer.inner)
         case caret: CaretOcclusionElement => of(caret.inner)
+        case reveal: RevealElement        => of(reveal.inner)
         case bounded: BoundsElement       => of(bounded.inner).copy(boundsId = Some(bounded.id))
         case other                        => Unwrapped(other, None, None)

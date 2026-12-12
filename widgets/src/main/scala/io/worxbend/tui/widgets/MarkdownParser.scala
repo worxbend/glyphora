@@ -216,17 +216,22 @@ private[widgets] object MarkdownParser:
     flushPlain()
     spans.result()
 
+  private val ProbeTheme = MarkdownTheme()
+
   /** How many chars the complete styled run at `index` spans, or `None` when there is none — the parser's own answer,
     * which is what [[MarkdownSanitizer]] needs to tell an unclosed marker from one the parser already accepts.
     */
-  def runLengthAt(text: String, index: Int): Option[Int] = styledRun(text, index, MarkdownTheme()).map(_._2)
+  def runLengthAt(text: String, index: Int): Option[Int] =
+    styledRun(text, index, ProbeTheme).map((_, length) => length)
 
   /** A styled run starting exactly at `index`, with how many chars it consumed, or `None`. */
   private def styledRun(text: String, index: Int, theme: MarkdownTheme): Option[(Span, Int)] =
-    linkRun(text, index, theme)
-      .orElse(styled(text, index, "**", theme.strong))
-      .orElse(styled(text, index, "*", theme.emphasis))
-      .orElse(styled(text, index, "`", theme.code))
+    if index < 0 || index >= text.length then None
+    else
+      linkRun(text, index, theme)
+        .orElse(styled(text, index, "**", theme.strong))
+        .orElse(styled(text, index, "*", theme.emphasis))
+        .orElse(styled(text, index, "`", theme.code))
 
   /** `delimiter`-wrapped text at `index` as one span in `style` — the shared shape of the strong/emphasis/code runs.
     */

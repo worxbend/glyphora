@@ -334,6 +334,44 @@ final class MouseInteractionSpec extends AnyFunSuite with PilotFixture:
     assert(fixture.state.offset == 0)
     quitApp(pilot)
 
+  test("the wheel still scrolls an enclosing scrollView when the pointer is over a disabled control inside it"):
+    val state         = ScrollViewState()
+    var buttonEvents  = 0
+    var wrapperEvents = 0
+    val rows          = (0 until 12).map {
+      case 2 =>
+        button("Disabled") { buttonEvents += 1 }
+          .disabled()
+          .onMouseEvent { _ => buttonEvents += 1; true }
+          .length(1)
+      case n => text(s"row $n").length(1)
+    }
+    val pilot         = startAppOn(Size(40, 6))(
+      column(scrollView(column(rows*), contentHeight = 12, state)).onMouseEvent { _ =>
+        wrapperEvents += 1
+        false
+      }
+    )
+    // row 2 sits at screen y = 2; clicking it neither activates the disabled button nor bubbles to the wrapper
+    press(pilot, 5, 2)
+    assert(buttonEvents == 0 && wrapperEvents == 0)
+    // wheel over the disabled button bubbles past it to the enclosing scrollView
+    wheel(pilot, 5, 2, MouseEventKind.ScrollDown)
+    assert(buttonEvents == 0)
+    assert(state.offset == 1)
+    wheel(pilot, 5, 2, MouseEventKind.ScrollUp)
+    assert(state.offset == 0)
+    quitApp(pilot)
+
+  test("the wheel does not scroll a disabled scrollView"):
+    val state = ScrollViewState()
+    val pilot = startAppOn(Size(40, 6))(
+      scrollView(column((0 until 12).map(n => text(s"row $n").length(1))*), contentHeight = 12, state).disabled()
+    )
+    wheel(pilot, 5, 2, MouseEventKind.ScrollDown)
+    assert(state.offset == 0)
+    quitApp(pilot)
+
   test("dragging moves the splitPane divider"):
     val split = Signal(50)
     val pilot = startApp(splitPane(text("L").fill, text("R").fill, split))

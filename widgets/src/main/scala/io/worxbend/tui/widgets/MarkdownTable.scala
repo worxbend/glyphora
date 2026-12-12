@@ -25,15 +25,16 @@ private[widgets] object MarkdownTable:
     val columns = header.size
     if columns == 0 || width <= 0 then Seq.empty
     else
-      val all      = header +: rows
-      val natural  = (0 until columns).map(column => math.max(1, all.map(_(column).width).max))
-      val budget   = width - Separator.length * (columns - 1)
-      val widths   = shrunk(natural, budget)
-      val border   = theme.tableBorder
-      val styled   = header.map(_.under(theme.tableHeader))
-      val rule     = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
-      val rendered = tableRow(styled, widths, alignments, border, overflow) ++ Seq(rule) ++
-        rows.flatMap(row => tableRow(row, widths, alignments, border, overflow))
+      val normalizedRows = rows.map(normalizeRow(_, columns))
+      val all            = header +: normalizedRows
+      val natural        = (0 until columns).map(column => math.max(1, all.map(_.lift(column).fold(0)(_.width)).max))
+      val budget         = width - Separator.length * (columns - 1)
+      val widths         = shrunk(natural, budget)
+      val border         = theme.tableBorder
+      val styled         = header.map(_.under(theme.tableHeader))
+      val rule           = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
+      val rendered       = tableRow(styled, widths, alignments, border, overflow) ++ Seq(rule) ++
+        normalizedRows.flatMap(row => tableRow(row, widths, alignments, border, overflow))
       rendered.map(line => truncated(line, width, ellipsis = false))
 
   /** Takes a column from the widest column until the widths fit `budget` or every column is one wide. */
@@ -46,6 +47,11 @@ private[widgets] object MarkdownTable:
       total -= 1
     widths.toIndexedSeq
 
+  private def normalizeRow(cells: Seq[Line], columns: Int): Seq[Line] =
+    if cells.size == columns then cells
+    else if cells.size > columns then cells.take(columns)
+    else cells.padTo(columns, Line(Seq.empty))
+
   /** One source row as however many screen rows its tallest wrapped cell needs. */
   private def tableRow(
       cells: Seq[Line],
@@ -54,19 +60,33 @@ private[widgets] object MarkdownTable:
       border: Style,
       overflow: TableOverflow,
   ): Seq[Line] =
-    val fitted = cells.zip(widths).map { (cell, columnWidth) =>
-      overflow match
-        case TableOverflow.Wrap     => Paragraph.wrapLine(cell, columnWidth)
-        case TableOverflow.Truncate => Seq(truncated(cell, columnWidth, ellipsis = true))
-    }
-    val height = fitted.map(_.size).max
-    (0 until height).map { row =>
-      val parts = fitted.indices.map { column =>
-        val line = fitted(column).lift(row).getOrElse(Line(Seq.empty))
-        padded(line, widths(column), alignments.lift(column).getOrElse(Alignment.Left))
+    if widths.isEmpty then Seq.empty
+    else
+      val normalized = normalizeRow(cells, widths.size)
+      val fitted     = normalized.zip(widths).map { (cell, columnWidth) =>
+        overflow match
+          case TableOverflow.Wrap     => Paragraph.wrapLine(cell, columnWidth)
+          case TableOverflow.Truncate => Seq(truncated(cell, columnWidth, ellipsis = true))
       }
-      Line(parts.reduceLeft((left, right) => left ++ Line(Seq(Span(Separator, border))) ++ right).spans)
-    }
+      val height     = fitted.iterator.map(_.size).maxOption.getOrElse(0)
+      (0 until height).map { row =>
+        val parts = fitted.indices.map { column =>
+          val line = fitted(column).lift(row).getOrElse(Line(Seq.empty))
+          padded(line, widths(column), alignments.lift(column).getOrElse(Alignment.Left))
+        }
+        joinRow(parts, border)
+      }
+
+  private def joinRow(parts: IndexedSeq[Line], border: Style): Line =
+    if parts.isEmpty then Line(Seq.empty)
+    else
+      val separator = Span(Separator, border)
+      val spans     = Seq.newBuilder[Span]
+      parts.indices.foreach { index =>
+        if index > 0 then spans += separator
+        spans ++= parts(index).spans
+      }
+      Line(spans.result())
 
   private def padded(line: Line, columnWidth: Int, alignment: Alignment): Line =
     // A two-column cluster cannot occupy a one-column allocation. Leave that cell blank rather
