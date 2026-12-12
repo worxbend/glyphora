@@ -25,6 +25,10 @@ private final case class Adult(age: Int):
 
 private final case class Waypoint(name: String, at: Coordinate)
 
+private final case class Applicant(age: Int):
+  val isAdult: Boolean = age >= 18
+  def summary: String  = s"age=$age"
+
 /** A field whose type is a collection. No [[FieldInput]] edits a list, and a `List[String]` is not a `String` that
   * happens to have commas in it, so this has to be refused rather than guessed at.
   */
@@ -177,6 +181,45 @@ final class DerivationSpec extends AnyFunSuite:
     """)
     assert(errors.exists(_.message.contains("Unit")))
 
+  test("field selection rejects computed expressions and non-lambda selectors"):
+    val computed  = scala.compiletime.testing.typeCheckErrors("""
+      deriveForm[Signup].field(_.age + 1)
+    """)
+    val nonLambda = scala.compiletime.testing.typeCheckErrors("""
+      val fn: Signup => Int = _.age
+      deriveForm[Signup].field(fn)
+    """)
+    val compMsg   = computed.map(_.message).mkString("; ")
+    val fnMsg     = nonLambda.map(_.message).mkString("; ")
+    assert(compMsg.contains("select a direct case-class field"), compMsg)
+    assert(fnMsg.contains("select a direct case-class field"), fnMsg)
+
+  test("field selection rejects non-field vals and methods on a case class"):
+    assert(deriveForm[Applicant].field(_.age).name == "age")
+    val bodyVal    = scala.compiletime.testing.typeCheckErrors("""
+      deriveForm[Applicant].field(_.isAdult)
+    """)
+    val bodyMethod = scala.compiletime.testing.typeCheckErrors("""
+      deriveForm[Applicant].field(_.summary)
+    """)
+    val valMsg     = bodyVal.map(_.message).mkString("; ")
+    val methodMsg  = bodyMethod.map(_.message).mkString("; ")
+    assert(valMsg.contains("not a method or a computed value"), valMsg)
+    assert(methodMsg.contains("not a method or a computed value"), methodMsg)
+
+  test("field selection rejects explicitly widened handle types including opaque domain types"):
+    val widenedInt    = scala.compiletime.testing.typeCheckErrors("""
+      deriveForm[Signup].field[Any](_.age)
+    """)
+    val widenedOpaque = scala.compiletime.testing.typeCheckErrors("""
+      deriveForm[Contact].field[Any](_.email)
+    """)
+    val intMsg        = widenedInt.map(_.message).mkString("; ")
+    val opaqueMsg     = widenedOpaque.map(_.message).mkString("; ")
+    assert(intMsg.contains("the handle must retain the field's exact declared type"), intMsg)
+    assert(opaqueMsg.contains("the handle must retain the field's exact declared type"), opaqueMsg)
+    assert(opaqueMsg.contains("Email"), opaqueMsg)
+
   test("the last field of a wide product has a typed handle without recursive inline lookup"):
     val spec                               = deriveForm[Wide]
     val handle: DerivedField[Wide, String] = spec.field(_.f40)
@@ -315,6 +358,13 @@ final class DerivationSpec extends AnyFunSuite:
     assert(field.spec == FieldSpec("weight", FieldInput.DecimalField))
     assert(field.parse("2.5") == Right(2.5))
     assert(field.parse("2,5") == Left("'2,5' is not a number"))
+
+  test("Field.double rejects non-finite and overflowing numbers"):
+    val field = Field.double("weight")
+    assert(field.parse("NaN") == Left("'NaN' is not a number"))
+    assert(field.parse("Infinity") == Left("'Infinity' is not a number"))
+    assert(field.parse("-Infinity") == Left("'-Infinity' is not a number"))
+    assert(field.parse("1e500") == Left("'1e500' is not a number"))
 
   test("mapValidated composes lazily onto the parse result"):
     val adult = Field.int("age").mapValidated(age => if age >= 18 then Right(age) else Left("must be 18+"))

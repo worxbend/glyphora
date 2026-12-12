@@ -3,7 +3,7 @@ package io.worxbend.tui.terminal
 import org.scalatest.funsuite.AnyFunSuite
 
 import scala.collection.mutable.ArrayBuffer
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, DurationLong}
 
 import io.worxbend.tui.terminal.ScriptedInput.{csi, decoder}
 
@@ -44,6 +44,18 @@ final class EnvironmentOverridesSpec extends AnyFunSuite:
       EnvironmentOverrides.escapeDelayMillis(Map("GLYPHORA_ESCAPE_DELAY" -> "soon")) ==
         InputDecoder.DefaultEscapeTimeoutMillis
     )
+
+  test("escapeDelay returns a FiniteDuration matching escapeDelayMillis and env defaults work"):
+    assert(EnvironmentOverrides.escapeDelay(Map.empty) == InputDecoder.DefaultEscapeTimeoutMillis.millis)
+    assert(EnvironmentOverrides.escapeDelay(Map("GLYPHORA_ESCAPE_DELAY" -> "200")) == 200.millis)
+    assert(EnvironmentOverrides.escapeDelay(Map("GLYPHORA_ESCAPE_DELAY" -> "0")) == 1.millis)
+    assert(EnvironmentOverrides.escapeDelay(Map("GLYPHORA_ESCAPE_DELAY" -> "99999")) == 2000.millis)
+    assert(
+      EnvironmentOverrides.escapeDelay(Map("GLYPHORA_ESCAPE_DELAY" -> "soon")) ==
+        InputDecoder.DefaultEscapeTimeoutMillis.millis
+    )
+    assert(EnvironmentOverrides.escapeDelay() == EnvironmentOverrides.escapeDelayMillis().millis)
+    assert(EnvironmentOverrides.mouseMode(MouseCaptureMode.Off) == MouseCaptureMode.Off)
 
   test("GLYPHORA_NO_CAPABILITY_PROBE is read from the given environment, trimmed, and only when non-empty"):
     assert(EnvironmentOverrides.skipsCapabilityProbe(Map("GLYPHORA_NO_CAPABILITY_PROBE" -> "1")))

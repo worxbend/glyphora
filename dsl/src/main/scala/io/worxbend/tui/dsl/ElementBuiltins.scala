@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Color, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind, Style}
+import io.worxbend.tui.core.{Color, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind, Style, Widget}
 import io.worxbend.tui.widgets as w
 
 // ---- the shared built-in vocabulary ----
@@ -307,3 +307,21 @@ private def stepsWrapping(size: => Int, index: Int, moveTo: Int => Unit): Builti
           moveTo((from + 1) % count)
           true
         case _             => false
+
+/** Invisible frame-sized press-to-dismiss scrim placed behind floating menus and drop-downs.
+  *
+  * Marks itself `layoutOnly` so caret occlusion treats it as transparent and `passesWheelThrough` so scroll wheels
+  * reach underlying scrollables; only a press is consumed to dismiss the overlay.
+  */
+private[dsl] trait ScrimElement extends Element:
+  private[dsl] def onDismiss(): Unit
+  private[dsl] override def layoutOnly: Boolean                              = true
+  private[dsl] override def passesWheelThrough: Boolean                      = true
+  def widget: Widget                                                         = (_, _) => ()
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some { (event, _) =>
+    event.kind match
+      case MouseEventKind.Down =>
+        onDismiss()
+        true
+      case _                   => false
+  }

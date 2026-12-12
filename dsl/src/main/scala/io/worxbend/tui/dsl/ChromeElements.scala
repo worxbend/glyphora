@@ -299,18 +299,11 @@ private def offersFocus(element: Element): Boolean = element.props.focusable || 
   * declined. Built by the menu nodes each frame a menu is open, never by application code.
   */
 private[dsl] final case class MenuScrimElement(dismiss: () => Unit, props: ElementProps = ElementProps())
-    extends Element:
+    extends ScrimElement:
   type Self = MenuScrimElement
-  override def debugName: String                                             = "menuScrim"
-  def widget: Widget                                                         = (_, _) => ()
-  private[dsl] def withProps(props: ElementProps): MenuScrimElement          = copy(props = props)
-  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some { (event, _) =>
-    event.kind match
-      case MouseEventKind.Down =>
-        dismiss()
-        true
-      case _                   => false
-  }
+  private[dsl] def onDismiss(): Unit                                = dismiss()
+  override def debugName: String                                    = "menuScrim"
+  private[dsl] def withProps(props: ElementProps): MenuScrimElement = copy(props = props)
 
 /** A one-row menu bar over [[io.worxbend.tui.widgets.MenuBar w.MenuBar]] with drop-downs drawn by the existing
   * [[io.worxbend.tui.widgets.Menu w.Menu]] through the frame root, over everything else. `Alt+<mnemonic>` opens a menu

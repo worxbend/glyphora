@@ -34,3 +34,15 @@ final class KillRingSpec extends AnyFunSuite:
   test("a capacity below one is rejected with the offending value"):
     val error = intercept[IllegalArgumentException](KillRing(0))
     assert(error.getMessage.contains("got capacity 0"))
+
+  test("recordNew starts a fresh entry and recordContinuation merges by kill direction"):
+    val ring  = KillRing()
+    val owner = new AnyRef
+    ring.recordNew(owner, "middle")
+    ring.recordContinuation(owner, " end", KillDirection.Forward)
+    ring.recordContinuation(owner, "start ", KillDirection.Backward)
+    assert(ring.size == 1)
+    assert(ring.newest.contains("start middle end"))
+    assert(ring.continues(owner))
+    ring.breakChain()
+    assert(!ring.continues(owner))

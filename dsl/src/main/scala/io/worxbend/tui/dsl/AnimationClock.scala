@@ -62,7 +62,7 @@ object AnimationClock:
     * Keyed by render loop for the same reason the clocks are — a value belonging to one loop's frame must not be read
     * by another's — and written and read only on that loop's own render thread.
     */
-  private val demands = ConcurrentHashMap[RenderThread.RenderLoop, Option[FiniteDuration]]()
+  private val demands = ConcurrentHashMap[RenderThread.RenderLoop, FiniteDuration]()
 
   /** The current animation time, subscribing the caller so its view repaints as the clock advances.
     *
@@ -78,13 +78,15 @@ object AnimationClock:
     * fast one beside it still moves smoothly.
     */
   def elapsedEvery(interval: FiniteDuration)(using ReactiveScope): FiniteDuration =
-    requestTicks(interval)
-    clock.get
+    val loop = RenderThread.capture()
+    requestTicks(loop, interval)
+    clockFor(loop).get
 
   /** Records that something on this frame wants a tick at least every `interval`. */
-  private def requestTicks(interval: FiniteDuration): Unit =
-    val loop = RenderThread.capture()
-    val _    = demands.merge(loop, Some(interval), (a, b) => (a.toList ++ b.toList).minOption)
+  private def requestTicks(loop: RenderThread.RenderLoop, interval: FiniteDuration): Unit =
+    val existing = demands.get(loop)
+    if existing == null || interval < existing then // scalafix:ok DisableSyntax; java.util.concurrent interop
+      val _ = demands.put(loop, interval)
 
   /** Forgets what the previous frame asked for, so the demand is rebuilt from what *this* frame renders. Called from
     * `TuiApp.renderFrame` before the view is evaluated.
@@ -96,7 +98,7 @@ object AnimationClock:
     * owes it no ticks at all until something does.
     */
   private[dsl] def frameDemand: Option[FiniteDuration] =
-    demands.getOrDefault(RenderThread.capture(), None)
+    Option(demands.get(RenderThread.capture()))
 
   /** The current animation time without subscribing — for a caller that repaints for its own reasons. */
   def peek: FiniteDuration = clock.peek
@@ -151,9 +153,12 @@ object AnimationClock:
     * the first of them; `computeIfAbsent` is the fallback for a loop reading the clock before anything attached one — a
     * widget test with no runner, or a view rendered before `onStart`.
     */
-  private def clock: Signal[FiniteDuration] =
-    val loop = RenderThread.capture()
-    Option(clocks.get(loop)).getOrElse(clocks.computeIfAbsent(loop, _ => Signal(seed)))
+  private def clock: Signal[FiniteDuration] = clockFor(RenderThread.capture())
+
+  private def clockFor(loop: RenderThread.RenderLoop): Signal[FiniteDuration] =
+    val existing = clocks.get(loop)
+    if existing != null then existing // scalafix:ok DisableSyntax; java.util.concurrent interop
+    else clocks.computeIfAbsent(loop, _ => Signal(seed))
 
   /** Pins the clock to an exact value. For tests: an animation is a pure function of this, so pinning it makes any
     * frame reproducible without waiting for wall-clock time to pass.

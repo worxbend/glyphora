@@ -164,9 +164,9 @@ final class SearchState private (
   /** [[cachedMatches]] for `key`, or `search()` remembered under it. */
   private[widgets] def matchesFor(key: Any)(search: => Vector[SearchMatch]): Vector[SearchMatch] =
     cachedMatches(key).getOrElse {
-      val found = search
-      remember(key, found)
-      found
+      val computed = search
+      remember(key, computed)
+      computed
     }
 
   /** The current match, once per move: `Some` the first time it is asked after a query change or a step, then `None`

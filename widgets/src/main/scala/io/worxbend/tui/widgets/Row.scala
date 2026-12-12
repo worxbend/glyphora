@@ -111,16 +111,15 @@ final case class Row(
       case _                              => false
     val refine                                   = items.exists(item => hasAuto(item.constraint))
     // Only Auto widths depend on height. Refine those to a fixed point; cycles are unmeasurable.
-    var candidate                                = 1
-    var result                                   = measuredAt(candidate)
-    var seen                                     = Set(candidate)
-    var rounds                                   = 0
-    while refine && result.isDefined && result.get != candidate && !seen.contains(result.get) && rounds < 16 do
-      candidate = result.get
-      seen += candidate
-      result = measuredAt(candidate)
-      rounds += 1
-    if refine then result.filter(_ == candidate) else result
+    @scala.annotation.tailrec
+    def refineHeight(candidate: Int, seen: Set[Int], rounds: Int): Option[Int] =
+      measuredAt(candidate) match
+        case Some(next) if next == candidate                                    => Some(next)
+        case Some(next) if !seen.contains(next) && rounds < Row.MaxRefineRounds =>
+          refineHeight(next, seen + next, rounds + 1)
+        case _                                                                  => None
+
+    if !refine then measuredAt(1) else refineHeight(1, Set(1), 0)
 
   override def widthAt(height: Int): Option[Int] =
     LayoutItem
@@ -128,3 +127,6 @@ final case class Row(
         items.map(item => LayoutItem.lengthOf(item.constraint).orElse(LayoutItem.widthOf(item.widget, height)))
       )
       .map(_.sum + math.max(0, spacing) * math.max(0, items.size - 1))
+
+object Row:
+  private val MaxRefineRounds: Int = 16

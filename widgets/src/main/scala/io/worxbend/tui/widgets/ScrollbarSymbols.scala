@@ -28,24 +28,26 @@ final case class ScrollbarSymbols(
 
 object ScrollbarSymbols:
 
+  private val DefaultThumb: String = "█"
+
   /** Track and thumb only, no caps — the shape a `Scrollbar` draws when nothing is overridden.
     *
     * Two places take their default glyphs from here: `Scrollbar`'s own parameter defaults, and the DSL's `scrollbar`
     * factory. Changing either glyph changes the look of every scrollbar in both layers at once.
     */
-  val Plain: ScrollbarSymbols = ScrollbarSymbols("│", "█")
+  val Plain: ScrollbarSymbols = ScrollbarSymbols("│", DefaultThumb)
 
   /** A single-line vertical bar capped with `↑` and `↓`. */
-  val Vertical: ScrollbarSymbols = ScrollbarSymbols("│", "█", Some("↑"), Some("↓"))
+  val Vertical: ScrollbarSymbols = ScrollbarSymbols("│", DefaultThumb, Some("↑"), Some("↓"))
 
   /** A single-line horizontal bar capped with `←` and `→`. */
-  val Horizontal: ScrollbarSymbols = ScrollbarSymbols("─", "█", Some("←"), Some("→"))
+  val Horizontal: ScrollbarSymbols = ScrollbarSymbols("─", DefaultThumb, Some("←"), Some("→"))
 
   /** A double-line vertical bar capped with the solid triangles `▲` and `▼`. */
-  val DoubleVertical: ScrollbarSymbols = ScrollbarSymbols("║", "█", Some("▲"), Some("▼"))
+  val DoubleVertical: ScrollbarSymbols = ScrollbarSymbols("║", DefaultThumb, Some("▲"), Some("▼"))
 
   /** A double-line horizontal bar capped with the solid triangles `◄` and `►`. */
-  val DoubleHorizontal: ScrollbarSymbols = ScrollbarSymbols("═", "█", Some("◄"), Some("►"))
+  val DoubleHorizontal: ScrollbarSymbols = ScrollbarSymbols("═", DefaultThumb, Some("◄"), Some("►"))
 
   /** Nothing outside printable ASCII, for a terminal or font that draws box-drawing characters badly or not at all. */
   val Ascii: ScrollbarSymbols = ScrollbarSymbols("|", "#", Some("^"), Some("v"))

@@ -23,3 +23,9 @@ final class EnvPathsSpec extends AnyFunSuite:
     val error = intercept[AssertionError](EnvPaths.absoluteDirectory("GLYPHORA_GOLDEN_UPDATE", Some("golden-rel")))
     assert(error.getMessage.contains("GLYPHORA_GOLDEN_UPDATE must be an absolute path"))
     assert(error.getMessage.endsWith("got golden-rel"))
+
+  test("a relative-path failure attributes its top stack frame to the caller"):
+    val error = intercept[AssertionError](EnvPaths.absoluteDirectory("GLYPHORA_GOLDEN_UPDATE", Some("golden-rel")))
+    val top   = error.getStackTrace.head
+    assert(top.getClassName == classOf[EnvPathsSpec].getName)
+    assert(top.getFileName == "EnvPathsSpec.scala")

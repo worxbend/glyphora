@@ -67,3 +67,14 @@ final class JLine3BackendScrollRegionSpec extends AnyFunSuite:
       val exposedRow = AnsiSequences.moveTo(0, 3) + Sgr.sgr(Style.Default, ColorDepth.TrueColor) + "x"
       assert(harness.written == AnsiSequences.frame(exposedRow, synchronizedOutput = true))
     }
+
+  test("scrollRegion accepts ScrollDirection directly"):
+    scrolling { harness =>
+      assert(harness.backend.draw(frame("0", "1", "2", "3", "4")).isRight)
+      harness.forget()
+      assert(harness.backend.scrollRegion(RowRange(1, 3), 1, ScrollDirection.Down).isRight)
+      assert(
+        harness.written ==
+          AnsiSequences.setScrollRegion(1, 3) + AnsiSequences.scrollDown(1) + AnsiSequences.ResetScrollRegion
+      )
+    }

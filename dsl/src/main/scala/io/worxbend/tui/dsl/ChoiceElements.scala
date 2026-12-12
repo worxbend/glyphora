@@ -284,21 +284,12 @@ private[dsl] final case class DropdownScrimElement(
     state: w.DropdownState,
     passThrough: Boolean = false,
     props: ElementProps = ElementProps(),
-) extends Element:
+) extends ScrimElement:
   type Self = DropdownScrimElement
-  private[dsl] override def layoutOnly: Boolean                              = true
-  private[dsl] override def passesWheelThrough: Boolean                      = true
-  override def debugName: String                                             = "dropdownScrim"
-  private[dsl] override def passesPointerThrough: Boolean                    = passThrough
-  def widget: Widget                                                         = (_, _) => ()
-  private[dsl] def withProps(props: ElementProps): DropdownScrimElement      = copy(props = props)
-  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some { (event, _) =>
-    event.kind match
-      case MouseEventKind.Down =>
-        state.close()
-        true
-      case _                   => false
-  }
+  private[dsl] def onDismiss(): Unit                                    = state.close()
+  override def debugName: String                                        = "dropdownScrim"
+  private[dsl] override def passesPointerThrough: Boolean               = passThrough
+  private[dsl] def withProps(props: ElementProps): DropdownScrimElement = copy(props = props)
 
 /** Mutually exclusive options: Up/Down move the selection while focused, and a left click on an option's row selects
   * it. A right or middle press is left to bubble, so a `contextMenu` around the group still opens.

@@ -66,3 +66,14 @@ final class CursorBlinkSpec extends AnyFunSuite:
     assert(!backend.isCursorBlinking)
     val _       = backend.showCursor()
     assert(!backend.isCursorBlinking)
+
+  test("setCursorBlinkMode defaults to a no-op and delegates to setCursorBlink on backends"):
+    val bare: Backend = BareBackend()
+    assert(bare.setCursorBlinkMode(CursorBlink.Steady) == Right(()))
+    assert(bare.setCursorBlinkMode(CursorBlink.Blinking) == Right(()))
+
+    val headless = HeadlessBackend(Size(20, 5))
+    assert(headless.setCursorBlinkMode(CursorBlink.Steady) == Right(()))
+    assert(!headless.isCursorBlinking)
+    assert(headless.setCursorBlinkMode(CursorBlink.Blinking) == Right(()))
+    assert(headless.isCursorBlinking)

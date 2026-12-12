@@ -44,3 +44,9 @@ final class LegendFitSpec extends AnyFunSuite:
   test("a constraint can never permit more cells than the area actually has"):
     assert(!fits(41, 1, Constraint.Length(100)))
     assert(!fits(1, 21, Constraint.Max(100)))
+
+  test("Bounded applies only its ceiling to the base constraint's budget"):
+    val bounded = Constraint.Fill(1).atLeast(25).atMost(10)
+    assert(fits(10, 10, bounded))
+    assert(!fits(11, 10, bounded))
+    assert(!fits(10, 11, bounded))

@@ -1,7 +1,8 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Buffer, Color, Modifiers, Rect, Style, Widget}
+import io.worxbend.tui.core.{Buffer, Color, Constraint, Modifiers, Position, Rect, Style, Widget}
 import io.worxbend.tui.runtime.ReactiveScope
+import io.worxbend.tui.terminal.PointerShape
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -51,3 +52,12 @@ final class StyleCascadeSpec extends AnyFunSuite:
     val buffer = Buffer(Rect(0, 0, 2, 1))
     withStyle(_.italic)(text("ab")).widget.render(buffer.area, buffer)
     assert(buffer.get(0, 0).style.modifiers.hasAny(Modifiers.Italic))
+
+  test("StyleScopeElement lifts layout props and uses its own pointerShapeAt without leaking inner's"):
+    val inner  = button("ok")(()).length(3)
+    val scoped = withStyle(_.bold)(inner)
+    assert(scoped.props.constraint.contains(Constraint.Length(3)))
+    assert(scoped.children.head.props.constraint.isEmpty)
+    assert(scoped.pointerShapeAt(Position(0, 0), Rect(0, 0, 4, 1)).isEmpty)
+    val shaped = scoped.pointer(PointerShape.Pointer)
+    assert(shaped.pointerShapeAt(Position(0, 0), Rect(0, 0, 4, 1)).contains(PointerShape.Pointer))

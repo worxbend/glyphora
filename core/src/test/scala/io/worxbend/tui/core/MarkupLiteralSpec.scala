@@ -166,3 +166,11 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     assert(only(markup"[underline=curly]x[/]") == Style.Default.curlyUnderline)
     assert(only(markup"[b i u]x[/]") == Style.Default.bold.italic.underline)
     assert(errorsOf("""import io.worxbend.tui.core.markup; markup"[ansi(300)]x[/]"""").contains("0..255"))
+
+  test("a StringContext with mismatched parts and values is a compile error, not a macro crash"):
+    val missingHole = errorsOf("""import io.worxbend.tui.core.markup; StringContext("[fg=", "][/]").markup()""")
+    assert(missingHole.contains("parts.length == args.length + 1"), missingHole)
+    val tooFewArgs  = errorsOf("""import io.worxbend.tui.core.markup; StringContext("a", "b").markup()""")
+    assert(tooFewArgs.contains("parts.length == args.length + 1"), tooFewArgs)
+    val extraArg    = errorsOf("""import io.worxbend.tui.core.markup; StringContext("a").markup("x")""")
+    assert(extraArg.contains("parts.length == args.length + 1"), extraArg)

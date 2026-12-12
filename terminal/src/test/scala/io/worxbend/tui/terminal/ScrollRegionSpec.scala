@@ -187,3 +187,16 @@ final class ScrollRegionSpec extends AnyFunSuite:
       backend.regionScrolls ==
         Seq((RowRange(1, 3), 1, ScrollDirection.Up), (RowRange(1, 3), 2, ScrollDirection.Down))
     )
+
+  test("scrollRegion dispatches by ScrollDirection on BareBackend and HeadlessBackend"):
+    val bare: Backend = BareBackend()
+    assert(bare.scrollRegion(RowRange(0, 2), 1, ScrollDirection.Up).isLeft)
+    assert(bare.scrollRegion(RowRange(0, 2), 1, ScrollDirection.Down).isLeft)
+
+    val headless = HeadlessBackend(Size(3, 5))
+    assert(headless.scrollRegion(RowRange(1, 3), 1, ScrollDirection.Up) == Right(()))
+    assert(headless.scrollRegion(RowRange(1, 3), 2, ScrollDirection.Down) == Right(()))
+    assert(
+      headless.regionScrolls ==
+        Seq((RowRange(1, 3), 1, ScrollDirection.Up), (RowRange(1, 3), 2, ScrollDirection.Down))
+    )

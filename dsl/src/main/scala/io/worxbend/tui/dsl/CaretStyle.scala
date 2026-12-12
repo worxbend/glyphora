@@ -61,9 +61,12 @@ private[dsl] object CaretRegister:
 
   /** A later painted node covers any earlier reported caret in its visible footprint, even if the glyph is equal. */
   def occlude(area: Rect): Unit =
-    current.armed.foreach { pending =>
-      if pending.caret.exists(cell => FrameCoordinates.visible(area).contains(cell)) then pending.caret = None
-    }
+    current.armed match
+      case Some(pending) =>
+        pending.caret match
+          case Some(cell) if FrameCoordinates.visible(area).contains(cell) => pending.caret = None
+          case _                                                           => ()
+      case None          => ()
 
   /** Reports the focused node's local caret, translated and clipped through all enclosing viewports. */
   def report(cell: Position): Unit =

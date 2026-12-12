@@ -52,7 +52,7 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
     undress(state.cursorShape != CursorShape.Default, backend.setCursorShape(CursorShape.Default))
     undress(state.pointerShape != PointerShape.Default, backend.setPointerShape(PointerShape.Default))
     undress(state.taskbarState != TaskbarState.Cleared, backend.setTaskbarState(TaskbarState.Cleared))
-    undress(state.cursorBlinkSuppressed, backend.setCursorBlink(true))
+    undress(state.cursorBlinkSuppressed, backend.setCursorBlinkMode(CursorBlink.Blinking))
     undress(state.cursorHidden, backend.showCursor())
     undress(state.raw, backend.disableRawMode())
     undress(state.alternateScreen, backend.leaveAlternateScreen())
@@ -99,7 +99,7 @@ private[terminal] final class TerminalDressing(backend: JLine3Backend):
     if state.pointerShape != PointerShape.Default then bestEffort(backend.setPointerShape(state.pointerShape))
     if state.taskbarState != TaskbarState.Cleared then bestEffort(backend.setTaskbarState(state.taskbarState))
     // DECSCUSR also selects blinking/steady: restore the app's explicit blink suppression after its shape.
-    if state.cursorBlinkSuppressed then bestEffort(backend.setCursorBlink(false))
+    if state.cursorBlinkSuppressed then bestEffort(backend.setCursorBlinkMode(CursorBlink.Steady))
     state.mouse.foreach(mode => bestEffort(backend.enableMouseCapture(mode)))
     if state.inputReading then bestEffort(backend.resumeInput())
     backend.requestFullRedraw() // whatever ran in between owned the screen: repaint everything

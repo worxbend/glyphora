@@ -601,7 +601,7 @@ final class JLine3Backend private (
   override def scrollRegionDown(region: RowRange, lines: Int): Either[BackendError, Unit] =
     scrollRegion(region, lines, ScrollDirection.Down)
 
-  private def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
+  override def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
     screenOwnership.synchronized {
       if suspendedState.isDefined then
         requestFullRedraw()

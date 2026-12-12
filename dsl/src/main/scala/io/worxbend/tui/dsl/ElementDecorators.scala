@@ -67,6 +67,33 @@ private[dsl] trait DecoratingElement extends Element:
   private[dsl] override def intrinsicWidth(height: Int): Option[Int] =
     constrainedWidth(inner.intrinsicWidth(height))
 
+/** Own-props box decorator: hides `inner`'s handlers, component role, and pointer shape overrides so the wrapper never
+  * duplicates interactive targets while still delegating layout measurement and tree structure to `inner`.
+  */
+private[dsl] trait BoxDecoratingElement extends DecoratingElement:
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
+  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
+  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
+  private[dsl] override def componentRole: Option[ComponentRole]                                 = None
+  override def pointerShape: Option[PointerShape]                                                = props.pointerShape
+  private[dsl] override def pointerShapeAt(position: Position, area: Rect): Option[PointerShape] =
+    val _ = (position, area)
+    pointerShape
+
+/** Lifts container layout props (`constraint`, `alignSelf`, `gridSpot`) from `element` onto a box wrapper without
+  * rebuilding `element` when it carries only defaults.
+  */
+private[dsl] def liftLayoutProps(element: Element): (Element, ElementProps) =
+  val props = element.props
+  if props.constraint.isEmpty && props.alignSelf.isEmpty && props.gridSpot == GridSpot.Flowed then
+    (element, ElementProps())
+  else
+    (
+      element.withProps(props.copy(constraint = None, alignSelf = None, gridSpot = GridSpot.Flowed)),
+      ElementProps(constraint = props.constraint, alignSelf = props.alignSelf, gridSpot = props.gridSpot),
+    )
+
 /** Paint-order accounting under input wrappers, so hit routing keeps the node's original identity and handlers. */
 private[dsl] final case class CaretOcclusionElement(inner: Element) extends DecoratingElement:
   type Self = CaretOcclusionElement
@@ -354,7 +381,7 @@ final case class DecoratedElement(
     inner: Element,
     decoration: Decoration,
     override val props: ElementProps = ElementProps(),
-) extends DecoratingElement:
+) extends BoxDecoratingElement:
   type Self = DecoratedElement
 
   override def debugName: String =
@@ -365,16 +392,7 @@ final case class DecoratedElement(
       case _: Decoration.Shadowed   => "shadow"
       case Decoration.Clip          => "clip"
 
-  override def accessibleName: String                                                            = inner.accessibleName
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
-  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
-  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
-  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
-  private[dsl] override def componentRole: Option[ComponentRole]                                 = None
-  override def pointerShape: Option[PointerShape]                                                = props.pointerShape
-  private[dsl] override def pointerShapeAt(position: Position, area: Rect): Option[PointerShape] =
-    val _ = (position, area)
-    pointerShape
+  override def accessibleName: String = inner.accessibleName
 
   /** Padding and clipping draw nothing of their own; a border, a background and a shadow do. */
   private[dsl] override def layoutOnly: Boolean =
@@ -448,12 +466,8 @@ private[dsl] object DecoratedElement:
 
   /** `element` wrapped in `decoration`, with the layout extensions it carried moved onto the wrapper. */
   def around(element: Element, decoration: Decoration): DecoratedElement =
-    val props = element.props
-    DecoratedElement(
-      element.withProps(props.copy(constraint = None, alignSelf = None, gridSpot = GridSpot.Flowed)),
-      decoration,
-      ElementProps(constraint = props.constraint, alignSelf = props.alignSelf, gridSpot = props.gridSpot),
-    )
+    val (inner, lifted) = liftLayoutProps(element)
+    DecoratedElement(inner, decoration, lifted)
 
   /** `area` less `cells` on each side, or an empty rect at the inner corner when nothing is left. */
   def inset(area: Rect, cells: w.Padding): Rect =
@@ -588,20 +602,10 @@ final case class EffectedElement(
     effect: Effect,
     elapsed: FiniteDuration,
     override val props: ElementProps = ElementProps(),
-) extends DecoratingElement:
+) extends BoxDecoratingElement:
   type Self = EffectedElement
 
   override def debugName: String = "effect"
-
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
-  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
-  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
-  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
-  private[dsl] override def componentRole: Option[ComponentRole]                                 = None
-  override def pointerShape: Option[PointerShape]                                                = props.pointerShape
-  private[dsl] override def pointerShapeAt(position: Position, area: Rect): Option[PointerShape] =
-    val _ = (position, area)
-    pointerShape
 
   def widget: Widget =
     (area, buffer) =>
@@ -617,13 +621,8 @@ private[dsl] object EffectedElement:
 
   /** `element` under `effect`, with the layout extensions it carried moved onto the wrapper. */
   def around(element: Element, effect: Effect, elapsed: FiniteDuration): EffectedElement =
-    val props = element.props
-    EffectedElement(
-      element.withProps(props.copy(constraint = None, alignSelf = None, gridSpot = GridSpot.Flowed)),
-      effect,
-      elapsed,
-      ElementProps(constraint = props.constraint, alignSelf = props.alignSelf, gridSpot = props.gridSpot),
-    )
+    val (inner, lifted) = liftLayoutProps(element)
+    EffectedElement(inner, effect, elapsed, lifted)
 
 /** The node [[withStyle]] builds: `inner`, with `base` cascading onto every node beneath it when painted.
   *
@@ -637,18 +636,9 @@ final case class StyleScopeElement private[dsl] (
     base: Style,
     override val props: ElementProps,
     private[dsl] val applied: Boolean,
-) extends DecoratingElement:
+) extends BoxDecoratingElement:
   type Self = StyleScopeElement
   override def debugName: String = inner.debugName
-
-  // the scope is a styling boundary, not a second copy of the node it wraps: none of the wrapped node's behaviour is
-  // offered here as well, or the focus pass would make a pointer target of the scope and the router run it twice
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     = None
-  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]     = None
-  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = None
-  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = None
-  private[dsl] override def componentRole: Option[ComponentRole]             = None
-  override def pointerShape: Option[PointerShape]                            = props.pointerShape
 
   /** What this scope cascades onto the nodes beneath it: its base with its own styling builders on top. */
   private[dsl] def cascade: Style = base.patch(props.style)
@@ -663,13 +653,8 @@ final case class StyleScopeElement private[dsl] (
 object StyleScopeElement:
 
   private[dsl] def apply(inner: Element, base: Style): StyleScopeElement =
-    val claims = inner.props
-    new StyleScopeElement(
-      inner,
-      base,
-      ElementProps(constraint = claims.constraint, alignSelf = claims.alignSelf, gridSpot = claims.gridSpot),
-      applied = false,
-    )
+    val (wrapped, lifted) = liftLayoutProps(inner)
+    new StyleScopeElement(wrapped, base, lifted, applied = false)
 
   /** The eager fallback for a scope painted with no focus pass: the subtree rebuilt with `base` under every style. */
   private[dsl] def restyled(base: Style)(node: Element): Element =

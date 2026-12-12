@@ -197,9 +197,7 @@ final class GraphicsLayerSpec extends AnyFunSuite:
         sink.reset()
         writer.failAfterWrite = failedBatch == "delete"
         writer.failAfterScroll = failedBatch == "scroll"
-        val result = direction match
-          case ScrollDirection.Up   => backend.scrollRegionUp(RowRange(0, 3), 1)
-          case ScrollDirection.Down => backend.scrollRegionDown(RowRange(0, 3), 1)
+        val result = backend.scrollRegion(RowRange(0, 3), 1, direction)
         assert(result.isLeft)
         assert(sink.toString(UTF_8).contains(KittyGraphics.delete(1)), "the deletion reached the terminal")
         if failedBatch == "scroll" then assert(sink.toString(UTF_8).contains(AnsiSequences.setScrollRegion(0, 3)))

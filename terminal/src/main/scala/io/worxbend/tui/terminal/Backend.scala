@@ -211,6 +211,16 @@ trait Backend:
   def scrollRegionDown(region: RowRange, lines: Int): Either[BackendError, Unit] =
     Backend.scrollUnsupported(region, lines)
 
+  /** Shifts the rows of `region` by `lines` in `direction` — see [[scrollRegionUp]] and [[scrollRegionDown]].
+    *
+    * The default dispatches to [[scrollRegionUp]] or [[scrollRegionDown]], so any backend written before this method
+    * existed keeps compiling and behaving identically.
+    */
+  def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
+    direction match
+      case ScrollDirection.Up   => scrollRegionUp(region, lines)
+      case ScrollDirection.Down => scrollRegionDown(region, lines)
+
   /** Asks the terminal emulator to resize its text area to `size`.
     *
     * Named `requestSize` rather than `setSize`, and the asymmetry with the read-only [[size]] is the point: asking is
@@ -246,6 +256,15 @@ trait Backend:
   def setCursorBlink(blinking: Boolean): Either[BackendError, Unit] =
     val _ = blinking
     Right(())
+
+  /** Sets whether the terminal's own caret blinks using [[CursorBlink]] instead of a raw boolean — see
+    * [[setCursorBlink]].
+    *
+    * The default delegates to `setCursorBlink(mode == CursorBlink.Blinking)` so any backend overriding
+    * [[setCursorBlink]] handles both forms identically.
+    */
+  def setCursorBlinkMode(mode: CursorBlink): Either[BackendError, Unit] =
+    setCursorBlink(mode == CursorBlink.Blinking)
 
   /** Selects the shape the terminal draws its hardware cursor in — see [[CursorShape]].
     *

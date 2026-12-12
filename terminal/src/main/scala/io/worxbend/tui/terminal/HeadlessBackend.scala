@@ -293,6 +293,9 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   override def scrollRegionDown(region: RowRange, lines: Int): Either[BackendError, Unit] =
     recordScroll(region, lines, ScrollDirection.Down)
 
+  override def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
+    recordScroll(region, lines, direction)
+
   private def recordScroll(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
     if lines <= 0 then Right(())
     else

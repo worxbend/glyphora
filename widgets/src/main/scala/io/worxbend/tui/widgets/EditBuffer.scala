@@ -149,21 +149,21 @@ abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRin
   def killToEndOfLine(): Unit =
     val to =
       if head.column < lines(head.line).size then TextPosition(head.line, lines(head.line).size) else stepRight(head)
-    kill(head, to, backward = false)
+    kill(head, to, KillDirection.Forward)
 
   /** `Ctrl+U`: kills from the start of the line to the caret — or the line break before it when already there. */
   def killToStartOfLine(): Unit =
     val from = if head.column > 0 then TextPosition(head.line, 0) else stepLeft(head)
-    kill(from, head, backward = true)
+    kill(from, head, KillDirection.Backward)
 
   /** `Ctrl+W`: kills the selection, or else back to the start of the word before the caret. */
   def deleteWordBackward(): Unit =
     selection match
-      case Some(TextRange(from, to)) => kill(from, to, backward = true)
-      case None                      => kill(wordLeftOf(head), head, backward = true)
+      case Some(TextRange(from, to)) => kill(from, to, KillDirection.Backward)
+      case None                      => kill(wordLeftOf(head), head, KillDirection.Backward)
 
   /** `Alt+D`: kills forward to the end of the word after the caret. */
-  def deleteWordForward(): Unit = kill(head, wordRightOf(head), backward = false)
+  def deleteWordForward(): Unit = kill(head, wordRightOf(head), KillDirection.Forward)
 
   /** `Ctrl+Y`: inserts the newest kill at the caret. */
   def yank(): Unit = killRing.newest.foreach { text =>
@@ -283,12 +283,13 @@ abstract class EditBuffer(initial: String, multiline: Boolean, killRing: KillRin
         true
       case None                      => false
 
-  private def kill(from: TextPosition, to: TextPosition, backward: Boolean): Unit =
+  private def kill(from: TextPosition, to: TextPosition, direction: KillDirection): Unit =
     if from != to then
-      val text     = Fragment.text(Fragment.between(lines, from, to))
-      val continue = last == LastCommand.Killed && killRing.continues(killOwner)
+      val text       = Fragment.text(Fragment.between(lines, from, to))
+      val continuing = last == LastCommand.Killed && killRing.continues(killOwner)
       replaceRange(from, to, "", EditKind.Other)
-      killRing.record(killOwner, text, backward, continue)
+      if continuing then killRing.recordContinuation(killOwner, text, direction)
+      else killRing.recordNew(killOwner, text)
       last = LastCommand.Killed
 
   private def wordLeftOf(at: TextPosition): TextPosition =

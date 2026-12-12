@@ -42,13 +42,7 @@ private[widgets] object LegendFit:
     * base's budget held under its ceiling.
     */
   private def budget(constraint: Constraint, total: Int): Int =
-    val bound     = math.max(0, total)
-    val raw: Long = constraint match
-      case Constraint.Length(cells)                                 => cells.toLong
-      case Constraint.Percentage(pct)                               => bound.toLong * pct / 100L
-      case Constraint.Ratio(numerator, denominator)                 =>
-        if denominator == 0 then 0L else bound.toLong * numerator / denominator
-      case Constraint.Max(cells)                                    => cells.toLong
-      case Constraint.Min(_) | Constraint.Fill(_) | Constraint.Auto => bound.toLong
-      case Constraint.Bounded(_, max, base)                         => math.min(max.toLong, budget(base, bound).toLong)
-    math.max(0L, math.min(bound.toLong, raw)).toInt
+    val bound = math.max(0, total)
+    constraint match
+      case Constraint.Bounded(_, max, base) => math.max(0, math.min(max, budget(base, bound)))
+      case other                            => math.min(bound, other.sizeIn(bound))

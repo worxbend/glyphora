@@ -76,7 +76,7 @@ object FormFieldType:
     * the same name.
     */
   given double: FormFieldType[Double] =
-    optional(FieldInput.DecimalField)(_.toDoubleOption)(raw => s"'$raw' is not a number")
+    optional(FieldInput.DecimalField)(_.toDoubleOption.filter(_.isFinite))(raw => s"'$raw' is not a number")
 
   given bool: FormFieldType[Boolean] =
     optional(FieldInput.BoolField)(_.toBooleanOption)(raw => s"'$raw' is not true/false")

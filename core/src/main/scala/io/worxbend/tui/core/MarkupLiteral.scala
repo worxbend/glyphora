@@ -51,9 +51,16 @@ object MarkupLiteral:
     import q.reflect.report
     (sc.value, args) match
       case (Some(context), Varargs(holes)) =>
-        parse(context.parts, holes.size) match
-          case Right(parsed) => encodeText(parsed, holes)
-          case Left(problem) => report.errorAndAbort(s"bad markup: $problem", sc)
+        if context.parts.length != holes.size + 1 then
+          report.errorAndAbort(
+            s"markup\"…\" requires parts.length == args.length + 1 " +
+              s"(got ${context.parts.length} parts and ${holes.size} values)",
+            sc,
+          )
+        else
+          parse(context.parts, holes.size) match
+            case Right(parsed) => encodeText(parsed, holes)
+            case Left(problem) => report.errorAndAbort(s"bad markup: $problem", sc)
       case (Some(_), _)                    =>
         report.errorAndAbort("markup\"…\" needs its interpolated values spelled out at the call site", sc)
       case (None, _)                       =>
@@ -186,7 +193,7 @@ object MarkupLiteral:
     /** A tag `body` that runs into hole `index`, which must stand as the whole value of its last `key=` word. */
     private def openHoleTag(body: String, index: Int): Either[String, Unit] =
       val key = tagWords(body).lastOption.filter(_.endsWith("="))
-      if index == parts.length - 1 then Left(s"the tag [$body is never closed with ]")
+      if index >= holeCount || index == parts.length - 1 then Left(s"the tag [$body is never closed with ]")
       else
         key match
           case None    =>

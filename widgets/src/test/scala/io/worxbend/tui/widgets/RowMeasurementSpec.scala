@@ -54,3 +54,12 @@ final class RowMeasurementSpec extends AnyFunSuite:
     assert(height(Row(Seq.empty), 10).contains(0))
     assert(height(row, 6).isEmpty)
   }
+
+  test("cyclic Auto height refinement reports unmeasurable") {
+    val oscillating = new Widget with Measured:
+      def render(area: Rect, buffer: Buffer): Unit   = ()
+      override def widthAt(height: Int): Option[Int] = Some(if height == 1 then 4 else 8)
+      override def heightAt(width: Int): Option[Int] = Some(if width <= 4 then 2 else 1)
+    val row         = Row(Seq(LayoutItem(Constraint.Auto, oscillating)))
+    assert(height(row, 20).isEmpty)
+  }

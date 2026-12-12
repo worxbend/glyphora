@@ -2,6 +2,9 @@ package io.worxbend.tui.widgets
 
 import scala.collection.mutable
 
+private[widgets] enum KillDirection:
+  case Forward, Backward
+
 /** The Emacs/readline kill ring: text removed by kill commands (`Ctrl+K`, `Ctrl+U`, `Ctrl+W`, `Alt+D`), newest first,
   * for `Ctrl+Y` to yank back and `Alt+Y` to cycle through.
   *
@@ -22,8 +25,12 @@ final class KillRing(capacity: Int = 32):
 
   private[widgets] def continues(buffer: AnyRef): Boolean = owner.contains(buffer)
 
-  private[widgets] def record(buffer: AnyRef, text: String, backward: Boolean, continue: Boolean): Unit =
-    if continue then accumulate(text, backward) else push(text)
+  private[widgets] def recordNew(buffer: AnyRef, text: String): Unit =
+    push(text)
+    owner = Some(buffer)
+
+  private[widgets] def recordContinuation(buffer: AnyRef, text: String, direction: KillDirection): Unit =
+    accumulate(text, direction)
     owner = Some(buffer)
 
   /** How many entries the ring holds. */
@@ -45,7 +52,10 @@ final class KillRing(capacity: Int = 32):
         val _ = entries.removeLast()
 
   /** Grows the newest entry — at its end for a forward kill, at its front for a backward one — or starts one. */
-  private[widgets] def accumulate(text: String, backward: Boolean): Unit =
+  private def accumulate(text: String, direction: KillDirection): Unit =
     entries.headOption match
-      case Some(newest) if text.nonEmpty => entries(0) = if backward then text + newest else newest + text
+      case Some(newest) if text.nonEmpty =>
+        entries(0) = direction match
+          case KillDirection.Backward => text + newest
+          case KillDirection.Forward  => newest + text
       case _                             => push(text)

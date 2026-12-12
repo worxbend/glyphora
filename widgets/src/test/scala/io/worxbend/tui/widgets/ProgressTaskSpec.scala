@@ -13,6 +13,12 @@ final class ProgressTaskSpec extends AnyFunSuite:
   private def task(total: Option[Long], clock: Clock): ProgressTask =
     ProgressTask("download", total, () => clock.now)
 
+  private def reportBurst(t: ProgressTask, count: Int): Unit =
+    var n = 0
+    while n < count do
+      t.advance()
+      n += 1
+
   test("a fresh task has made no progress and has not started"):
     val t = task(Some(100L), Clock())
     assert(t.completed == 0L)
@@ -110,20 +116,25 @@ final class ProgressTaskSpec extends AnyFunSuite:
     assert(ProgressTask.DefaultRateWindow == 10.seconds)
 
   test("RTP-11 a burst retains bounded rate history instead of allocating per report"):
-    val clock = Clock()
-    val t     = task(None, clock)
-    t.start()
-    val bean  = java.lang.management.ManagementFactory.getThreadMXBean
+    val clock  = Clock()
+    val warmup = task(None, clock)
+    warmup.start()
+    // Warm up JIT before counting bytes so concurrent suite startup does not measure C1/cold-path allocations.
+    reportBurst(warmup, 20000)
+    val bean   = java.lang.management.ManagementFactory.getThreadMXBean
       .asInstanceOf[com.sun.management.ThreadMXBean] // scalafix:ok DisableSyntax; JDK test allocation counter
     val thread    = Thread.currentThread().threadId()
-    val before    = bean.getThreadAllocatedBytes(thread)
-    var n         = 0
-    while n < 100000 do
-      t.advance()
-      n += 1
-    val allocated = bean.getThreadAllocatedBytes(thread) - before
+    val allocated = (0 until 3).map { _ =>
+      clock.now = Duration.Zero
+      val t      = task(None, clock)
+      t.start()
+      val before = bean.getThreadAllocatedBytes(thread)
+      reportBurst(t, 100000)
+      val bytes  = bean.getThreadAllocatedBytes(thread) - before
+      clock.now = 1.second
+      assert(t.rate.contains(100000.0))
+      clock.now = 30.seconds
+      assert(t.rate.isEmpty)
+      bytes
+    }.min
     assert(allocated < 16_000_000L, s"100k same-bucket reports allocated $allocated bytes")
-    clock.now = 1.second
-    assert(t.rate.contains(100000.0))
-    clock.now = 30.seconds
-    assert(t.rate.isEmpty)

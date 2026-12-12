@@ -55,43 +55,53 @@ private[dsl] final class AmbientTicker(
   def retarget(run: RunState): Unit =
     if !run.runnerTicks then
       // the toasts and the post-render effects age in clock time and are not part of the tree, so they ask for ticks
-      // separately; the ticker runs at whichever of the two demands is the shorter
+      // separately; the ticker runs at whichever of the demands is the shorter
       // ...and so does a signal in flight under `animateTo`, which is sampled on the same tick
-      val ageing =
-        // a pending key-sequence prefix times out on the tick, so it borrows ticks for as long as it waits
-        if !effects.isEmpty || toasts.isLive || SignalMotion.isActive || pendingKeys.isPending then
-          Some(AnimationClock.DefaultInterval)
-        else None
+      // a pending key-sequence prefix times out on the tick, so it borrows ticks for as long as it waits
+      var wanted  = AnimationClock.frameDemand
+      if !effects.isEmpty || toasts.isLive || SignalMotion.isActive || pendingKeys.isPending then
+        wanted = shorter(wanted, AnimationClock.DefaultInterval)
       // the intro is not in the tree either, and it is the one thing here that an app with no `tickRate` of its own
       // cannot animate without ticks; the demand goes away with the frame that ends it
-      val intro  = Option.when(run.splash.isActive)(SplashPlayer.TickRate)
-      val wanted = (AnimationClock.frameDemand.toList ++ ageing.toList ++ intro.toList).minOption
-      if wanted != run.ambient.map(_.interval) then
-        run.ambient.foreach(_.cancelable.cancel())
-        run.ambient = wanted.map(interval => AmbientTick(interval, Async.every(interval)(tick(run))))
+      if run.splash.isActive then wanted = shorter(wanted, SplashPlayer.TickRate)
+      val matches = (wanted, run.ambient) match
+        case (None, None)            => true
+        case (Some(w), Some(active)) => w == active.interval
+        case _                       => false
+      if !matches then
+        cancel(run)
+        wanted match
+          case Some(interval) => run.ambient = Some(AmbientTick(interval, Async.every(interval)(tick(run))))
+          case None           => ()
+
+  private def shorter(current: Option[FiniteDuration], candidate: FiniteDuration): Option[FiniteDuration] =
+    current match
+      case Some(existing) if existing <= candidate => current
+      case _                                       => Some(candidate)
 
   /** Cancels the run's ambient ticker when one is armed. This run started it, so this run stops it: an uncancelled
     * `Async.every` is a process-lifetime daemon.
     */
   def cancel(run: RunState): Unit =
-    run.ambient.foreach(_.cancelable.cancel())
-    run.ambient = None
+    run.ambient match
+      case Some(active) =>
+        active.cancelable.cancel()
+        run.ambient = None
+      case None         => ()
 
-  /** One ambient tick: advance the clock, age the toasts and the post-render effects, and ask for the frame that shows
-    * the result.
+  /** One ambient tick: advance the clock, age the toasts and the post-render effects, and request a redraw when
+    * non-signal animation state (post-render effects or splash intro) is active or just finished.
     *
-    * The redraw is unconditional rather than conditional on something having changed, because the whole reason this
-    * ticker is running is that the last frame contained an animation whose next position is a function of the clock
-    * alone — and a `Signal` set to an equal value notifies nobody, so an "only if something changed" test would leave
-    * that animation frozen between the two frames where its glyph happens to repeat.
+    * Signal-backed consumers (`AnimationClock`, `SignalMotion`, `toasts`, `pendingKeys`) invalidate the view via their
+    * signals whenever anything actually changes, so waiting timers or a pinned clock do not force idle redraws.
     */
-  private def tick(run: RunState): Unit =
+  private[dsl] def tick(run: RunState): Unit =
     AnimationClock.advanceUnlessPinned()
     SignalMotion.step()
     toasts.age()
-    val _ = effects.prune()
-    // the intro is driven from here for a run that configured no `tickRate`; `advance` is what ends it, and the redraw
-    // below is the frame that shows the real view
-    val _ = run.splash.advance()
-    val _ = pendingKeys.expire(sequenceTimeout())
-    redraw()
+    val effectsActive       = !effects.isEmpty
+    val effectsJustFinished = effects.prune()
+    val splashActive        = run.splash.isActive
+    val splashJustFinished  = run.splash.advance()
+    val _                   = pendingKeys.expire(sequenceTimeout())
+    if effectsActive || effectsJustFinished || splashActive || splashJustFinished then redraw()

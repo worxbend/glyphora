@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{MouseButton, Rect, Size}
+import io.worxbend.tui.core.{Event, MouseButton, MouseEvent, MouseEventKind, Position, Rect, Size}
 import io.worxbend.tui.terminal.HeadlessBackend
 import io.worxbend.tui.testsupport.{GoldenFrames, Pilot}
 
@@ -309,4 +309,26 @@ final class ChromeElementsPilotSpec extends AnyFunSuite with PilotFixture:
     assert(panel.rect == Rect(5, 2, 16, 5) && panel.mode == WindowMode.Normal)
     pilot.press("alt+r", "right", "down", "down", "escape").waitForIdle()
     assert(panel.rect == Rect(5, 2, 17, 7) && panel.mode == WindowMode.Normal)
+    quitApp(pilot)
+
+  test("menuBar: wheel events over an open menu scrim scroll underlying content without closing the menu"):
+    val bar         = MenuBarState()
+    val scrollState = ScrollViewState()
+    val rows        = column((0 until 15).map(i => text(s"row $i"))*)
+    val pilot       = startApp(Size(30, 8)) {
+      column(
+        menuBar(fileEdit, bar)((_, _) => ()),
+        scrollView(rows, contentHeight = 15, scrollState),
+      )
+    }
+    pilot.press("f10").waitForIdle()
+    assert(bar.open.contains(0))
+    assert(MenuScrimElement(() => ()).layoutOnly)
+    assert(MenuScrimElement(() => ()).passesWheelThrough)
+    pilot.backend.postEvent(
+      Event.Mouse(MouseEvent(Position(25, 6), MouseEventKind.ScrollDown, KeyModifiers.None))
+    )
+    pilot.waitForIdle()
+    assert(scrollState.offset == 1)
+    assert(bar.open.contains(0))
     quitApp(pilot)

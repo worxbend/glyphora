@@ -1,6 +1,7 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.Effect
+import io.worxbend.tui.widgets.NoticeLevel
 
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -54,3 +55,44 @@ final class AmbientTickerSpec extends AnyFunSuite:
       ticker.retarget(run)
       assert(run.ambient.map(_.interval).contains(AnimationClock.DefaultInterval))
     }
+
+  test("tick does not force a redraw while only signal-backed toast timers are waiting, and does for active effects"):
+    var nowNanos = 0L
+    val effects  = EffectStack(() => nowNanos)
+    val toasts   = ToastStack(() => nowNanos)
+    var redraws  = 0
+    val run      = RunState(SplashPlayer(None, () => nowNanos), RunnerConfig())
+    val ticker   = AmbientTicker(effects, toasts, () => redraws += 1)
+    try
+      toasts.push("saved", NoticeLevel.Info, 1.second)
+      nowNanos = 200.millis.toNanos
+      ticker.tick(run)
+      assert(redraws == 0)
+
+      effects.start(Effect.dissolve(150.millis))
+      ticker.tick(run)
+      assert(redraws == 1)
+      nowNanos = 400.millis.toNanos
+      ticker.tick(run)
+      assert(redraws == 2, "the tick that prunes the finished effect owes one final redraw")
+      ticker.tick(run)
+      assert(redraws == 2, "subsequent ticks after pruning do not redraw")
+    finally ticker.cancel(run)
+
+  test("retarget picks the shortest interval across frameDemand, ageing, and active splash"):
+    val effects = EffectStack(() => 0L)
+    effects.start(Effect.dissolve(150.millis))
+    val splash  = SplashScreen(Element.text("hi"), Effect.dissolve(200.millis), 200.millis)
+    val run     = RunState(SplashPlayer(Some(splash), () => 0L), RunnerConfig())
+    val ticker  = AmbientTicker(effects, ToastStack(() => 0L), () => ())
+    try
+      AnimationClock.beginFrame()
+      val _ = AnimationClock.elapsedEvery(120.millis)
+      ticker.retarget(run)
+      assert(run.ambient.map(_.interval).contains(SplashPlayer.TickRate))
+
+      AnimationClock.beginFrame()
+      val _ = AnimationClock.elapsedEvery(20.millis)
+      ticker.retarget(run)
+      assert(run.ambient.map(_.interval).contains(20.millis))
+    finally ticker.cancel(run)
