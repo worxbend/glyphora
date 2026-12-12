@@ -66,3 +66,17 @@ final class RgbaImageSpec extends AnyFunSuite:
     val row   = Vector.fill[Color.Rgb](20000)(Color.Rgb(0, 0, 0))
     val error = RgbaImage.fromColors(Seq.fill(40000)(row))
     assert(error.left.exists(_.contains("20000x40000")))
+
+  test("fromColors pads empty or shorter leading List rows to the widest row with opaque black"):
+    val image = RgbaImage
+      .fromColors(List(List.empty, List(Color.Rgb(10, 20, 30)), List(Color.Rgb(40, 50, 60), Color.Rgb(70, 80, 90))))
+      .toOption
+      .get
+    assert(image.width == 2)
+    assert(image.height == 3)
+    assert(image.color(0, 0) == Color.Rgb(0, 0, 0) && image.alpha(0, 0) == 255)
+    assert(image.color(1, 0) == Color.Rgb(0, 0, 0) && image.alpha(1, 0) == 255)
+    assert(image.color(0, 1) == Color.Rgb(10, 20, 30) && image.alpha(0, 1) == 255)
+    assert(image.color(1, 1) == Color.Rgb(0, 0, 0) && image.alpha(1, 1) == 255)
+    assert(image.color(0, 2) == Color.Rgb(40, 50, 60) && image.alpha(0, 2) == 255)
+    assert(image.color(1, 2) == Color.Rgb(70, 80, 90) && image.alpha(1, 2) == 255)

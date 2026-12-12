@@ -181,3 +181,30 @@ final class BarChartSpec extends AnyFunSuite:
     val data = Seq(("cpu", 3L), ("mem", 7L), ("io", 5L))
     assert(BarChart(data) == BarChart(data, BarChartOptions()))
     assert(rendered(BarChart(data), 12, 5) == rendered(BarChart(data, BarChartOptions()), 12, 5))
+
+  test("horizontal bar height and gap overflow do not bypass clipping or wrap into area"):
+    val oversizedBuffer = Buffer(Rect(0, 0, 5, 5))
+    val oversizedChart  = BarChart(
+      Seq(("", 8L)),
+      BarChartOptions(
+        direction = Direction.Horizontal,
+        barHeight = Int.MaxValue,
+        barGap = 1,
+        max = Some(8L),
+      ),
+    )
+    oversizedChart.render(Rect(0, 1, 5, 3), oversizedBuffer)
+    assert(trimmedLines(oversizedBuffer).forall(_.isEmpty))
+
+    val wrappedBuffer = Buffer(Rect(0, 0, 5, 6))
+    val wrappedChart  = BarChart(
+      Seq.fill(5)(("", 8L)),
+      BarChartOptions(
+        direction = Direction.Horizontal,
+        barHeight = 1,
+        barGap = 0x40000000,
+        max = Some(8L),
+      ),
+    )
+    wrappedChart.render(Rect(0, 0, 5, 6), wrappedBuffer)
+    assert(trimmedLines(wrappedBuffer) == Seq("█████", "", "", "", "", ""))

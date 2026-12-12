@@ -81,3 +81,34 @@ final class ScrollViewSpec extends AnyFunSuite:
     assert(fresh.offset == 0)
     fresh.scrollTo(50)
     assert(fresh.offset == 0)
+
+  test("rendering with an already-clamped offset does not bump state.version"):
+    val state = ScrollViewState()
+    val _     = rendered(view, state, 10, 3)
+    val v1    = state.version
+    val _     = rendered(view, state, 10, 3)
+    assert(state.version == v1)
+
+    state.scrollTo(3)
+    val v2 = state.version
+    val _  = rendered(view, state, 10, 3)
+    assert(state.version == v2)
+
+  test("rendering with non-positive contentHeight resets bounds, clamps offset to 0, and clears search matches"):
+    val state  = ScrollViewState()
+    val search = SearchState()
+    search.query = "row"
+    val _      =
+      val buffer = io.worxbend.tui.core.Buffer(io.worxbend.tui.core.Rect(0, 0, 10, 3))
+      view.render(buffer.area, buffer, state, search)
+    assert(search.matches.nonEmpty)
+    state.scrollTo(4)
+    assert(state.offset == 4)
+
+    val emptyView = ScrollView(tallContent, contentHeight = 0)
+    val buffer2   = io.worxbend.tui.core.Buffer(io.worxbend.tui.core.Rect(0, 0, 10, 3))
+    emptyView.render(buffer2.area, buffer2, state, search)
+    assert(state.offset == 0)
+    assert(search.matches.isEmpty)
+    state.last()
+    assert(state.offset == 0)

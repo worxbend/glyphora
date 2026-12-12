@@ -100,19 +100,31 @@ private[widgets] object QrEncoder:
 
   /** The data codewords: mode, count, the bytes, the terminator, byte padding, then the alternating pad codewords. */
   private def dataBits(data: Array[Byte], version: Int, ecc: QrEcc): Array[Int] =
-    val bits                                  = scala.collection.mutable.ArrayBuffer.empty[Boolean]
-    def append(value: Int, length: Int): Unit = (length - 1 to 0 by -1).foreach(i => bits += ((value >>> i) & 1) == 1)
+    val codewordCount                         = dataCodewords(version, ecc)
+    val out                                   = new Array[Int](codewordCount)
+    var bitPos                                = 0
+    def append(value: Int, length: Int): Unit =
+      var i = length - 1
+      while i >= 0 do
+        if ((value >>> i) & 1) != 0 then out(bitPos >>> 3) |= 1 << (7 - (bitPos & 7))
+        bitPos += 1
+        i -= 1
     append(0x4, 4)
     append(data.length, countBits(version))
-    data.foreach(byte => append(byte & 0xff, 8))
-    val capacity                              = dataCodewords(version, ecc) * 8
-    append(0, math.min(4, capacity - bits.size))
-    append(0, (8 - bits.size % 8) % 8)
-    var pad                                   = 0xec
-    while bits.size < capacity do
-      append(pad, 8)
+    var idx                                   = 0
+    while idx < data.length do
+      append(data(idx) & 0xff, 8)
+      idx += 1
+    val capacity                              = codewordCount * 8
+    bitPos += math.min(4, capacity - bitPos)
+    bitPos += (8 - bitPos % 8) % 8
+    var byteIdx = bitPos >>> 3
+    var pad     = 0xec
+    while byteIdx < codewordCount do
+      out(byteIdx) = pad
+      byteIdx += 1
       pad ^= 0xec ^ 0x11
-    bits.grouped(8).map(_.foldLeft(0)((acc, bit) => (acc << 1) | (if bit then 1 else 0))).toArray
+    out
 
   /** The data split into blocks, each followed by its Reed–Solomon codewords, interleaved into the final sequence. */
   private def withErrorCorrection(data: Array[Int], version: Int, ecc: QrEcc): Array[Int] =
@@ -275,58 +287,89 @@ private[widgets] object QrEncoder:
 
     /** XORs `mask` over every data module; applying the same mask twice restores the grid. */
     def applyMask(mask: Int): Unit =
-      for
-        y <- 0 until size
-        x <- 0 until size
-        if !function(y)(x)
-      do
-        val invert = mask match
-          case 0 => (x + y)         % 2 == 0
-          case 1 => y               % 2 == 0
-          case 2 => x               % 3 == 0
-          case 3 => (x + y)         % 3 == 0
-          case 4 => (x / 3 + y / 2) % 2 == 0
-          case 5 => x * y           % 2 + x * y % 3 == 0
-          case 6 => (x * y          % 2 + x * y % 3) % 2 == 0
-          case _ => ((x + y)        % 2 + x * y % 3) % 2 == 0
-        if invert then modules(y)(x) = !modules(y)(x)
+      var y = 0
+      while y < size do
+        val row   = modules(y)
+        val fnRow = function(y)
+        var x     = 0
+        while x < size do
+          if !fnRow(x) then
+            val invert = mask match
+              case 0 => (x + y)         % 2 == 0
+              case 1 => y               % 2 == 0
+              case 2 => x               % 3 == 0
+              case 3 => (x + y)         % 3 == 0
+              case 4 => (x / 3 + y / 2) % 2 == 0
+              case 5 => x * y           % 2 + x * y % 3 == 0
+              case 6 => (x * y          % 2 + x * y % 3) % 2 == 0
+              case _ => ((x + y)        % 2 + x * y % 3) % 2 == 0
+            if invert then row(x) = !row(x)
+          x += 1
+        y += 1
+
+    private inline def lineScore(history: RunHistory, inline at: Int => Boolean): Int =
+      history.reset()
+      var score   = 0
+      var runDark = false
+      var run     = 0
+      var i       = 0
+      while i < size do
+        val cell = at(i)
+        if cell == runDark then
+          run += 1
+          if run == 5 then score += 3 else if run > 5 then score += 1
+        else
+          history.add(run)
+          if !runDark then score += history.finderLike * 40
+          runDark = cell
+          run = 1
+        i += 1
+      score + history.terminate(runDark, run) * 40
 
     /** The standard's penalty: runs of five or more, 2×2 blocks, finder-like patterns, and dark/light imbalance. */
     def penalty: Int =
-      var result                             = 0
-      def lineScore(at: Int => Boolean): Int =
-        var score   = 0
-        var runDark = false
-        var run     = 0
-        val history = new RunHistory(size)
-        (0 until size).foreach { i =>
-          if at(i) == runDark then
-            run += 1
-            if run == 5 then score += 3 else if run > 5 then score += 1
-          else
-            history.add(run)
-            if !runDark then score += history.finderLike * 40
-            runDark = at(i)
-            run = 1
-        }
-        score + history.terminate(runDark, run) * 40
-      (0 until size).foreach { y => result += lineScore(x => modules(y)(x)) }
-      (0 until size).foreach { x => result += lineScore(y => modules(y)(x)) }
-      for
-        y <- 0 until size - 1
-        x <- 0 until size - 1
-      do
-        val c = modules(y)(x)
-        if c == modules(y)(x + 1) && c == modules(y + 1)(x) && c == modules(y + 1)(x + 1) then result += 3
-      val dark                               = modules.iterator.map(_.count(identity)).sum
-      val total                              = size * size
-      val k                                  = (math.abs(dark * 20 - total * 10) + total - 1) / total - 1
+      var result  = 0
+      val history = new RunHistory(size)
+      var y       = 0
+      while y < size do
+        val row = modules(y)
+        result += lineScore(history, x => row(x))
+        y += 1
+      var x       = 0
+      while x < size do
+        result += lineScore(history, rowIdx => modules(rowIdx)(x))
+        x += 1
+      y = 0
+      while y < size - 1 do
+        val row     = modules(y)
+        val nextRow = modules(y + 1)
+        var col     = 0
+        while col < size - 1 do
+          val c = row(col)
+          if c == row(col + 1) && c == nextRow(col) && c == nextRow(col + 1) then result += 3
+          col += 1
+        y += 1
+      var dark    = 0
+      y = 0
+      while y < size do
+        val row = modules(y)
+        var col = 0
+        while col < size do
+          if row(col) then dark += 1
+          col += 1
+        y += 1
+      val total   = size * size
+      val k       = (math.abs(dark * 20 - total * 10) + total - 1) / total - 1
       result + k * 10
 
   /** The last seven run lengths along a line, newest first, for spotting `1:1:3:1:1` finder look-alikes. */
   private final class RunHistory(size: Int):
     private val runs  = Array.fill(7)(0)
     private var first = true
+
+    def reset(): Unit =
+      java.util.Arrays.fill(runs, 0)
+      first = true
 
     def add(length: Int): Unit =
       val padded = if first then length + size else length

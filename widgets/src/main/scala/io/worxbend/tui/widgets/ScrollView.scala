@@ -144,22 +144,29 @@ final case class ScrollView(
     paint(area, buffer, state, Some(search))
 
   private def paint(area: Rect, buffer: Buffer, state: ScrollViewState, search: Option[SearchState]): Unit =
-    if !area.isEmpty && contentHeight > 0 then
-      val overflows      = contentHeight > area.height
-      val scrollbarWidth = if showScrollbar && overflows then 1 else 0
-      val contentWidth   = area.width - scrollbarWidth
-      if contentWidth > 0 then
+    if !area.isEmpty then
+      if contentHeight <= 0 then
         state.lastViewportHeight = area.height
-        state.lastContentHeight = contentHeight
-        state.offset = math.max(0, math.min(state.offset, contentHeight - area.height))
-        val document  = Rect(0, 0, contentWidth, contentHeight)
-        val offscreen = search.filter(_.isActive) match
-          case Some(active) => searchedOffscreen(active, state, area, contentWidth, document)
-          case None         =>
-            search.foreach(_.record(Vector.empty, 0))
-            windowedOffscreen(state, area, contentWidth, document)
-        buffer.blit(offscreen, area.position, windowOf(state, area, contentWidth))
-        if scrollbarWidth == 1 then Scrollbar(contentHeight, state.offset).render(area, buffer)
+        state.lastContentHeight = 0
+        if state.offset != 0 then state.offset = 0
+        search.foreach(_.record(Vector.empty, 0))
+      else
+        val overflows      = contentHeight > area.height
+        val scrollbarWidth = if showScrollbar && overflows then 1 else 0
+        val contentWidth   = area.width - scrollbarWidth
+        if contentWidth > 0 then
+          state.lastViewportHeight = area.height
+          state.lastContentHeight = contentHeight
+          val clamped   = math.max(0, math.min(state.offset, contentHeight - area.height))
+          if clamped != state.offset then state.offset = clamped
+          val document  = Rect(0, 0, contentWidth, contentHeight)
+          val offscreen = search.filter(_.isActive) match
+            case Some(active) => searchedOffscreen(active, state, area, contentWidth, document)
+            case None         =>
+              search.foreach(_.record(Vector.empty, 0))
+              windowedOffscreen(state, area, contentWidth, document)
+          buffer.blit(offscreen, area.position, windowOf(state, area, contentWidth))
+          if scrollbarWidth == 1 then Scrollbar(contentHeight, state.offset).render(area, buffer)
 
   /** Finds the matches (from the cache, or by painting the whole document once), records them and scrolls to the
     * current one, then highlights them in whichever buffer that path painted.

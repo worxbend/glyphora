@@ -21,7 +21,7 @@ private[tui] object SgrCodec:
     if colors.emitsColor then
       effective.fg.foreach(color => appendParam(codes, foregroundCode(colors.downsample(color))))
       effective.bg.foreach(color => appendParam(codes, backgroundCode(colors.downsample(color))))
-    ModifierCodes.foreach((flag, code) => if effective.modifiers.hasAny(flag) then appendParam(codes, code))
+    appendModifiers(codes, Modifiers.bits(effective.modifiers))
     // the styled-underline selector is a text attribute (kept without colour); the underline color is a color (dropped)
     underlineStyleCode(effective.underlineStyle).foreach(code => appendParam(codes, code))
     if colors.emitsColor then
@@ -68,18 +68,24 @@ private[tui] object SgrCodec:
 
   /** Builds the delta itself. Only called once `deltaIsSafe` has agreed the step is expressible. */
   private def buildDelta(from: Style, to: Style, colors: AnsiColors): String =
-    val codes    = StringBuilder()
-    val removed  = from.modifiers.without(to.modifiers)
+    val codes       = StringBuilder()
+    val fromBits    = Modifiers.bits(from.modifiers)
+    val toBits      = Modifiers.bits(to.modifiers)
+    val removedBits = FlagBits.without(fromBits, toBits)
     // Flags that have to be stated again because the reset code for one of them also cleared a sibling that survives:
     // SGR 22 clears bold *and* dim, and SGR 25 clears both blink rates. Dropping bold from a bold+dim style therefore
     // has to write `22;2`, not a bare `22`, or the dim goes with it. Collected first so each reset is written once.
-    var reassert = Modifiers.None
-    ResetCodes.foreach: (group, code) =>
-      if removed.hasAny(group) then
-        appendParam(codes, code)
-        reassert = reassert | (to.modifiers & group)
-    val added    = to.modifiers.without(from.modifiers) | reassert
-    ModifierCodes.foreach((flag, code) => if added.hasAny(flag) then appendParam(codes, code))
+    var reassert    = 0
+    if !FlagBits.isEmpty(removedBits) then
+      var i = 0
+      while i < ResetFlags.length do
+        val group = ResetFlags(i)
+        if FlagBits.hasAny(removedBits, group) then
+          appendParam(codes, ResetSgrCodes(i))
+          reassert = FlagBits.union(reassert, FlagBits.intersect(toBits, group))
+        i += 1
+    val addedBits   = FlagBits.union(FlagBits.without(toBits, fromBits), reassert)
+    appendModifiers(codes, addedBits)
     if colors.emitsColor then
       // `Color.Reset` is SGR 39/49, "back to the terminal's own colour", which is exactly what a colour going from
       // `Some` to `None` means. A policy passes `Reset` through untouched at every rung rather than thresholding it —
@@ -166,43 +172,56 @@ private[tui] object SgrCodec:
         val (r, g, b) = Color.approximateRgb(rgb)
         s"${base + 8};2;$r;$g;$b"
 
+  private def appendModifiers(codes: StringBuilder, bits: Int): Unit =
+    if !FlagBits.isEmpty(bits) then
+      var i = 0
+      while i < ModifierFlags.length do
+        if FlagBits.hasAny(bits, ModifierFlags(i)) then appendParam(codes, ModifierSgrCodes(i))
+        i += 1
+
   /** Every text attribute with its SGR code, in the order they are emitted.
     *
-    * A `val`, not a table rebuilt inside `absolute`: `sgr` runs once per style change on a frame, and allocating this
-    * nine-entry list on each of those calls cost more than everything else the method does.
+    * Parallel primitive `Int` and `String` arrays rather than `List[(Modifiers, String)]`: `sgr` runs once per style
+    * change on a frame, and avoiding tuples, boxed `Modifiers`, and `foreach` closures keeps the render path
+    * allocation- free for modifier lookups.
     */
-  private val ModifierCodes: List[(Modifiers, String)] =
-    List(
-      Modifiers.Bold       -> "1",
-      Modifiers.Dim        -> "2",
-      Modifiers.Italic     -> "3",
-      Modifiers.Underline  -> "4",
-      Modifiers.Blink      -> "5",
-      Modifiers.RapidBlink -> "6",
-      Modifiers.Reverse    -> "7",
-      Modifiers.Hidden     -> "8",
-      Modifiers.CrossedOut -> "9",
+  private val ModifierFlags: Array[Int] =
+    Array(
+      Modifiers.bits(Modifiers.Bold),
+      Modifiers.bits(Modifiers.Dim),
+      Modifiers.bits(Modifiers.Italic),
+      Modifiers.bits(Modifiers.Underline),
+      Modifiers.bits(Modifiers.Blink),
+      Modifiers.bits(Modifiers.RapidBlink),
+      Modifiers.bits(Modifiers.Reverse),
+      Modifiers.bits(Modifiers.Hidden),
+      Modifiers.bits(Modifiers.CrossedOut),
     )
+
+  private val ModifierSgrCodes: Array[String] =
+    Array("1", "2", "3", "4", "5", "6", "7", "8", "9")
 
   /** The reset code for each group of text attributes, in the order they are emitted.
     *
     * Grouped rather than one entry per flag because ECMA-48 does not give every attribute its own "off" code: SGR 22
     * turns off bold *and* dim, and SGR 25 turns off both blink rates. `buildDelta` therefore works group by group,
     * writing each reset at most once and restating whichever members of the group survive.
-    *
-    * A `val` for the same reason `ModifierCodes` is one: this is walked once per style change on a frame, and
-    * rebuilding the list on each of those calls cost more than the walk.
     */
-  private val ResetCodes: List[(Modifiers, String)] =
-    List(
-      (Modifiers.Bold | Modifiers.Dim)         -> "22",
-      Modifiers.Italic                         -> "23",
-      Modifiers.Underline                      -> "24",
-      (Modifiers.Blink | Modifiers.RapidBlink) -> "25",
-      Modifiers.Reverse                        -> "27",
-      Modifiers.Hidden                         -> "28",
-      Modifiers.CrossedOut                     -> "29",
+  private val ResetFlags: Array[Int] =
+    Array(
+      Modifiers.bits(Modifiers.Bold | Modifiers.Dim),
+      Modifiers.bits(Modifiers.Italic),
+      Modifiers.bits(Modifiers.Underline),
+      Modifiers.bits(Modifiers.Blink | Modifiers.RapidBlink),
+      Modifiers.bits(Modifiers.Reverse),
+      Modifiers.bits(Modifiers.Hidden),
+      Modifiers.bits(Modifiers.CrossedOut),
     )
 
-  Modifiers.requireCovered(ModifierCodes.map(_._1), "SgrCodec.ModifierCodes")
-  Modifiers.requireCovered(ResetCodes.map(_._1), "SgrCodec.ResetCodes")
+  private val ResetSgrCodes: Array[String] =
+    Array("22", "23", "24", "25", "27", "28", "29")
+
+  require(ModifierFlags.length == ModifierSgrCodes.length)
+  require(ResetFlags.length == ResetSgrCodes.length)
+  Modifiers.requireCovered(ModifierFlags.toSeq.map(Modifiers.fromBits), "SgrCodec.ModifierCodes")
+  Modifiers.requireCovered(ResetFlags.toSeq.map(Modifiers.fromBits), "SgrCodec.ResetCodes")

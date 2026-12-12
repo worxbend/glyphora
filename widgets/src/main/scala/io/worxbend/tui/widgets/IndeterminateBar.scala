@@ -25,10 +25,26 @@ enum IndeterminateMotion:
     */
   case Pulse
 
-/** An indeterminate progress bar: a segment travelling along a track, advanced by `phase`.
+/** An indeterminate progress bar: a segment travelling along a track, advanced by `elapsed`.
   *
   * The glyphs come from a [[ProgressPreset]] so a determinate and an indeterminate bar in the same view can be drawn
   * from the same vocabulary, and the travel comes from an [[IndeterminateMotion]].
+  *
+  * @param elapsed
+  *   elapsed time driving the animation cycle
+  * @param style
+  *   style of the inactive track (and of the trailing tail in [[IndeterminateMotion.Comet]])
+  * @param segmentStyle
+  *   style of the active segment (and of the leading head in [[IndeterminateMotion.Comet]])
+  * @param preset
+  *   glyph vocabulary providing the fill, track, and optional partial glyphs
+  * @param motion
+  *   how the active segment travels along the track
+  * @param segmentWidth
+  *   width of the active segment in columns; `None` defaults to `math.max(2, area.width / 4)`, clamped to
+  *   `[1, area.width]`
+  * @param period
+  *   duration of one full animation cycle
   */
 final case class IndeterminateBar(
     elapsed: FiniteDuration,

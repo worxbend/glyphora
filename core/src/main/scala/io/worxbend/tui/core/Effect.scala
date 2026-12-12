@@ -282,27 +282,28 @@ object Effect:
 
   /** Runs `effects` one after another. */
   def sequence(effects: Effect*): Effect =
+    val steps = effects.toIndexedSeq
     new Effect:
-      def duration: Duration = effects.foldLeft(Duration.Zero: Duration)((acc, e) => saturatingPlus(acc, e.duration))
+      def duration: Duration = steps.foldLeft(Duration.Zero: Duration)((acc, e) => saturatingPlus(acc, e.duration))
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
-        var remaining = elapsed
-        var index     = 0
         // a non-final effect is finished once `remaining` reaches its duration, so the next one starts. The last
         // effect is finished only *past* its duration: at the exact end it still paints, which is its end state.
-        var seeking   = true
-        while seeking && index < effects.length do
-          val last = index + 1 == effects.length
-          effects(index).duration match
-            case finite: FiniteDuration if remaining > finite || (remaining == finite && !last) =>
-              remaining -= finite
-              index += 1
-            case _                                                                              => seeking = false
-        if index < effects.length then effects(index).process(remaining, buffer, area)
+        @scala.annotation.tailrec
+        def findStep(index: Int, remaining: FiniteDuration): Unit =
+          if index < steps.length then
+            val step = steps(index)
+            val last = index + 1 == steps.length
+            step.duration match
+              case finite: FiniteDuration if remaining > finite || (remaining == finite && !last) =>
+                findStep(index + 1, remaining - finite)
+              case _                                                                              =>
+                step.process(remaining, buffer, area)
+        findStep(0, elapsed)
 
   /** Runs `effects` simultaneously; done when the longest finishes. */
   def parallel(effects: Effect*): Effect =
     new Effect:
-      def duration: Duration = effects.map(_.duration).maxOption.getOrElse(Duration.Zero)
+      def duration: Duration = effects.iterator.map(_.duration).maxOption.getOrElse(Duration.Zero)
       def process(elapsed: FiniteDuration, buffer: Buffer, area: Rect): Unit =
         effects.foreach(_.process(elapsed, buffer, area))
 

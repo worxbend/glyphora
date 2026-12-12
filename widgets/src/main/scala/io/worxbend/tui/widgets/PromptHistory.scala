@@ -58,10 +58,18 @@ private[widgets] final class PromptHistory(initial: Seq[String]):
   /** The rest of the newest entry that extends `typed` by at least one grapheme cluster; `None` when none does. */
   def continuationOf(typed: Vector[String]): Option[String] =
     // a cluster prefix is always a string prefix, so the cheap test skips segmenting entries that cannot match
-    val text = typed.mkString
-    entries.reverseIterator
-      .filter(entry => entry.length > text.length && entry.startsWith(text))
-      .map(entry => CharWidth.graphemeClusters(entry).toVector)
-      .collectFirst {
-        case clusters if clusters.size > typed.size && clusters.startsWith(typed) => clusters.drop(typed.size).mkString
-      }
+    val text                  = typed.mkString
+    var idx                   = entries.size - 1
+    var found: Option[String] = None
+    while idx >= 0 && found.isEmpty do
+      val entry = entries(idx)
+      if entry.length > text.length && entry.startsWith(text) then
+        val clusters = CharWidth.graphemeClusters(entry)
+        var i        = 0
+        var matched  = true
+        while matched && i < typed.size && clusters.hasNext do
+          matched = clusters.next() == typed(i)
+          i += 1
+        if matched && i == typed.size && clusters.hasNext then found = Some(entry.drop(text.length))
+      idx -= 1
+    found

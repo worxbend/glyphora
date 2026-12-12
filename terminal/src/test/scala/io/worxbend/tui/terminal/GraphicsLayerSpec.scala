@@ -361,6 +361,34 @@ final class GraphicsLayerSpec extends AnyFunSuite:
       assert(backend.draw(frame()).isRight, name)
       assert(backend.rawSequences.size == 2, name)
 
+  test("headless resizeTo and drawing a resized buffer forces graphics invalidation for kitty and iTerm2"):
+    def resizedFrame(size: Size): Buffer =
+      val buffer = Buffer(Rect(0, 0, size.width, size.height))
+      buffer.setString(area.x, area.y, "fal", Style.Default)
+      buffer.placeGraphic(area, image)
+      buffer
+
+    val kitty  = kittyBackend()
+    assert(kitty.draw(frame()).isRight)
+    val bigger = Size(12, 5)
+    kitty.resizeTo(bigger)
+    assert(kitty.draw(resizedFrame(bigger)).isRight)
+    assert(kitty.rawSequences.size == 2)
+    assert(kitty.rawSequences.last.startsWith(KittyGraphics.delete(1)))
+    assert(kitty.rawSequences.last.contains(kittyDisplay(2)))
+    assert(kitty.draw(resizedFrame(bigger)).isRight)
+    assert(kitty.rawSequences.size == 2)
+
+    val iterm = HeadlessBackend(Size(10, 4))
+    iterm.capabilitiesTo(TerminalCapabilities(inlineImages = Support.Yes))
+    assert(iterm.draw(frame()).isRight)
+    iterm.resizeTo(bigger)
+    assert(iterm.draw(resizedFrame(bigger)).isRight)
+    assert(iterm.rawSequences.size == 2)
+    assert(iterm.rawSequences.last.contains(s"$Esc]1337;File=inline=1;"))
+    assert(iterm.draw(resizedFrame(bigger)).isRight)
+    assert(iterm.rawSequences.size == 2)
+
   test("a failed headless draw preserves a pending graphics repaint for the retry"):
     val backend = kittyBackend()
     assert(backend.draw(frame()).isRight)

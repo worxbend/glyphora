@@ -3,6 +3,7 @@ package io.worxbend.tui.terminal
 import io.worxbend.tui.core.{Event, Position, Size}
 
 import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.util.control.NonFatal
@@ -14,18 +15,22 @@ import scala.util.control.NonFatal
   * decoder. [[postResize]], [[postInterrupt]] and [[wake]] are safe from any thread, which is what JLine's
   * signal-dispatch thread and the runner's background work call them from.
   */
-private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: Thread => Unit):
+private[terminal] final class EventPump(
+    decoder: InputDecoder,
+    beforeInterrupt: Thread => Unit,
+    nanoTime: () => Long = () => System.nanoTime(),
+):
 
-  /** The production pump. The two-argument constructor exists only so a test can stall [[wake]] between finding the
-    * parked reader and interrupting it.
+  /** The production pump. The one-argument constructor exists for callers that need neither the interrupt test hook nor
+    * an injected clock.
     */
-  def this(decoder: InputDecoder) = this(decoder, _ => ())
+  def this(decoder: InputDecoder) = this(decoder, _ => (), () => System.nanoTime())
 
   private val pendingResize    = AtomicReference[Option[EventPump.PendingResize]](None)
   private val pendingInterrupt = AtomicBoolean(false)
   private val woken            = AtomicBoolean(false)
-  // the thread currently parked in `blockingRead`, if any, so `wake` knows whom to interrupt
-  private val pollingThread    = AtomicReference[Option[Thread]](None)
+  // the thread currently parked in `blockingRead` or `readReply`, if any, so `wake` knows whom to interrupt
+  private val pollingThread    = AtomicReference[Option[EventPump.ActiveReader]](None)
   // Makes `wake`'s find-then-interrupt atomic with `blockingRead`'s clear-then-drop-interrupt, so an interrupt lands
   // while the read is still registered (and is then cleared) or not at all — never on a thread that has moved on.
   private val interruptGuard   = Object()
@@ -49,7 +54,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     */
   def pause(): Unit =
     paused = true
-    wake()
+    signalWake(interruptReplies = true)
     readerOwnership.synchronized(())
 
   def resume(): Unit =
@@ -112,7 +117,14 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
   private def awaitResume(timeout: Duration): Either[BackendError, Option[Event]] =
     try
       pauseGate.synchronized {
-        if paused && !woken.getAndSet(false) then pauseGate.wait(EventPump.readTimeoutMillis(timeout))
+        if timeout.isFinite then
+          val startedAt  = nanoTime()
+          val totalNanos = TimeUnit.MILLISECONDS.toNanos(EventPump.readTimeoutMillis(timeout))
+          var remaining  = totalNanos - (nanoTime() - startedAt)
+          while paused && remaining > 0L && !woken.getAndSet(false) do
+            pauseGate.wait(remaining / EventPump.NanosPerMilli, (remaining % EventPump.NanosPerMilli).toInt)
+            remaining = totalNanos - (nanoTime() - startedAt)
+        else while paused && !woken.getAndSet(false) do pauseGate.wait(0L)
       }
     catch case _: InterruptedException => () // a stray interrupt is "nothing arrived", as on the reading path
     Right(None)
@@ -122,7 +134,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     Right(Some(Event.Resize(size)))
 
   private def blockingRead(timeout: Duration): Either[BackendError, Option[Event]] = readerOwnership.synchronized {
-    pollingThread.set(Some(Thread.currentThread()))
+    pollingThread.set(Some(EventPump.ActiveReader(Thread.currentThread(), isReply = false)))
     // Re-checked *after* registering, closing the window this registration opens: a wake that landed between `poll`'s
     // check and this registration found nobody to interrupt, so without this second look the render thread parks for
     // the whole timeout — up to a tick interval, or 100 ms with no tick rate — before draining the work that wake was
@@ -163,7 +175,7 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
     readerOwnership.synchronized(decoder.takeInBandPixels())
 
   private def readReply[A](fallback: => A)(read: => A): A = readerOwnership.synchronized {
-    pollingThread.set(Some(Thread.currentThread()))
+    pollingThread.set(Some(EventPump.ActiveReader(Thread.currentThread(), isReply = true)))
     try
       if paused then fallback
       else read
@@ -175,23 +187,31 @@ private[terminal] final class EventPump(decoder: InputDecoder, beforeInterrupt: 
       }
   }
 
-  /** Cuts short an in-flight [[poll]] or reply read.
+  /** Cuts short an in-flight [[poll]]; a reply read is interrupted only by [[pause]].
     *
     * JLine's reader waits on a monitor and converts an interrupt into an `InterruptedIOException` that it throws *and
     * clears* (`NonBlockingReaderImpl.read`), so the reader stays usable and no buffered input is lost.
     */
   def wake(): Unit =
+    signalWake(interruptReplies = false)
+
+  private def signalWake(interruptReplies: Boolean): Unit =
     woken.set(true)
     pauseGate.synchronized(pauseGate.notifyAll())
     // a thread never interrupts its own read: the `woken` flag above already sends it back round the loop
     interruptGuard.synchronized {
-      pollingThread.get().filter(_ ne Thread.currentThread()).foreach { reader =>
-        beforeInterrupt(reader)
-        reader.interrupt()
-      }
+      pollingThread
+        .get()
+        .filter(reader => (reader.thread ne Thread.currentThread()) && (interruptReplies || !reader.isReply))
+        .foreach { reader =>
+          beforeInterrupt(reader.thread)
+          reader.thread.interrupt()
+        }
     }
 
 private[terminal] object EventPump:
+
+  private val NanosPerMilli: Long = 1_000_000L
 
   /** The millisecond timeout to hand JLine's reader for a [[Backend.readEvent]] timeout.
     *
@@ -209,3 +229,5 @@ private[terminal] object EventPump:
 
   /** A resize a signal handler posted: the size it read, and whether it must be delivered even unchanged. */
   final case class PendingResize(size: Size, forced: Boolean)
+
+  private final case class ActiveReader(thread: Thread, isReply: Boolean)

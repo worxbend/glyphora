@@ -74,10 +74,14 @@ private[widgets] object YamlLexer extends Lexer:
     * collection a key also ends before `,`, `]` or `}` can, so `[a, b: 1]` keys only `b`.
     */
   private def keyEnd(line: String, start: Int, inFlow: Boolean): Option[Int] =
-    if start >= line.length || line.charAt(start) == '#' then None
+    if start >= line.length || line.charAt(start) == '#' || line.charAt(start) == '{' || line.charAt(start) == '['
+    then None
     else
+      val first    = line.charAt(start)
       val afterKey =
-        if line.charAt(start) == '"' || line.charAt(start) == '\'' then scanString(line, start, line.charAt(start))
+        if first == '"' || first == '\'' then
+          val close = closingQuote(line, start + 1, first)
+          if close < 0 then line.length else close + 1
         else scanWhile(line, start, c => c != ':' && c != '#' && !(inFlow && isFlowPunctuation(c)))
       val isColon  = afterKey < line.length && line.charAt(afterKey) == ':'
       val isKey    = isColon && (afterKey + 1 == line.length || line.charAt(afterKey + 1) == ' ')
@@ -110,7 +114,10 @@ private[widgets] object YamlLexer extends Lexer:
         nested -= 1
         sink.plainChar(c)
         i += 1
-      else if c == '"' || c == '\'' then
+      else if nested > 0 && c == ':' && (i + 1 == n || line.charAt(i + 1) == ' ') then
+        sink.plainChar(':')
+        i += 1
+      else if (c == '"' || c == '\'') && !(nested > 0 && keyEnd(line, i, inFlow = true).isDefined) then
         quoted(line, i, c, nested, sink, theme) match
           case Right(next) => i = next
           case Left(open)  =>

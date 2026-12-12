@@ -10,7 +10,8 @@ import org.scalatest.funsuite.AnyFunSuite
 import java.io.{ByteArrayOutputStream, InterruptedIOException, PrintWriter}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import scala.concurrent.duration.DurationInt
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import scala.concurrent.duration.{Duration, DurationInt}
 
 /** The SIGTSTP / SIGCONT handover, driven through the handler bodies without stopping the JVM. */
 final class StopContinueSpec extends AnyFunSuite:
@@ -54,16 +55,75 @@ final class StopContinueSpec extends AnyFunSuite:
       assert(harness.written.contains("ab"))
     }
 
-  test("a poll while input is handed back waits out its timeout instead of spinning"):
-    dressed { (backend, _) =>
+  private def awaitParked(thread: Thread): Unit =
+    val parked   = Set(Thread.State.WAITING, Thread.State.TIMED_WAITING)
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while !parked(thread.getState) && System.nanoTime() < deadline do Thread.onSpinWait()
+    assert(parked(thread.getState), s"reader never parked; last state ${thread.getState}")
+
+  test("a poll while input is handed back parks without spinning or reading until woken or resumed"):
+    val sink      = ByteArrayOutputStream()
+    val readCalls = AtomicInteger(0)
+    val terminal  =
+      new LineDisciplineTerminal("paused-poll", "xterm-256color", sink, UTF_8, Terminal.SignalHandler.SIG_IGN):
+        private lazy val countingReader: NonBlockingReader =
+          val delegate = super.reader()
+          new NonBlockingReader:
+            override protected def read(timeout: Long, peek: Boolean): Int                              =
+              val _ = readCalls.incrementAndGet()
+              if peek then delegate.peek(timeout) else delegate.read(timeout)
+            override def readBuffered(chars: Array[Char], offset: Int, length: Int, timeout: Long): Int =
+              delegate.readBuffered(chars, offset, length, timeout)
+            override def shutdown(): Unit = delegate.shutdown()
+            override def close(): Unit    = delegate.close()
+        override def reader(): NonBlockingReader           = countingReader
+    val backend   =
+      JLine3Backend.wrapping(terminal, ColorDepth.TrueColor, knownCapabilities = Some(TerminalCapabilities.unknown))
+    try
+      assert(backend.enableRawMode().isRight)
+      assert(backend.enterAlternateScreen().isRight)
       backend.releaseForStop()
-      // the pause's own wake sends the loop round once; it is every poll after that one which must not spin
+      // the pause's own wake sends the loop round once without touching the underlying input stream
       assert(backend.readEvent(50.millis) == Right(None))
-      val started      = System.nanoTime()
-      assert(backend.readEvent(50.millis) == Right(None))
-      val waitedMillis = (System.nanoTime() - started) / 1000000L
-      assert(waitedMillis >= 40L, s"returned after $waitedMillis ms")
-    }
+      assert(readCalls.get() == 0)
+
+      def readWhileParked(timeout: Duration)(release: => Unit): Unit =
+        val started = CountDownLatch(1)
+        val result  = AtomicReference[Option[Either[BackendError, Option[io.worxbend.tui.core.Event]]]](None)
+        val reader  = Thread(
+          () =>
+            started.countDown()
+            result.set(Some(backend.readEvent(timeout)))
+          ,
+          "paused-poll-reader",
+        )
+        reader.setDaemon(true)
+        reader.start()
+        try
+          assert(started.await(5, TimeUnit.SECONDS))
+          awaitParked(reader)
+          assert(readCalls.get() == 0)
+          release
+          reader.join(5000)
+          assert(!reader.isAlive)
+          assert(result.get().contains(Right(None)))
+          assert(readCalls.get() == 0)
+        finally
+          reader.interrupt()
+          reader.join(5000)
+
+      readWhileParked(5.seconds)(backend.wake())
+      assert(backend.readEvent(20.millis) == Right(None))
+      assert(readCalls.get() == 0)
+      readWhileParked(Duration.Inf)(backend.onContinue())
+
+      val expectedSize = backend.size.fold(err => fail(err.toString), identity)
+      assert(backend.readEvent(10.millis) == Right(Some(io.worxbend.tui.core.Event.Resize(expectedSize))))
+      assert(backend.readEvent(10.millis) == Right(None))
+      assert(backend.readEvent(10.millis) == Right(None))
+      assert(readCalls.get() > 0)
+    finally
+      val _ = backend.close()
 
   test("SIGTSTP during enableRawMode's capability probe skips post-probe raw dressing until SIGCONT"):
     val sink          = ByteArrayOutputStream()

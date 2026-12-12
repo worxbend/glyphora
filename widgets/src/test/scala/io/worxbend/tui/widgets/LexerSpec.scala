@@ -180,3 +180,29 @@ final class LexerSpec extends AnyFunSuite:
     val line     = Lexer.Yaml.highlightLine((1 to elements).mkString("k: [", ", ", "] # end"), theme)
     assert(line.spans.count(_.style == theme.number) == elements)
     assert(line.spans.last == Span("# end", theme.comment))
+
+  test("YAML: top-level and sequence-item flow collections highlight keys, numbers and literals"):
+    val top  = Lexer.Yaml.highlightLine("{a: 1, b: true}", theme)
+    assert(
+      top.spans.map(span => (span.content, span.style)) == Seq(
+        ("{", theme.default),
+        ("a", theme.variable),
+        (": ", theme.default),
+        ("1", theme.number),
+        (", ", theme.default),
+        ("b", theme.variable),
+        (": ", theme.default),
+        ("true", theme.keyword),
+        ("}", theme.default),
+      )
+    )
+    val item = Lexer.Yaml.highlightLine("- {a: 1}", theme)
+    assert(
+      item.spans.map(span => (span.content, span.style)) == Seq(
+        ("- {", theme.default),
+        ("a", theme.variable),
+        (": ", theme.default),
+        ("1", theme.number),
+        ("}", theme.default),
+      )
+    )

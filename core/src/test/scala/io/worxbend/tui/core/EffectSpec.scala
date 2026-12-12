@@ -141,6 +141,19 @@ final class EffectSpec extends AnyFunSuite:
     effect.process(2.seconds, buffer, buffer.area)
     assert(buffer.get(0, 0).style.fg.contains(Color.Rgb(0, 0, 0)))
 
+  test("an empty sequence has zero duration and leaves the buffer untouched; a finished one skips all steps"):
+    val empty     = Effect.sequence()
+    assert(empty.duration == Duration.Zero)
+    val untouched = filledBuffer()
+    empty.process(Duration.Zero, untouched, untouched.area)
+    assert(untouched == filledBuffer())
+
+    val listSteps = List(Effect.fadeOut(1.second, Easing.Linear), Effect.sweepIn(1.second, Easing.Linear))
+    val chained   = Effect.sequence(listSteps*)
+    val pastEnd   = filledBuffer()
+    chained.process(3.seconds, pastEnd, pastEnd.area)
+    assert(pastEnd == filledBuffer())
+
   test("repeat once at its exact duration paints the effect's end state"):
     val effect = Effect.repeat(Effect.fadeOut(1.second, Easing.Linear), 1)
     val buffer = filledBuffer()

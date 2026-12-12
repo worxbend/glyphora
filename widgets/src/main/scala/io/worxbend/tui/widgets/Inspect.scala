@@ -143,11 +143,9 @@ final case class Inspect(
     node match
       case PrettyValue.Atom(text) => Some(text)
       case _                      =>
-        val atomsOnly = Inspect.children(node).forall {
-          case (_, PrettyValue.Atom(_)) => true
-          case _                        => false
-        }
-        Option.when(atomsOnly)(Inspect.flat(node)).filter(CharWidth.of(_) <= math.max(0, inlineWidth))
+        Option
+          .when(Inspect.allAtomChildren(node))(Inspect.flat(node))
+          .filter(CharWidth.of(_) <= math.max(0, inlineWidth))
 
   override def heightAt(width: Int): Option[Int] = Some(rows.size)
   override def widthAt(height: Int): Option[Int] =
@@ -160,19 +158,16 @@ final case class Inspect(
 
   private def draw(area: Rect, buffer: Buffer, shown: Vector[Inspect.Row], selected: Option[Vector[Int]]): Unit =
     if !area.isEmpty then
-      shown.take(area.height).zipWithIndex.foreach { (row, line) =>
-        val y         = area.y + line
-        var x         = area.x
+      val rows = math.min(shown.size, area.height)
+      var line = 0
+      while line < rows do
+        val row       = shown(line)
         val highlight = if selected.contains(row.path) then highlightStyle else Style.Default
-        val pieces    = Seq(
-          row.guide -> guideStyle,
-          row.label -> style.patch(labelStyle).patch(highlight),
-          row.text  -> style.patch(highlight),
-        )
-        pieces.foreach { (text, pieceStyle) =>
-          if text.nonEmpty && x < area.right then x += buffer.setString(x, y, text, pieceStyle, area.right - x)
-        }
-      }
+        val cursor    = RowCursor(buffer, area.y + line, area.x, area.right)
+        cursor.write(row.guide, guideStyle)
+        cursor.write(row.label, style.patch(labelStyle).patch(highlight))
+        cursor.write(row.text, style.patch(highlight))
+        line += 1
 
 object Inspect:
 
@@ -205,6 +200,18 @@ object Inspect:
       case PrettyValue.Seq(name, items)   => s"$name(${items.size})"
       case PrettyValue.Map(name, entries) => s"$name(${entries.size})"
       case PrettyValue.Product(name, _)   => name
+
+  private def isAtom(value: PrettyValue): Boolean =
+    value match
+      case PrettyValue.Atom(_) => true
+      case _                   => false
+
+  private def allAtomChildren(node: PrettyValue): Boolean =
+    node match
+      case PrettyValue.Atom(_)            => true
+      case PrettyValue.Seq(_, items)      => items.forall(isAtom)
+      case PrettyValue.Map(_, entries)    => entries.forall((_, entry) => isAtom(entry))
+      case PrettyValue.Product(_, fields) => fields.forall((_, field) => isAtom(field))
 
   /** An expanded node's children with the label each is introduced by. */
   private def children(node: PrettyValue): Seq[(String, PrettyValue)] =

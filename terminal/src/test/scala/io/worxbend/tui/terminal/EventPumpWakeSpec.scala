@@ -1,13 +1,14 @@
 package io.worxbend.tui.terminal
 
-import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, KeyModifiers}
+import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, KeyModifiers, Position, Size}
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable, interrupting}
+import io.worxbend.tui.terminal.ScriptedInput.{Esc, NothingAvailable, csi, interrupting}
 
+import java.io.InterruptedIOException
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 
 import scala.concurrent.duration.{Duration, DurationInt}
 import scala.util.chaining.scalaUtilChainingOps
@@ -88,3 +89,52 @@ final class EventPumpWakeSpec extends AnyFunSuite:
       release.countDown()
       reader.interrupt()
       reader.join(5000)
+
+  private def verifyWakeDuringReply[A](replyBytes: Seq[Int], expected: A)(read: EventPump => A): Unit =
+    val inQuery        = CountDownLatch(1)
+    val release        = CountDownLatch(1)
+    val replyDone      = CountDownLatch(1)
+    val postReplyReads = AtomicInteger(0)
+    var index          = 0
+    val pump           = EventPump(
+      InputDecoder { _ =>
+        if replyDone.getCount == 0 then
+          val _ = postReplyReads.incrementAndGet()
+          NothingAvailable
+        else if index == 0 then
+          inQuery.countDown()
+          try
+            val _ = release.await(5, TimeUnit.SECONDS)
+          catch case _: InterruptedException => throw InterruptedIOException("unexpected wake interrupt")
+          index = 1
+          replyBytes.head
+        else if index < replyBytes.length then
+          val next = replyBytes(index)
+          index += 1
+          next
+        else NothingAvailable
+      }
+    )
+    val reply          = AtomicReference[Option[A]](None)
+    val reader         = Thread(() => reply.set(Some(read(pump))), "reply-wake-reader")
+    reader.start()
+    try
+      assert(inQuery.await(5, TimeUnit.SECONDS))
+      pump.wake()
+      release.countDown()
+      reader.join(5000)
+      assert(!reader.isAlive)
+      replyDone.countDown()
+      assert(reply.get().contains(expected))
+      assert(pump.poll(5.seconds) == Right(None))
+      assert(postReplyReads.get() == 0)
+    finally
+      release.countDown()
+      reader.interrupt()
+      reader.join(5000)
+
+  test("a non-pause wake does not abort an active readTextAreaSize and still wakes the next poll"):
+    verifyWakeDuringReply(csi("4;480;800t"), Some(Size(800, 480)))(_.readTextAreaSize(5.seconds))
+
+  test("a non-pause wake does not abort an active readCursorReport and still wakes the next poll"):
+    verifyWakeDuringReply(csi("12;40R"), Some(Position(39, 11)))(_.readCursorReport(5.seconds))

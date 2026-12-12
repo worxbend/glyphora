@@ -49,19 +49,26 @@ final case class QrCode(
       encoded match
         case Left(_)       => buffer.setString(area.x, area.y, QrCode.TooLong, Style.Default, area.width)
         case Right(matrix) =>
-          val style = Style.Default.withFg(darkColor).withBg(lightColor)
-          for
-            row    <- 0 until math.min(area.height, (side + 1) / 2)
-            column <- 0 until math.min(area.width, side)
-          do
-            val top    = matrix.dark(column - margin, row * 2 - margin)
-            val bottom = matrix.dark(column - margin, row * 2 + 1 - margin)
-            val glyph  = (top, bottom) match
-              case (true, true)  => "█"
-              case (true, false) => "▀"
-              case (false, true) => "▄"
-              case _             => " "
-            buffer.set(area.x + column, area.y + row, Cell(glyph, style))
+          val style      = Style.Default.withFg(darkColor).withBg(lightColor)
+          val full       = Cell("█", style)
+          val topHalf    = Cell("▀", style)
+          val bottomHalf = Cell("▄", style)
+          val empty      = Cell(" ", style)
+          val rows       = math.min(area.height, (side + 1) / 2)
+          val columns    = math.min(area.width, side)
+          var row        = 0
+          while row < rows do
+            val topY    = row * 2 - margin
+            val bottomY = topY + 1
+            var column  = 0
+            while column < columns do
+              val x      = column - margin
+              val top    = matrix.dark(x, topY)
+              val bottom = matrix.dark(x, bottomY)
+              val cell   = if top then (if bottom then full else topHalf) else (if bottom then bottomHalf else empty)
+              buffer.set(area.x + column, area.y + row, cell)
+              column += 1
+            row += 1
 
 object QrCode:
 

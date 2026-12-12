@@ -46,14 +46,14 @@ final case class Badge(
           cursor.skip(1) // the dot carries the colour; one blank column keeps it off the text
           cursor.write(label, Style.Default)
 
-  /** The width this badge wants, so a caller can size a column for it rather than guessing. A badge is always one row
-    * and its width never depends on how many rows it is given, so `height` is ignored.
-    */
   /** A badge is one row tall at any width. */
   override def heightAt(width: Int): Option[Int] =
     val _ = width
     Some(1)
 
+  /** The width this badge wants, so a caller can size a column for it rather than guessing. A badge is always one row
+    * and its width never depends on how many rows it is given, so `height` is ignored.
+    */
   override def widthAt(height: Int): Option[Int] =
     val _    = height
     val text = CharWidth.of(label)

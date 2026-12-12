@@ -47,3 +47,9 @@ final class PromptComposerWidgetSpec extends AnyFunSuite:
     state.editor.insert("|")
     state.paste("(paste)\nsecond", _ => "(paste)")
     assert(state.expandedValue == "first\nline|(paste)\nsecond")
+
+  test("history ghost respects grapheme cluster boundaries across combining marks"):
+    val history = new PromptHistory(Seq("echo ok", "e\u0301cho bad"))
+    assert(history.continuationOf(Vector("e")).contains("cho ok"))
+    assert(history.continuationOf(Vector("e\u0301")).contains("cho bad"))
+    assert(new PromptHistory(Seq("e\u0301x")).continuationOf(Vector("e")).isEmpty)

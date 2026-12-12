@@ -37,19 +37,20 @@ private[widgets] object RowChart:
     * clips to the buffer rather than to the widget's `Rect`, so a bar at a negative offset paints over whatever widget
     * owns the rows above.
     */
-  def stride(barHeight: Int, barGap: Int): Int =
-    math.max(1, barHeight + barGap)
+  def stride(barHeight: Int, barGap: Int): Long =
+    math.max(1L, barHeight.toLong + barGap.toLong)
 
   /** The top edge of bar number `index`. */
-  def barTopAt(area: Rect, index: Int, stride: Int): Int =
-    area.y + index * stride
+  def barTopAt(area: Rect, index: Int, stride: Long): Long =
+    area.y.toLong + index.toLong * stride
 
   /** Whether the bar starting at `barTop` lies wholly inside `area` — a partly-visible bar is dropped rather than
     * clipped, the same rule [[ColumnChart.fits]] applies to an upright chart, so a reader never compares a bar against
     * a neighbour that is only partly drawn.
     */
-  def fits(area: Rect, barTop: Int, barHeight: Int): Boolean =
-    barTop >= area.y && barTop + barHeight <= area.bottom
+  def fits(area: Rect, barTop: Long, barHeight: Int): Boolean =
+    val areaBottom = math.min(area.y.toLong + area.height.toLong, Int.MaxValue.toLong + 1L)
+    barHeight > 0 && barTop >= area.y.toLong && barTop + barHeight.toLong <= areaBottom
 
   /** Draws `label` right-aligned in the gutter, on the bar's first row, truncated to the gutter's width.
     *

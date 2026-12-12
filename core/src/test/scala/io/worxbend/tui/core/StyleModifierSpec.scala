@@ -170,6 +170,16 @@ final class StyleModifierSpec extends AnyFunSuite:
   test("the absolute SGR for every modifier carries every attribute code"):
     assert(SgrCodec.absolute(Style.mods(Modifiers.All), AnsiColors.TrueColor) == "\u001b[0;1;2;3;4;5;6;7;8;9m")
 
+  test("delta SGR resets shared attribute groups and reasserts surviving siblings"):
+    val boldDim = Style.Default.bold.dim
+    val dimOnly = Style.Default.dim
+    val blinks  = Style.Default.blink.rapidBlink
+    val rapid   = Style.Default.rapidBlink
+    assert(SgrCodec.delta(boldDim, dimOnly, AnsiColors.TrueColor) == "\u001b[22;2m")
+    assert(SgrCodec.delta(blinks, rapid, AnsiColors.TrueColor) == "\u001b[25;6m")
+    assert(SgrCodec.delta(Style.Default.bold, Style.Default.bold.italic, AnsiColors.TrueColor) == "\u001b[3m")
+    assert(SgrCodec.delta(Style.fg(Color.Red), Style.fg(Color.Blue), AnsiColors.TrueColor) == "\u001b[34m")
+
   test("requireCovered names the flag a per-flag table leaves out"):
     val error = intercept[IllegalArgumentException]:
       Modifiers.requireCovered(Seq(Modifiers.All.without(Modifiers.RapidBlink)), "Table")

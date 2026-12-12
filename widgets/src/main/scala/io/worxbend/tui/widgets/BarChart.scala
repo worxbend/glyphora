@@ -124,9 +124,10 @@ final case class BarChart(
       data.zipWithIndex.foreach { case ((label, value), index) =>
         val barTop = RowChart.barTopAt(area, index, stride)
         if RowChart.fits(area, barTop, barHeight) then
+          val barTopInt = barTop.toInt
           BlockLadder.fillRow(
             buffer,
-            y = barTop,
+            y = barTopInt,
             rows = barHeight,
             left = plotLeft,
             right = plotLeft + plotWidth - 1,
@@ -135,8 +136,8 @@ final case class BarChart(
             style = BarStyling.styleAt(barStyle, barStyleFor, index, value),
             set = barSet,
           )
-          if gutter > 0 then RowChart.drawGutterLabel(buffer, area, barTop, gutter, label, labelStyle)
-          if showValues then drawValueBeside(buffer, barTop, plotLeft, plotWidth, value, ceiling)
+          if gutter > 0 then RowChart.drawGutterLabel(buffer, area, barTopInt, gutter, label, labelStyle)
+          if showValues then drawValueBeside(buffer, barTopInt, plotLeft, plotWidth, value, ceiling)
       }
 
   /** Writes an upright bar's value on the row above its top, centred over the bar and dropped when it does not fit. */

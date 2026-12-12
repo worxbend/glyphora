@@ -93,10 +93,12 @@ object Easing:
   private val BounceFloor2: Double    = 0.9375
   private val BounceFloor3: Double    = 0.984375
 
+  private def bounceSegment(x: Double, offset: Double, floor: Double): Double =
+    val y = x - offset / BounceSegments
+    BounceAmplitude * y * y + floor
+
   private def bounceOut(x: Double): Double =
     if x < 1 / BounceSegments then BounceAmplitude * x * x
-    else if x < 2 / BounceSegments then {
-      val y = x - BounceOffset1 / BounceSegments; BounceAmplitude * y * y + BounceFloor1
-    } else if x < 2.5 / BounceSegments then {
-      val y = x - BounceOffset2 / BounceSegments; BounceAmplitude * y * y + BounceFloor2
-    } else { val y = x - BounceOffset3 / BounceSegments; BounceAmplitude * y * y + BounceFloor3 }
+    else if x < 2 / BounceSegments then bounceSegment(x, BounceOffset1, BounceFloor1)
+    else if x < 2.5 / BounceSegments then bounceSegment(x, BounceOffset2, BounceFloor2)
+    else bounceSegment(x, BounceOffset3, BounceFloor3)

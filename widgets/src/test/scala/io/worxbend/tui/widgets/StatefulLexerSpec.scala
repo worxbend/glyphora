@@ -104,6 +104,52 @@ final class StatefulLexerSpec extends AnyFunSuite:
       )
     )
 
+  test("a top-level YAML flow sequence of mappings carries Flow state across lines"):
+    assert(
+      spans("[{a: 1},\n  {b: true}]\nnext: 2", Lexer.Yaml) == Seq(
+        Seq(
+          ("[{", theme.default),
+          ("a", theme.variable),
+          (": ", theme.default),
+          ("1", theme.number),
+          ("},", theme.default),
+        ),
+        Seq(
+          ("  {", theme.default),
+          ("b", theme.variable),
+          (": ", theme.default),
+          ("true", theme.keyword),
+          ("}]", theme.default),
+        ),
+        Seq(("next", theme.variable), (": ", theme.default), ("2", theme.number)),
+      )
+    )
+
+  test("quoted keys in YAML flow mappings preserve colons, string values and multi-line strings"):
+    assert(
+      spans("{\"a\": 1, \"b\": \"hello, world\", \"c\": true, 'it''s': \"open\n  close\"}", Lexer.Yaml) == Seq(
+        Seq(
+          ("{", theme.default),
+          ("\"a\"", theme.variable),
+          (": ", theme.default),
+          ("1", theme.number),
+          (", ", theme.default),
+          ("\"b\"", theme.variable),
+          (": ", theme.default),
+          ("\"hello, world\"", theme.string),
+          (", ", theme.default),
+          ("\"c\"", theme.variable),
+          (": ", theme.default),
+          ("true", theme.keyword),
+          (", ", theme.default),
+          ("'it''s'", theme.variable),
+          (": ", theme.default),
+          ("\"open", theme.string),
+        ),
+        Seq(("  close\"", theme.string), ("}", theme.default)),
+      )
+    )
+
   test("a YAML block scalar is one string for every line indented under its key, comments and colons included"):
     assert(
       spans("script: |\n  echo hi # not a comment\n\n  two: 3\nnext: 4", Lexer.Yaml) == Seq(

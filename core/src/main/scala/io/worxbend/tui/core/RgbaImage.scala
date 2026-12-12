@@ -101,17 +101,34 @@ object RgbaImage:
     * [[Color.Rgb]], so the stored pixel matches every other reader.
     */
   def fromColors(rows: Seq[Seq[Color.Rgb]]): Either[String, RgbaImage] =
-    val width  = rows.map(_.size).maxOption.getOrElse(0)
-    val pixels = width.toLong * rows.size
-    if rows.isEmpty || width == 0 then Left("an image needs at least one pixel")
-    else if pixels > MaxPixels then Left(s"an image of ${width}x${rows.size} is too large: more than $MaxBytes bytes")
+    var width  = 0
+    var height = 0
+    rows.foreach: row =>
+      height += 1
+      val size = row.size
+      if size > width then width = size
+    val pixels = width.toLong * height
+    if height == 0 || width == 0 then Left("an image needs at least one pixel")
+    else if pixels > MaxPixels then Left(s"an image of ${width}x$height is too large: more than $MaxBytes bytes")
     else
-      // indexed once up front: a List row read per pixel would make the conversion quadratic in the row length
-      val indexed = rows.iterator.map(_.toIndexedSeq).toIndexedSeq
-      Right(tabulate(width, indexed.size) { (x, y) =>
-        indexed(y).lift(x) match
-          case Some(color) =>
-            val (r, g, b) = Color.approximateRgb(color)
-            0xff000000 | (r << 16) | (g << 8) | b
-          case None        => 0xff000000
-      })
+      val bytes    = new Array[Byte](width * height * 4)
+      val rowBytes = width * 4
+      var rowStart = 0
+      rows.foreach: row =>
+        var index  = rowStart
+        val rowEnd = rowStart + rowBytes
+        row.foreach: color =>
+          val (r, g, b) = Color.approximateRgb(color)
+          bytes(index) = r.toByte
+          bytes(index + 1) = g.toByte
+          bytes(index + 2) = b.toByte
+          bytes(index + 3) = 0xff.toByte
+          index += 4
+        while index < rowEnd do
+          bytes(index) = 0
+          bytes(index + 1) = 0
+          bytes(index + 2) = 0
+          bytes(index + 3) = 0xff.toByte
+          index += 4
+        rowStart = rowEnd
+      Right(RgbaImage(width, height, bytes))

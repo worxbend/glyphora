@@ -114,7 +114,8 @@ final class HeadlessBackend(initialSize: Size) extends Backend:
   def draw(buffer: Buffer): Either[BackendError, Unit] =
     attempt(Op.Draw) {
       // the same picture bookkeeping the JLine backend runs, so an app's images can be tested against either answer
-      val repaintAll = graphicsRepaintRequested.claim()
+      val resized    = lastFrame.exists(_.area != buffer.area)
+      val repaintAll = graphicsRepaintRequested.claim() || resized
       val pictures   = graphics.compose(buffer, ImageProtocol.select(reported), repaintAll = repaintAll)
       if !pictures.isEmpty then rawWrites.add(pictures.before + pictures.after)
       pictures.commit()

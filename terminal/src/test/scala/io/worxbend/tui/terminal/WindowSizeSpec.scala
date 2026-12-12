@@ -2,9 +2,15 @@ package io.worxbend.tui.terminal
 
 import io.worxbend.tui.core.{Event, KeyCode, KeyEvent, Size}
 
-import scala.concurrent.duration.DurationInt
-
+import org.jline.terminal.Terminal
+import org.jline.terminal.impl.LineDisciplineTerminal
+import org.jline.utils.NonBlockingReader
 import org.scalatest.funsuite.AnyFunSuite
+
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets.UTF_8
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import scala.concurrent.duration.DurationInt
 
 import io.worxbend.tui.terminal.ScriptedInput.{csi, decoder}
 
@@ -128,3 +134,49 @@ final class WindowSizeSpec extends AnyFunSuite:
     val input = decoder((csi("4;480;800t") ++ csi("A"))*)
     assert(input.readTextAreaSize(10.millis).contains(Size(800, 480)))
     assert(input.decode(10).contains(Event.Key(KeyEvent.of(KeyCode.Up))))
+
+  test("a non-pause wake during windowSize does not abort the pixel query or cache None"):
+    val sink        = ByteArrayOutputStream()
+    val wokeOnce    = AtomicBoolean(false)
+    val onFirstRead = AtomicReference[() => Unit](() => ())
+    val terminal    = new LineDisciplineTerminal(
+      "glyphora-window-wake",
+      "xterm-256color",
+      sink,
+      UTF_8,
+      Terminal.SignalHandler.SIG_IGN,
+    ):
+      private val baseReader                   = super.reader()
+      private val hooked                       = new NonBlockingReader:
+        override protected def read(timeout: Long, isPeek: Boolean): Int                     =
+          if !wokeOnce.getAndSet(true) then onFirstRead.get()()
+          if isPeek then baseReader.peek(timeout) else baseReader.read(timeout)
+        override def readBuffered(cbuf: Array[Char], off: Int, len: Int, timeout: Long): Int =
+          baseReader.readBuffered(cbuf, off, len, timeout)
+        override def shutdown(): Unit                                                        = baseReader.shutdown()
+        override def close(): Unit                                                           = baseReader.close()
+      override def reader(): NonBlockingReader = hooked
+
+    val backend = JLine3Backend.wrapping(
+      terminal,
+      ColorDepth.TrueColor,
+      knownCapabilities = Some(TerminalCapabilities.unknown),
+    )
+    try
+      assert(backend.enableRawMode().isRight)
+      onFirstRead.set { () =>
+        val waker = Thread(() => backend.wake(), "window-size-waker")
+        waker.start()
+        waker.join(5000)
+        terminal.processInputBytes("\u001b[4;480;800t".getBytes(UTF_8))
+      }
+      val expectedCells = backend.size.fold(err => fail(err.toString), identity)
+      val first         = backend.windowSize
+      assert(first == Right(WindowSize(expectedCells, Some(Size(800, 480)))))
+      sink.reset()
+      val second        = backend.windowSize
+      assert(second == Right(WindowSize(expectedCells, Some(Size(800, 480)))))
+      assert(!sink.toString(UTF_8).contains(AnsiSequences.RequestTextAreaPixels))
+      assert(backend.readEvent(5.seconds) == Right(None))
+    finally
+      val _ = backend.close()

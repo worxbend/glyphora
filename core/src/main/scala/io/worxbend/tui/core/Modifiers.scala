@@ -58,6 +58,10 @@ object Modifiers:
     val missing = All.without(flags.foldLeft(Modifiers.None)(_ | _))
     require(missing.isEmpty, s"$owner has no entry for ${missing.show}")
 
+  private[core] def bits(modifiers: Modifiers): Int = modifiers
+
+  private[core] def fromBits(bits: Int): Modifiers = bits
+
   // the extension bodies are one-line forwarders to [[FlagBits]], the bitset kernel shared with [[KeyModifiers]];
   // the docs stay here because they are the published API's contract
   extension (m: Modifiers)
