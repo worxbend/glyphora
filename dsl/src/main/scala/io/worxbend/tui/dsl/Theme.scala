@@ -231,7 +231,7 @@ final class Theme private (
     if components.isEmpty then StateStyles.Empty
     else resolvedComponents.getOrElse(name, Theme.mergeComponents(components, name))
 
-  private val resolvedComponents: Map[StyleName, StateStyles] =
+  private lazy val resolvedComponents: Map[StyleName, StateStyles] =
     if components.isEmpty then Map.empty
     else
       val names = components.keySet.flatMap(_.lineage) ++ Theme.KnownStyleNames.flatMap(_.lineage)

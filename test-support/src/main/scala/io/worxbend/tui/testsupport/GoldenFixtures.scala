@@ -97,17 +97,18 @@ object GoldenFixtures:
     * `<name>.txt`.
     */
   private def filesIn(source: Path): Set[String] =
-    Using.resource(Files.lines(source)) { lines =>
-      lines.iterator.asScala.flatMap { line =>
-        val matcher = Reference.matcher(line)
-        Iterator.continually(matcher.find()).takeWhile(identity).map { _ =>
-          // `group` answers null for an optional group that did not take part in the match
-          val extension =
-            Option(matcher.group(1)).fold(GoldenFrames.FixtureExtension)(_ => GoldenFrames.StyledFixtureExtension)
-          matcher.group(2) + extension
-        }
-      }.toSet
-    }
+    val content = Files.readString(source, java.nio.charset.StandardCharsets.UTF_8)
+    val matcher = Reference.matcher(content)
+    Iterator
+      .continually(matcher.find())
+      .takeWhile(identity)
+      .map { _ =>
+        // `group` answers null for an optional group that did not take part in the match
+        val extension =
+          Option(matcher.group(1)).fold(GoldenFrames.FixtureExtension)(_ => GoldenFrames.StyledFixtureExtension)
+        matcher.group(2) + extension
+      }
+      .toSet
 
   /** `file` without its fixture extension. */
   private def baseName(file: String): String = Extensions.find(file.endsWith).fold(file)(file.stripSuffix)

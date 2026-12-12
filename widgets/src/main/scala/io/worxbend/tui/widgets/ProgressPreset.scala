@@ -74,7 +74,8 @@ final case class ProgressPreset(
     */
   private[widgets] def filledCellsInclusiveOfBoundary(fraction: Double, width: Int): Int =
     val whole = filledCells(fraction, width)
-    if isSubCell then math.min(width, whole + 1) else whole
+    if isSubCell && partialAt(exactCells(fraction, width) - whole).isDefined then math.min(width, whole + 1)
+    else whole
 
   /** Where the bar's boundary falls, in cells, before any rounding — `2.75` means two whole cells and three quarters of
     * a third.

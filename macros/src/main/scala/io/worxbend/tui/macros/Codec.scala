@@ -153,13 +153,15 @@ object Codec:
       if colon < 0 then Left(s"expected a length-prefixed value at offset $offset, found end of input")
       else
         text.slice(offset, colon).toIntOption match
-          case Some(length) if length >= 0 && length <= text.length - colon - 1 =>
+          case Some(length) if length < 0                        =>
+            Left(s"expected a non-negative length at offset $offset, found $length")
+          case Some(length) if length <= text.length - colon - 1 =>
             val payload = text.slice(colon + 1, colon + 1 + length)
             offset = colon + 1 + length
             Right(payload)
-          case Some(_)                                                          =>
+          case Some(_)                                           =>
             Left(s"value at offset $offset claims more text than remains (truncated input?)")
-          case None                                                             =>
+          case None                                              =>
             Left(s"expected a length at offset $offset, found '${text.slice(offset, colon)}'")
 
   private def writeAtom(payload: String, out: StringBuilder): Unit =
@@ -273,26 +275,33 @@ object Codec:
     * by every [[deriveCodec]] call site rather than inlined into each, so the program holds one copy of the loop.
     */
   def product[A](fields: List[Codec[?]], fromProduct: Product => A): Codec[A] =
+    lazyProduct(fields, fromProduct)
+
+  /** By-name counterpart of [[product]], used by [[deriveCodec]] so recursive ADTs tie the knot lazily without
+    * overflowing the stack when a `given` is initialized.
+    */
+  def lazyProduct[A](fields: => List[Codec[?]], fromProduct: Product => A): Codec[A] =
     new Codec[A]:
+      private lazy val fieldCodecs: IndexedSeq[Codec[?]] = fields.toIndexedSeq
+
       def write(value: A, out: StringBuilder): Unit =
         // a `Mirror.ProductOf[A]` exists only for case classes and singleton cases, every one of which is a `Product`;
         // the mirror does not state that bound to the compiler, so it is restated here
         val product = value.asInstanceOf[Product] // scalafix:ok DisableSyntax; mirrored products are Products
-        product.productIterator.zip(fields).foreach { (field, codec) =>
+        product.productIterator.zip(fieldCodecs.iterator).foreach { (field, codec) =>
           // each codec was summoned for exactly the field type at this position, which `Codec[?]` has erased
           codec.asInstanceOf[Codec[Any]].write(field, out) // scalafix:ok DisableSyntax; erased per-field type
         }
       def read(in: Codec.Reader): Either[String, A] =
-        val values = Array.ofDim[Any](fields.size)
+        val codecs = fieldCodecs
+        val values = Array.ofDim[Any](codecs.length)
         var error  = Option.empty[String]
         var index  = 0
-        fields.foreach { codec =>
-          if error.isEmpty then
-            codec.read(in) match
-              case Right(value) => values(index) = value
-              case Left(why)    => error = Some(why)
+        while error.isEmpty && index < codecs.length do
+          codecs(index).read(in) match
+            case Right(value) => values(index) = value
+            case Left(why)    => error = Some(why)
           index += 1
-        }
         error.toLeft(()).flatMap(_ => constructed(fromProduct(Tuple.fromArray(values))))
 
   // A case class may reject its fields in its constructor (`require`); a hand-edited file can violate that, and the
@@ -305,19 +314,33 @@ object Codec:
 
   /** The codec of a sum type: the case's name as one atom, then the case's own encoding. `ordinal` is the mirror's. */
   def sum[A](labels: List[String], cases: List[Codec[?]], ordinal: A => Int): Codec[A] =
+    require(labels.sizeIs == cases.size, s"sum codec labels (${labels.size}) and cases (${cases.size}) must match")
+    lazySum(labels, cases, ordinal)
+
+  /** By-name counterpart of [[sum]], used by [[deriveCodec]] so recursive ADTs do not overflow on initialization. */
+  def lazySum[A](labels: List[String], cases: => List[Codec[?]], ordinal: A => Int): Codec[A] =
+    val labelSeq = labels.toIndexedSeq
+    val allowed  = labelSeq.mkString(", ")
     new Codec[A]:
+      private lazy val caseSeq: IndexedSeq[Codec[A]]  =
+        val resolved = cases
+        require(
+          labelSeq.length == resolved.size,
+          s"sum codec labels (${labelSeq.length}) and cases (${resolved.size}) must match",
+        )
+        // every case is a subtype of A, so a value its codec writes/reads is an A
+        resolved.iterator.map(_.asInstanceOf[Codec[A]]).toIndexedSeq // scalafix:ok DisableSyntax; case type erased
+      private lazy val byLabel: Map[String, Codec[A]] = labelSeq.iterator.zip(caseSeq.iterator).toMap
+
       def write(value: A, out: StringBuilder): Unit =
         val index = ordinal(value)
-        writeAtom(labels(index), out)
-        // the case codec at `index` was built for the case `value` is an instance of
-        cases(index).asInstanceOf[Codec[A]].write(value, out) // scalafix:ok DisableSyntax; case type erased by the list
+        writeAtom(labelSeq(index), out)
+        caseSeq(index).write(value, out)
       def read(in: Codec.Reader): Either[String, A] =
         in.atom().flatMap { label =>
-          labels.indexOf(label) match
-            case -1    => Left(s"'$label' is not a case of this type (expected one of ${labels.mkString(", ")})")
-            case index =>
-              // every case is a subtype of A, so a value its codec read is an A
-              cases(index).asInstanceOf[Codec[A]].read(in) // scalafix:ok DisableSyntax; case type erased by the list
+          byLabel.get(label) match
+            case None        => Left(s"'$label' is not a case of this type (expected one of $allowed)")
+            case Some(codec) => codec.read(in)
         }
 
 /** Derives a [[Codec]] for a case class, an enum or a sealed hierarchy at compile time through its `Mirror`.
@@ -330,13 +353,13 @@ object Codec:
 inline def deriveCodec[A](using mirror: Mirror.Of[A]): Codec[A] =
   inline mirror match
     case sum: Mirror.SumOf[A]         =>
-      Codec.sum[A](
+      Codec.lazySum[A](
         constValueTuple[sum.MirroredElemLabels].toList.map(_.toString),
         CodecDerivation.codecs[sum.MirroredElemTypes],
         sum.ordinal,
       )
     case product: Mirror.ProductOf[A] =>
-      Codec.product[A](CodecDerivation.codecs[product.MirroredElemTypes], product.fromProduct)
+      Codec.lazyProduct[A](CodecDerivation.codecs[product.MirroredElemTypes], product.fromProduct)
 
 private[macros] object CodecDerivation:
 

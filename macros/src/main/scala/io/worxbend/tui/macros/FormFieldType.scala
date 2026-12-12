@@ -218,8 +218,10 @@ object FormFieldType:
       require(!indexed.contains(key), s"duplicate form option label '$label' (ignoring whitespace and case)")
       indexed.updated(key, value)
     }
-    apply(FieldInput.SelectField(options.map(_._1))) { raw =>
-      choices.get(raw.trim).toRight(s"'$raw' is not one of ${options.map(_._1).mkString(", ")}")
+    val displayLabels = options.map(_._1).toVector
+    val allowed = displayLabels.mkString(", ")
+    apply(FieldInput.SelectField(displayLabels)) { raw =>
+      choices.get(raw.trim).toRight(s"'$raw' is not one of $allowed")
     }
 
   /** An optional field renders with the same control as the type inside it, and treats blank input as "not given"

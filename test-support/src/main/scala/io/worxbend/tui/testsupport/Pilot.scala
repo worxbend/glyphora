@@ -471,19 +471,29 @@ final class Pilot private (
     var outcome  =
       Option.empty[Try[A]] // written on the render thread before `latch` opens: the latch is the happens-before
     val accepted = target.execute {
-      outcome = Some {
-        try Success(read)
-        catch { case NonFatal(error) => Failure(error) }
-      }
-      latch.countDown()
+      try
+        outcome = Some {
+          try Success(read)
+          catch
+            case NonFatal(error)  => Failure(error)
+            case fatal: Throwable =>
+              outcome = Some(Failure(fatal))
+              throw fatal
+        }
+      finally latch.countDown()
     }
     if !accepted then CallSite.fail("cannot read on a stopped pilot's render thread")
-    if !latch.await(math.max(0L, deadline.timeLeft.toNanos), TimeUnit.NANOSECONDS) then
-      CallSite.fail(s"timed out after $timeout waiting for a render-thread read")
+    while latch.getCount > 0 && thread.isAlive && deadline.hasTimeLeft() do
+      val _ =
+        latch.await(math.min(Pilot.PollSleep.toNanos, math.max(1L, deadline.timeLeft.toNanos)), TimeUnit.NANOSECONDS)
     rethrowAppFailure()
-    outcome.get match
-      case Success(value) => value
-      case Failure(error) => throw error
+    if latch.getCount > 0 then
+      if !thread.isAlive then CallSite.fail("cannot read on a stopped pilot's render thread")
+      else CallSite.fail(s"timed out after $timeout waiting for a render-thread read")
+    outcome match
+      case Some(Success(value)) => value
+      case Some(Failure(error)) => throw error
+      case None                 => CallSite.fail("cannot read on a stopped pilot's render thread")
 
   /** Polls `settled` every [[Pilot.PollSleep]] until it holds or `deadline` runs out, failing with `timeoutMessage` on
     * the overrun. `onWake` runs once before the first check and again after every sleep — the hook each caller hangs
@@ -728,10 +738,14 @@ object Pilot:
           } {
             app.left.foreach(error => runFailure.set(Some(error)))
           }
+        catch
+          case error: Throwable =>
+            appFailure.compareAndSet(None, Some(error))
+            throw error
         finally ownerReady.countDown(),
       "tui-pilot-app",
     )
-    thread.setUncaughtExceptionHandler((_, error) => appFailure.set(Some(error)))
+    thread.setUncaughtExceptionHandler((_, error) => { val _ = appFailure.compareAndSet(None, Some(error)) })
     thread.setDaemon(true)
     thread.start()
     Pilot(backend, thread, appFailure, runFailure, owner, ownerReady, cancellation)

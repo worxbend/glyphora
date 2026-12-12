@@ -26,8 +26,9 @@ private[runtime] final class TickSchedule(rate: Option[FiniteDuration], nanoTime
     */
   def takeDue(): Boolean =
     rate.exists { r =>
-      if nanoTime() - lastTick >= r.toNanos then
-        lastTick = nanoTime()
+      val now = nanoTime()
+      if now - lastTick >= r.toNanos then
+        lastTick = now
         true
       else false
     }

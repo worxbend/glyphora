@@ -52,7 +52,7 @@ object MarkupLiteral:
     (sc.value, args) match
       case (Some(context), Varargs(holes)) =>
         parse(context.parts, holes.size) match
-          case Right(lines)  => encodeText(lines, holes)
+          case Right(parsed) => encodeText(parsed, holes)
           case Left(problem) => report.errorAndAbort(s"bad markup: $problem", sc)
       case (Some(_), _)                    =>
         report.errorAndAbort("markup\"…\" needs its interpolated values spelled out at the call site", sc)
@@ -93,25 +93,29 @@ object MarkupLiteral:
       "a colour (red, bright red, bright_cyan, #ff8800, ansi(208)) for the foreground, 'on <colour>' for the background, " +
       "fg=<colour>, bg=<colour>, link=<url>, or [/] (or [/name]) to close the innermost tag"
 
+  /** One parsed template: its rows of pieces plus every tag-value hole in order (including empty tags). */
+  private final case class Parsed(lines: Seq[Seq[Piece]], tagHoles: Vector[Attribute])
+
   /** Parses the literal `parts` of a template with `holeCount` interpolated values between them into rows of pieces.
     * `Left` carries the first problem found, worded for a compile error.
     */
-  private def parse(parts: Seq[String], holeCount: Int): Either[String, Seq[Seq[Piece]]] =
+  private def parse(parts: Seq[String], holeCount: Int): Either[String, Parsed] =
     MarkupParser(parts, holeCount).result()
 
   /** The mutable state of one [[parse]]. Created, used and dropped inside one macro expansion, on the compiler's
     * thread.
     */
   private final class MarkupParser(parts: Seq[String], holeCount: Int):
-    private val lines   = ArrayBuffer(ArrayBuffer.empty[Piece])
-    private val stack   = ArrayBuffer.empty[List[Attribute]] // open tags, outermost first
-    private val written = ArrayBuffer.empty[String]          // each open tag's words as written, in step with `stack`
-    private val run     = StringBuilder()
+    private val lines    = ArrayBuffer(ArrayBuffer.empty[Piece])
+    private val stack    = ArrayBuffer.empty[List[Attribute]] // open tags, outermost first
+    private val written  = ArrayBuffer.empty[String]          // each open tag's words as written, in step with `stack`
+    private val tagHoles = ArrayBuffer.empty[Attribute]
+    private val run      = StringBuilder()
     private var pending = Option.empty[String] // a tag left open at a part boundary, awaiting its hole and `]`
     private var error   = Option.empty[String]
 
     /** Reads every part, stopping at the first problem, and answers the rows or that problem. */
-    def result(): Either[String, Seq[Seq[Piece]]] =
+    def result(): Either[String, Parsed] =
       var index = 0
       while error.isEmpty && index < parts.length do
         processEscapes(parts(index)) match
@@ -120,7 +124,7 @@ object MarkupLiteral:
         index += 1
       finish()
 
-    private def finish(): Either[String, Seq[Seq[Piece]]] =
+    private def finish(): Either[String, Parsed] =
       (error, pending) match
         case (Some(problem), _)             => Left(problem)
         case (None, Some(body))             => Left(s"the tag [$body$$…] is never closed with ]")
@@ -128,7 +132,7 @@ object MarkupLiteral:
           Left(s"${stack.length} tag(s) are never closed: every tag needs a matching [/]")
         case (None, None)                   =>
           flushRun()
-          Right(lines.map(_.toSeq).toSeq)
+          Right(Parsed(lines.map(_.toSeq).toSeq, tagHoles.toVector))
 
     /** One literal part, then the hole after it unless the tag just opened took that hole as its value. */
     private def readPart(index: Int, text: String): Unit =
@@ -224,6 +228,7 @@ object MarkupLiteral:
       else
         attributes(words).map { resolved =>
           flushRun()
+          trailingHole.foreach(tagHoles += _)
           stack += resolved ++ trailingHole.toList
           written += normalizedTag(asWritten)
         }
@@ -332,22 +337,58 @@ object MarkupLiteral:
   // Code generation: the parsed rows rebuilt as constructor calls, every literal style folded into one constant.
   // ---------------------------------------------------------------------------------------------------------------
 
-  private def encodeText(lines: Seq[Seq[Piece]], holes: Seq[Expr[Any]])(using Quotes): Expr[Text] =
-    val encodedLines = lines.map { pieces =>
-      val spans =
-        if pieces.isEmpty then Seq('{ Span("", Style.Default) })
-        else
-          pieces.map {
-            case Piece.Literal(content, steps) => '{ Span(${ Expr(content) }, ${ encodeStyle(steps, holes) }) }
-            case Piece.Hole(index, steps)      =>
-              val value = holes(index)
-              '{ Span(String.valueOf($value), ${ encodeStyle(steps, holes) }) }
-          }
-      '{ Line(${ Expr.ofSeq(spans) }) }
+  private enum BoundHole:
+    case ColorHole(expr: Expr[Color])
+    case LinkHole(expr: Expr[String])
+
+  private def encodeText(parsed: Parsed, holes: Seq[Expr[Any]])(using Quotes): Expr[Text] =
+    bindTagHoles(parsed.tagHoles.toList, holes, Map.empty) { bound =>
+      val encodedLines = parsed.lines.map { pieces =>
+        val spans =
+          if pieces.isEmpty then Seq('{ Span("", Style.Default) })
+          else
+            pieces.map {
+              case Piece.Literal(content, steps) => '{ Span(${ Expr(content) }, ${ encodeStyle(steps, bound) }) }
+              case Piece.Hole(index, steps)      =>
+                val value = holes(index)
+                '{ Span(String.valueOf($value), ${ encodeStyle(steps, bound) }) }
+            }
+        '{ Line(${ Expr.ofSeq(spans) }) }
+      }
+      val text         = '{ Text(${ Expr.ofSeq(encodedLines) }) }
+      // literal newlines were split at compile time, so only a hole's value can still hold one
+      if holes.isEmpty then text else '{ MarkupLiteral.splitInterpolatedRows($text) }
     }
-    val text         = '{ Text(${ Expr.ofSeq(encodedLines) }) }
-    // literal newlines were split at compile time, so only a hole's value can still hold one
-    if holes.isEmpty then text else '{ MarkupLiteral.splitInterpolatedRows($text) }
+
+  /** Type-checks every tag-value hole up front (including empty tags) and binds each once so multi-span tags evaluate
+    * their expression a single time.
+    */
+  private def bindTagHoles(
+      remaining: List[Attribute],
+      holes: Seq[Expr[Any]],
+      bound: Map[Int, BoundHole],
+  )(body: Map[Int, BoundHole] => Expr[Text])(using Quotes): Expr[Text] =
+    remaining match
+      case Nil                               => body(bound)
+      case Attribute.FgHole(index) :: tail   =>
+        val color = colorArgument(holes(index), "fg")
+        '{
+          val value = $color
+          ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.ColorHole('value)))(body) }
+        }
+      case Attribute.BgHole(index) :: tail   =>
+        val color = colorArgument(holes(index), "bg")
+        '{
+          val value = $color
+          ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.ColorHole('value)))(body) }
+        }
+      case Attribute.LinkHole(index) :: tail =>
+        val url = linkArgument(holes(index))
+        '{
+          val value = $url
+          ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.LinkHole('value)))(body) }
+        }
+      case Attribute.Literal(_) :: tail      => bindTagHoles(tail, holes, bound)(body)
 
   /** Runtime implementation detail of expanded markup: split interpolated newlines without interpreting tags. Pure,
     * with no shared state; public because expansions can live in any caller package. Answers `text` itself when no span
@@ -372,8 +413,7 @@ object MarkupLiteral:
   /** The style of a run: the open tags' attributes in order, literal ones folded together at compile time and the holes
     * applied as builder calls on the result, so a run with no hole in its tags is one constant.
     */
-  private def encodeStyle(steps: List[Attribute], holes: Seq[Expr[Any]])(using q: Quotes): Expr[Style] =
-    import q.reflect.report
+  private def encodeStyle(steps: List[Attribute], bound: Map[Int, BoundHole])(using Quotes): Expr[Style] =
     var emitted = Option.empty[Expr[Style]] // the code so far, once a hole has forced some
     var literal = Style.Default             // the literal attributes read since then, folded
 
@@ -389,16 +429,17 @@ object MarkupLiteral:
     steps.foreach:
       case Attribute.Literal(style)  => literal = literal.patch(style)
       case Attribute.FgHole(index)   =>
-        val base = flush()
-        emitted = Some('{ $base.withFg(${ colorArgument(holes(index), "fg") }) })
+        val base                       = flush()
+        val BoundHole.ColorHole(color) = bound(index): @unchecked
+        emitted = Some('{ $base.withFg($color) })
       case Attribute.BgHole(index)   =>
-        val base = flush()
-        emitted = Some('{ $base.withBg(${ colorArgument(holes(index), "bg") }) })
+        val base                       = flush()
+        val BoundHole.ColorHole(color) = bound(index): @unchecked
+        emitted = Some('{ $base.withBg($color) })
       case Attribute.LinkHole(index) =>
-        val base = flush()
-        holes(index) match
-          case '{ $url: String } => emitted = Some('{ $base.withLink($url) })
-          case other             => report.errorAndAbort(s"[link=$$…] takes a String, not a ${other.show}", other)
+        val base                    = flush()
+        val BoundHole.LinkHole(url) = bound(index): @unchecked
+        emitted = Some('{ $base.withLink($url) })
     flush()
 
   private def colorArgument(hole: Expr[Any], key: String)(using q: Quotes): Expr[Color] =
@@ -406,6 +447,12 @@ object MarkupLiteral:
     hole match
       case '{ $color: Color } => color
       case other              => report.errorAndAbort(s"[$key=$$…] takes a Color, not a ${other.show}", other)
+
+  private def linkArgument(hole: Expr[Any])(using q: Quotes): Expr[String] =
+    import q.reflect.report
+    hole match
+      case '{ $url: String } => url
+      case other             => report.errorAndAbort(s"[link=$$…] takes a String, not a ${other.show}", other)
 
   /** A fully known style as the expression that rebuilds it, every field included. */
   private def encodeLiteral(style: Style)(using Quotes): Expr[Style] =

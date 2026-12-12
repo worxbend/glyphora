@@ -393,12 +393,13 @@ final case class PaginatorElement(
   private[dsl] def withProps(props: ElementProps): PaginatorElement      = copy(props = props)
   private[dsl] override def claim: SizeClaim                             = SizeClaim.OneRow
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
-    if total == 0 then None
+    if total <= 0 then None
     else
+      val clamped = inRange(current, total)
       Some(
         unmodified(keys {
-          case KeyEvent(KeyCode.Left, _)  => onChange(math.max(0, current - 1))
-          case KeyEvent(KeyCode.Right, _) => onChange(math.min(total - 1, current + 1))
+          case KeyEvent(KeyCode.Left, _)  => onChange(math.max(0, clamped - 1))
+          case KeyEvent(KeyCode.Right, _) => onChange(math.min(total - 1, clamped + 1))
         })
       )
 
@@ -467,15 +468,21 @@ final case class ConfirmDialogElement(
     * normally the only focusable on screen, where Tab would otherwise do nothing at all.
     */
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
-    Some(
-      keys {
-        case KeyEvent(KeyCode.Escape, _)                                    => onCancel()
-        case KeyEvent(KeyCode.Tab, mods) if mods.hasAny(KeyModifiers.Shift) => onSelect(previousIndex)
-        case KeyEvent(KeyCode.Tab, _)                                       => onSelect(nextIndex)
-      }
-        .orElse(toggleOnActivate(() => onPress(selected)))
-        .orElse(stepsWrapping(buttons.size, selected, onSelect))
-    )
+    val clamped = if buttons.isEmpty then 0 else inRange(selected, buttons.size)
+    val base    = keys {
+      case KeyEvent(KeyCode.Escape, _)                                                        => onCancel()
+      case KeyEvent(KeyCode.Tab, mods) if buttons.nonEmpty && mods.hasAny(KeyModifiers.Shift) =>
+        onSelect(previousIndex(clamped))
+      case KeyEvent(KeyCode.Tab, _) if buttons.nonEmpty                                       =>
+        onSelect(nextIndex(clamped))
+    }
+    val handler =
+      if buttons.isEmpty then base
+      else
+        base
+          .orElse(toggleOnActivate(() => onPress(clamped)))
+          .orElse(stepsWrapping(buttons.size, clamped, onSelect))
+    Some(handler)
 
   /** Only a press on a painted button activates it. Borders, messages and the surrounding page are not buttons. */
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
@@ -489,10 +496,10 @@ final case class ConfirmDialogElement(
         }
     }
 
-  private def nextIndex: Int = if buttons.isEmpty then 0 else (selected + 1) % buttons.size
+  private def nextIndex(clamped: Int): Int = (clamped + 1) % buttons.size
 
-  /** The button before `selected`, wrapping from the first to the last — where Shift+Tab goes. */
-  private def previousIndex: Int = if buttons.isEmpty then 0 else (selected - 1 + buttons.size) % buttons.size
+  /** The button before `clamped`, wrapping from the first to the last — where Shift+Tab goes. */
+  private def previousIndex(clamped: Int): Int = (clamped - 1 + buttons.size) % buttons.size
 
 /** The picture [[Element.dialog]] draws: a centered box with a title, a message and a row of buttons, `selected`
   * highlighted. No keys and no callbacks — see [[ConfirmDialogElement]] for the controller.

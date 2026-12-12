@@ -350,12 +350,16 @@ final class AnsiParser:
       run.clear()
       if cursor < 0 then
         spans += Span(text, current)
-        // Only the final cluster can join the next run (even across SGR or a split surrogate).
-        columns -= CharWidth.of(tail)
-        CharWidth.graphemeClusters(Iterator(tail, text)).foreach { cluster =>
-          columns += CharWidth.of(cluster)
-          tail = cluster
-        }
+        if (tail.isEmpty || CharWidth.isPrintableAscii(tail)) && CharWidth.isPrintableAscii(text) then
+          columns += text.length
+          tail = CharWidth.asciiSymbol(text.charAt(text.length - 1))
+        else
+          // Only the final cluster can join the next run (even across SGR or a split surrogate).
+          columns -= CharWidth.of(tail)
+          CharWidth.graphemeClusters(Iterator(tail, text)).foreach { cluster =>
+            columns += CharWidth.ofCluster(cluster)
+            tail = cluster
+          }
       else
         val cells = LineCells.of(spans)
         cursor = cells.write(cursor, text, current)
@@ -557,7 +561,14 @@ private object LineCells:
   def of(spans: Iterable[Span]): LineCells =
     val columns = ArrayBuffer.empty[(String, Style)]
     Line(spans.toVector).styledGraphemes(Style.Default).foreach { grapheme =>
-      columns += ((grapheme.cluster, grapheme.style))
-      (1 until grapheme.width).foreach(_ => columns += (("", grapheme.style)))
+      if grapheme.width == 0 then
+        var prev = columns.length - 1
+        while prev >= 0 && columns(prev)._1.isEmpty do prev -= 1
+        if prev >= 0 then
+          val (symbol, style) = columns(prev)
+          columns(prev) = (symbol + grapheme.cluster, style)
+      else
+        columns += ((grapheme.cluster, grapheme.style))
+        (1 until grapheme.width).foreach(_ => columns += (("", grapheme.style)))
     }
     new LineCells(columns)

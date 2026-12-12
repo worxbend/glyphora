@@ -950,20 +950,22 @@ private[dsl] trait ElementFactories:
     * view. See [[DiffViewElement]].
     */
   def diffView(patch: w.Patch, state: w.DiffViewState)(using theme: Theme): DiffViewElement =
-    DiffViewElement(
-      patch,
-      state,
-      w.DiffViewOptions(
-        insertedStyle = theme.success,
-        deletedStyle = theme.error,
-        fileHeaderStyle = theme.primary.bold,
-        hunkHeaderStyle = theme.accent,
-        lineNumberStyle = theme.muted,
-        collapsedStyle = theme.muted.italic,
-        syntaxTheme = theme.syntax,
-      ),
-      ElementProps(focusable = true),
-    )
+    LateBinding.themed(theme) { theme =>
+      DiffViewElement(
+        patch,
+        state,
+        w.DiffViewOptions(
+          insertedStyle = theme.success,
+          deletedStyle = theme.error,
+          fileHeaderStyle = theme.primary.bold,
+          hunkHeaderStyle = theme.accent,
+          lineNumberStyle = theme.muted,
+          collapsedStyle = theme.muted.italic,
+          syntaxTheme = theme.syntax,
+        ),
+        ElementProps(focusable = true),
+      )
+    }
 
   /** A sortable, filterable, pageable table: `table` is the data and column definitions, `state` is the view over it.
     *
@@ -1277,7 +1279,7 @@ private[dsl] trait ElementFactories:
     * accent. See [[io.worxbend.tui.widgets.Placeholder w.Placeholder]].
     */
   def placeholder(label: String)(using theme: Theme): PlaceholderElement =
-    PlaceholderElement(label, theme.accent, ElementProps(style = theme.muted))
+    LateBinding.themed(theme)(theme => PlaceholderElement(label, theme.accent, ElementProps(style = theme.muted)))
 
   /** An interactive month grid over a caller-owned cursor: arrows move a day or a week, PageUp/PageDown a month, `t`
     * jumps to today, and Enter chooses the cursor's date, recording it in `state.selected` and handing it to
@@ -1332,7 +1334,8 @@ private[dsl] trait ElementFactories:
     * Pretty[A]` beside a type to change (or redact) how it is shown. See [[io.worxbend.tui.widgets.Inspect w.Inspect]].
     */
   def inspect[A](value: A)(using pretty: io.worxbend.tui.macros.Pretty[A], theme: Theme): InspectElement =
-    InspectElement(pretty.describe(value, PrettyValueShape), theme.accent, theme.muted)
+    val described = pretty.describe(value, PrettyValueShape)
+    LateBinding.themed(theme)(theme => InspectElement(described, theme.accent, theme.muted))
 
   /** The collapsible form of `inspect(value)`: a focusable tree over a caller-owned
     * [[io.worxbend.tui.widgets.InspectState w.InspectState]] that remembers which nodes are folded and which row is
@@ -1344,13 +1347,16 @@ private[dsl] trait ElementFactories:
       pretty: io.worxbend.tui.macros.Pretty[A],
       theme: Theme,
   ): InspectElement =
-    InspectElement(
-      pretty.describe(value, PrettyValueShape),
-      theme.accent,
-      theme.muted,
-      Some(state),
-      ElementProps(focusable = true),
-    )
+    val described = pretty.describe(value, PrettyValueShape)
+    LateBinding.themed(theme) { theme =>
+      InspectElement(
+        described,
+        theme.accent,
+        theme.muted,
+        Some(state),
+        ElementProps(focusable = true),
+      )
+    }
 
   /** A scannable QR code for `text` — a URL, a pairing token — drawn two modules per cell in half blocks, dark on light
     * whatever the terminal's own background. Byte mode, the smallest version from 1 to 10 that fits at `ecc`; longer

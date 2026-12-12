@@ -48,7 +48,7 @@ object Band:
   def cascade(thresholds: Vector[(Double, Band)], aboveLast: Band = VeryUnhealthy): Double => Band =
     require(thresholds.nonEmpty, "a cascade needs at least one threshold")
     require(
-      thresholds.sliding(2).forall(pair => pair(0)._1 < pair(1)._1),
+      thresholds.zip(thresholds.drop(1)).forall((a, b) => a._1 < b._1),
       "cascade cut-offs must be strictly ascending",
     )
     value => thresholds.collectFirst { case (cutoff, band) if value <= cutoff => band }.getOrElse(aboveLast)

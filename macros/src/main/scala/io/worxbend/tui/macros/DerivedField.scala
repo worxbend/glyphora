@@ -55,6 +55,7 @@ private[macros] object DerivedFieldSelection:
     def unwrap(term: Term): Term = term match
       case Inlined(_, _, body) => unwrap(body)
       case Typed(body, _)      => unwrap(body)
+      case Block(Nil, body)    => unwrap(body)
       case other               => other
 
     val selected = unwrap(selector.asTerm) match
@@ -64,10 +65,11 @@ private[macros] object DerivedFieldSelection:
           case _ => report.errorAndAbort("select a direct case-class field, for example _.age", selector)
       case _ => report.errorAndAbort("select a direct case-class field, for example _.age", selector)
 
-    val fields   = TypeRepr.of[A].typeSymbol.caseFields
+    val target   = TypeRepr.of[A].dealias
+    val fields   = target.typeSymbol.caseFields
     if !fields.contains(selected.symbol) then
       report.errorAndAbort("select a declared case-class field, not a method or a computed value", selector)
-    val declared = TypeRepr.of[A].memberType(selected.symbol)
+    val declared = target.memberType(selected.symbol)
     if !(declared =:= TypeRepr.of[V]) then
       report.errorAndAbort(
         s"the handle must retain the field's exact declared type ${declared.show}; got ${TypeRepr.of[V].show}",

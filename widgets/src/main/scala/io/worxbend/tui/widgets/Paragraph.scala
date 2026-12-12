@@ -455,27 +455,58 @@ object Paragraph:
     /** Ends the current row. */
     def endRow(): Unit
 
+  /** Accumulates consecutive clusters of the same style into one `Span` in linear time. */
+  private final class SpanRunBuffer:
+    private val spans = mutable.ArrayBuffer.empty[Span]
+    private val run   = StringBuilder()
+    private var style = Option.empty[Style]
+
+    def add(cluster: String, nextStyle: Style): Unit =
+      if style.contains(nextStyle) then run.append(cluster)
+      else
+        flush()
+        run.append(cluster)
+        style = Some(nextStyle)
+
+    def drainInto(target: mutable.ArrayBuffer[Span]): Unit =
+      flush()
+      if spans.nonEmpty then
+        target ++= spans
+        spans.clear()
+
+    def clear(): Unit =
+      spans.clear()
+      run.clear()
+      style = None
+
+    private def flush(): Unit =
+      style.foreach { active =>
+        spans += Span(run.result(), active)
+        run.clear()
+        style = None
+      }
+
   /** The sink [[wrapLine]] uses: collects the spans of each row and merges neighbouring clusters of the same style back
     * into one span, so a row read one cluster at a time comes out as the few spans it was written as.
     */
   private final class LineSink(alignment: Option[Alignment], style: Style) extends RowSink:
     private val wrapped = mutable.Queue.empty[Line]
-    private var row     = Vector.empty[Span]
-    private var gap     = Vector.empty[Span]
-    private var word    = Vector.empty[Span]
+    private val row     = mutable.ArrayBuffer.empty[Span]
+    private val gap     = new SpanRunBuffer
+    private val word    = new SpanRunBuffer
 
-    def addGap(cluster: String, style: Style): Unit  = gap = appended(gap, cluster, style)
-    def addWord(cluster: String, style: Style): Unit = word = appended(word, cluster, style)
+    def addGap(cluster: String, style: Style): Unit  = gap.add(cluster, style)
+    def addWord(cluster: String, style: Style): Unit = word.add(cluster, style)
 
     def takeWord(keepGap: Boolean): Unit =
-      row = if keepGap then row ++ gap ++ word else row ++ word
-      word = Vector.empty
+      if keepGap then gap.drainInto(row)
+      word.drainInto(row)
 
-    def clearGap(): Unit = gap = Vector.empty
+    def clearGap(): Unit = gap.clear()
 
     def endRow(): Unit =
-      wrapped += Line(row, alignment, style)
-      row = Vector.empty
+      wrapped += Line(row.toVector, alignment, style)
+      row.clear()
 
     /** Completed rows are drained before another cluster is read, so at most two are retained. */
     def hasRows: Boolean = wrapped.nonEmpty
@@ -493,10 +524,3 @@ object Paragraph:
 
     /** How many rows the walk ended. */
     def rows: Int = count
-
-  /** `spans` with `text` on the end, merged into the last span when it carries the same style, so a run of clusters
-    * read one at a time comes back out as one span rather than one span per character.
-    */
-  private def appended(spans: Vector[Span], text: String, style: Style): Vector[Span] =
-    if spans.nonEmpty && spans.last.style == style then spans.init :+ Span(spans.last.content + text, style)
-    else spans :+ Span(text, style)

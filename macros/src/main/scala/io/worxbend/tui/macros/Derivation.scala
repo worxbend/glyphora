@@ -27,7 +27,7 @@ inline def deriveForm[A](using m: Mirror.ProductOf[A]): FormSpec[A] =
   // matters for more than tidiness: an inline method that called itself once per field would spend one frame of the
   // *caller's* `-Xmax-inlines` budget (32 by default) per field, so a wide enough case class stopped compiling with a
   // message about inline depth that named nothing in this library.
-  val controls = summonAll[Tuple.Map[m.MirroredElemTypes, FormFieldType]].toList.map { case control: FormFieldType[?] =>
-    control
+  val controls = summonAll[Tuple.Map[m.MirroredElemTypes, FormFieldType]].productIterator.toList.map {
+    case control: FormFieldType[?] => control
   }
   FormSpec.ofProduct(names.zip(controls).map((name, control) => control.field(name)), m.fromProduct)

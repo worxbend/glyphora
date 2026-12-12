@@ -473,22 +473,23 @@ final case class DataTable[K](
   def rowAt(area: Rect, y: Int, state: DataTableState[K]): Option[Int] =
     val footerRows = if footer.isDefined && area.height > 1 then 1 else 0
     val bodyRow    = y - area.y - 1
-    val view       = visibleRows(state)
-    val index      =
-      if !multiLine then state.offset + bodyRow
-      else
-        // walk the records from the top of the window, each as many rows tall as it is
-        var record = state.offset
-        var top    = 0
-        var height = if record < view.size then heightOf(view(record)) else 0
-        while record < view.size && top + height <= bodyRow do
-          top += height
-          record += 1
-          height = if record < view.size then heightOf(view(record)) else 0
-        record
-    Option
-      .when(!area.isEmpty && bodyRow >= 0 && y < area.bottom - footerRows)(index)
-      .filter(_ < view.size)
+    if area.isEmpty || bodyRow < 0 || y >= area.bottom - footerRows then None
+    else
+      val view        = visibleRows(state)
+      val startOffset = math.max(0, state.offset)
+      val index       =
+        if !multiLine then startOffset + bodyRow
+        else
+          // walk the records from the top of the window, each as many rows tall as it is
+          var record = startOffset
+          var top    = 0
+          var height = if record < view.size then heightOf(view(record)) else 0
+          while record < view.size && top + height <= bodyRow do
+            top += height
+            record += 1
+            height = if record < view.size then heightOf(view(record)) else 0
+          record
+      Option.when(index >= 0 && index < view.size)(index)
 
   /** How many rows `row` takes: one, or under [[DataTableOptions.multiLine]] the line count of its tallest cell. */
   private def heightOf(row: KeyedRow[K]): Int =

@@ -210,24 +210,27 @@ object Async:
     * firing can precede `schedule` returning; a firing that finds it unset leaves the entry for the next one.
     */
   private def scheduleCancelable(body: => Unit, repeat: Boolean)(schedule: Runnable => Future[?]): Cancelable =
-    val target         = captureTarget()
-    val delivery       = target.reserve()
-    val scheduled      = AtomicReference[Future[?]]()
-    def retire(): Unit =
-      delivery.cancel()
-      Option(scheduled.get()).foreach(future => { val _ = future.cancel(false) })
-    try
-      scheduled.set(
-        schedule(() =>
-          if target.isClosed then retire()
-          else dispatchTick(delivery, repeat)(() => body)
-        )
-      )
-      () => retire()
-    catch
-      case NonFatal(error) =>
+    val target = captureTarget()
+    if target.isClosed then () => ()
+    else
+      val delivery       = target.reserve()
+      val scheduled      = AtomicReference[Future[?]]()
+      def retire(): Unit =
         delivery.cancel()
-        throw error
+        Option(scheduled.get()).foreach(future => { val _ = future.cancel(false) })
+      try
+        scheduled.set(
+          schedule(() =>
+            if target.isClosed then retire()
+            else dispatchTick(delivery, repeat)(() => body)
+          )
+        )
+        if target.isClosed then retire()
+        () => retire()
+      catch
+        case NonFatal(error) =>
+          delivery.cancel()
+          throw error
 
   /** Hands a dispatch failure — a throwing owner `wake()`, typically — to the calling thread's uncaught-exception
     * handler, which is where the worker path already sends one ([[onWorker]] uses `execute`, not `submit`, for exactly

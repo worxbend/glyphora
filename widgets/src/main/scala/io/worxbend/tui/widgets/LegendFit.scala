@@ -41,11 +41,14 @@ private[widgets] object LegendFit:
     * ceiling, so as a limit on a legend they mean "no limit" and permit the whole extent. A `Bounded` permits its
     * base's budget held under its ceiling.
     */
-  private def budget(constraint: Constraint, total: Int): Int = constraint match
-    case Constraint.Length(cells)                                 => math.min(cells, total)
-    case Constraint.Percentage(pct)                               => total * pct / 100
-    case Constraint.Ratio(numerator, denominator)                 =>
-      if denominator == 0 then 0 else total * numerator / denominator
-    case Constraint.Max(cells)                                    => math.min(cells, total)
-    case Constraint.Min(_) | Constraint.Fill(_) | Constraint.Auto => total
-    case Constraint.Bounded(_, max, base)                         => math.min(max, budget(base, total))
+  private def budget(constraint: Constraint, total: Int): Int =
+    val bound     = math.max(0, total)
+    val raw: Long = constraint match
+      case Constraint.Length(cells)                                 => cells.toLong
+      case Constraint.Percentage(pct)                               => bound.toLong * pct / 100L
+      case Constraint.Ratio(numerator, denominator)                 =>
+        if denominator == 0 then 0L else bound.toLong * numerator / denominator
+      case Constraint.Max(cells)                                    => cells.toLong
+      case Constraint.Min(_) | Constraint.Fill(_) | Constraint.Auto => bound.toLong
+      case Constraint.Bounded(_, max, base)                         => math.min(max.toLong, budget(base, bound).toLong)
+    math.max(0L, math.min(bound.toLong, raw)).toInt

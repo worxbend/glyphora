@@ -271,14 +271,19 @@ private class SensorPoller(
       if history.peek.isEmpty then status.set(Status.Loading)
       // `runCatching` runs the read on a worker thread and marshals this callback back onto the render thread that
       // started it — so the signal writes below are legal, and no `RenderThread` plumbing appears at the call site.
-      Async.runCatching(client.read()) { outcome =>
-        inFlight = false
-        // two failure shapes collapse into one: an `Either` the client returned, and a throwable it did not expect
-        val result = outcome.fold(error => Left(AirGradientClient.describeThrowable(error)), identity)
-        result match
-          case Right(reading) => accept(reading)
-          case Left(problem)  => status.set(Status.Failed(problem))
-      }
+      try
+        Async.runCatching(client.read()) { outcome =>
+          inFlight = false
+          // two failure shapes collapse into one: an `Either` the client returned, and a throwable it did not expect
+          val result = outcome.fold(error => Left(AirGradientClient.describeThrowable(error)), identity)
+          result match
+            case Right(reading) => accept(reading)
+            case Left(problem)  => status.set(Status.Failed(problem))
+        }
+      catch
+        case scala.util.control.NonFatal(error) =>
+          inFlight = false
+          throw error
 
   private def accept(reading: Reading): Unit =
     history.update(readings => (readings :+ reading).takeRight(AirSensorApp.HistoryLength))

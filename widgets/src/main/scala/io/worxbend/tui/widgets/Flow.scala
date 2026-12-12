@@ -45,7 +45,7 @@ final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0)
       val natural = LayoutItem.widthOf(item, 1).map(math.max(0, _))
       val itemW   = natural.fold(width)(math.min(_, width))
       val ownLine = natural.isEmpty || natural.exists(_ > width)
-      if x > 0 && (ownLine || x + itemW > width) then
+      if lineHeight > 0 && (ownLine || x + itemW > width) then
         y += lineHeight + rowGap
         x = 0
         lineHeight = 0

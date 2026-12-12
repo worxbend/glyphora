@@ -141,18 +141,20 @@ final case class Toolbar(
       val placed                     = placementsOf(area, sizes, shown)
       placed.foreach { case Toolbar.Placement(index, rect) =>
         divider.filter(_ => index > start).foreach { glyph =>
-          buffer.setString(
-            rect.x - math.max(0, gap) - CharWidth.of(glyph),
-            area.y,
-            glyph,
-            style.patch(dividerStyle),
-            area.right - rect.x,
-          )
+          val dividerX = rect.x - math.max(0, gap) - CharWidth.of(glyph)
+          if dividerX >= area.x && dividerX < area.right then
+            buffer.setString(
+              dividerX,
+              area.y,
+              glyph,
+              style.patch(dividerStyle),
+              area.right - dividerX,
+            )
         }
         if !rect.isEmpty then items(index).render(rect, buffer)
       }
       if end < items.size then
-        val markerX = area.right - afterWidth
+        val markerX = math.max(area.x, area.right - afterWidth)
         buffer.setString(markerX, area.y, overflowAfter, style.patch(dividerStyle), area.right - markerX)
 
   /** Columns `sizes` take laid out with the gaps between them. */

@@ -44,18 +44,19 @@ object InteractionPages:
     )
 
   def choice(fixtures: GalleryFixtures): Vector[GalleryPage] =
-    val family  = "Choice"
-    val clicks  = Signal(0)
-    val agreed  = Signal(true)
-    val dark    = Signal(false)
-    val size    = Signal(1)
-    val country = Signal(0)
-    val opener  = DropdownState()
-    val volume  = Signal(60)
-    val range   = RangeSliderState(SliderRange.of(0, 100), 20, 70)
-    val colour  = ColorPickerState()
-    val date    = DatePickerState(fixtures.today, () => fixtures.today)
-    val time    = TimePickerState(java.time.LocalTime.of(9, 30, 0))
+    val family          = "Choice"
+    val clicks          = Signal(0)
+    val agreed          = Signal(true)
+    val dark            = Signal(false)
+    val size            = Signal(1)
+    val selectCountry   = Signal(0)
+    val dropdownCountry = Signal(0)
+    val opener          = DropdownState()
+    val volume          = Signal(60)
+    val range           = RangeSliderState(SliderRange.of(0, 100), 20, 70)
+    val colour          = ColorPickerState()
+    val date            = DatePickerState(fixtures.today, () => fixtures.today)
+    val time            = TimePickerState(java.time.LocalTime.of(9, 30, 0))
     Vector(
       page("button", family, "a focusable, clickable action")(
         column(button("Click me")(clicks.update(_ + 1)).length(1), text(s"clicked ${clicks.get} times"))
@@ -69,9 +70,9 @@ object InteractionPages:
       page("radioGroup", family, "one choice out of several, all visible")(
         radioGroup(Seq("small", "medium", "large"), size)
       ),
-      page("select", family, "one choice cycled in place")(select(Seq("Poland", "Portugal", "Peru"), country)),
+      page("select", family, "one choice cycled in place")(select(Seq("Poland", "Portugal", "Peru"), selectCountry)),
       page("dropdown", family, "one choice from a list that opens on demand")(
-        dropdown(Seq("Poland", "Portugal", "Peru"), country.get, opener)(country.set)
+        dropdown(Seq("Poland", "Portugal", "Peru"), dropdownCountry.get, opener)(dropdownCountry.set)
       ),
       page("slider", family, "a value along a range")(column(slider(volume).length(1), text(s"volume ${volume.get}"))),
       page("rangeSlider", family, "a low and high value along a range")(rangeSlider(range)),

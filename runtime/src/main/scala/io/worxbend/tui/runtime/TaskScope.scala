@@ -50,8 +50,7 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
     * finishing it is itself expensive.
     */
   def latest[A](key: Any)(work: => A)(onDone: Either[Throwable, A] => Unit): Cancelable =
-    val task     = register(Some(key))
-    val previous = monitor.synchronized(latestByKey.put(key, task))
+    val (task, previous) = registerLatest(key)
     previous.foreach(_.cancel())
     submit(task, work)(onDone)
 
@@ -110,6 +109,14 @@ final class TaskScope private[runtime] (owner: RenderThread.RenderLoop) extends 
     val task = new Task(key)
     tasks += task
     task
+  }
+
+  private def registerLatest(key: Any): (Task, Option[Task]) = monitor.synchronized {
+    if closed.get() || owner.isClosed then throw IllegalStateException("task scope is closed")
+    val task     = new Task(Some(key))
+    tasks += task
+    val previous = latestByKey.put(key, task)
+    (task, previous)
   }
 
   /** Forgets a finished or cancelled task — and releases its `latest` key, but only if that key still points at *this*

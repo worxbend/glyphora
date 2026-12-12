@@ -367,6 +367,7 @@ final case class DecoratedElement(
 
   override def accessibleName: String                                                            = inner.accessibleName
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
+  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
   private[dsl] override def componentRole: Option[ComponentRole]                                 = None
@@ -592,6 +593,16 @@ final case class EffectedElement(
 
   override def debugName: String = "effect"
 
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]                         = None
+  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]                         = None
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]                     = None
+  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler]                     = None
+  private[dsl] override def componentRole: Option[ComponentRole]                                 = None
+  override def pointerShape: Option[PointerShape]                                                = props.pointerShape
+  private[dsl] override def pointerShapeAt(position: Position, area: Rect): Option[PointerShape] =
+    val _ = (position, area)
+    pointerShape
+
   def widget: Widget =
     (area, buffer) =>
       inner.widget.render(area, buffer)
@@ -633,6 +644,7 @@ final case class StyleScopeElement private[dsl] (
   // the scope is a styling boundary, not a second copy of the node it wraps: none of the wrapped node's behaviour is
   // offered here as well, or the focus pass would make a pointer target of the scope and the router run it twice
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     = None
+  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]     = None
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = None
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = None
   private[dsl] override def componentRole: Option[ComponentRole]             = None

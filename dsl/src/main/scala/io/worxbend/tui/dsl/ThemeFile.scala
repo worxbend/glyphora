@@ -154,7 +154,7 @@ private[dsl] object ThemeFile:
     if value.trim.toLowerCase(Locale.ROOT) == "none" then Right(None)
     else
       value
-        .split(',')
+        .split(",", -1)
         .toVector
         .foldLeft[Either[LineError, Vector[Color]]](Right(Vector.empty)) { (acc, stop) =>
           acc.flatMap(stops =>
@@ -170,9 +170,11 @@ private[dsl] object ThemeFile:
 
   def parse(text: String): Either[LineError, Theme] =
     KeyValueLines.read(text, "key = value").flatMap { settings =>
-      val adaptive    = settings.find(_.key == "adaptive")
-      val variantLine = settings.find(line => isVariantKey(line.key))
-      val plain       = settings.filterNot(line => line.key == "adaptive" || isVariantKey(line.key))
+      val adaptiveLines   = settings.filter(_.key == "adaptive")
+      val invalidAdaptive = adaptiveLines.find(line => line.value != "true" && line.value != "false")
+      val adaptive        = adaptiveLines.lastOption
+      val variantLine     = settings.find(line => isVariantKey(line.key))
+      val plain           = settings.filterNot(line => line.key == "adaptive" || isVariantKey(line.key))
       def read(entries: Seq[KeyValueLine]): Either[LineError, Theme] =
         base(entries).flatMap(start => entries.foldLeft[Either[LineError, Theme]](Right(start))(apply))
       def variant(prefix: String): Either[LineError, Theme]          =
@@ -180,6 +182,10 @@ private[dsl] object ThemeFile:
           case line if line.key.startsWith(prefix) => line.copy(key = line.key.drop(prefix.length))
         })
       for
+        _      <- invalidAdaptive
+          .toLeft(())
+          .left
+          .map(line => LineError(line.number, "adaptive: expected true or false; variants require true"))
         theme  <- read(plain)
         result <- (adaptive, variantLine) match
           case (Some(KeyValueLine(_, _, "true")), _)            =>

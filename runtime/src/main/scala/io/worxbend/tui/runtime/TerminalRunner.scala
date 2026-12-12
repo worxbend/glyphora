@@ -58,7 +58,17 @@ final class TerminalRunner(
       config.onTaskError.getOrElse(failures),
     )
 
-    val installed = installCapture(loop)
+    val installed =
+      try installCapture(loop)
+      catch
+        case error: Throwable =>
+          try
+            loop.close()
+            RenderThread.unregister()
+          catch case cleanup: Throwable => error.addSuppressed(cleanup)
+          try backend.close()
+          catch case cleanup: Throwable => error.addSuppressed(cleanup)
+          throw error
     val scope     = RunScope(loop, failures, installed.map(_.capture), installed.flatMap(_.batch), new RunOutcome)
     val outcome   = scope.outcome
 

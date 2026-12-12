@@ -379,12 +379,14 @@ final class JLine3Backend private (
       Left(BackendError.UnsupportedTerminal(s"${terminal.getType} has no alternate screen (no smcup capability)"))
     else
       Backend.attempt {
-        releaseKeyboard()
-        write(AnsiSequences.EnterAlternateScreen)
-        alternateScreenActive = true
-        if isRawMode then acquireKeyboard()
-        write(AnsiSequences.clear(ClearType.All))
-        requestFullRedraw() // the alternate screen starts blank; the next draw must repaint everything
+        screenOwnership.synchronized {
+          releaseKeyboard()
+          write(AnsiSequences.EnterAlternateScreen)
+          alternateScreenActive = true
+          if isRawMode then acquireKeyboard()
+          write(AnsiSequences.clear(ClearType.All))
+          requestFullRedraw() // the alternate screen starts blank; the next draw must repaint everything
+        }
       }
 
   /** Scrolls the primary screen up by `rows` lines so an inline app has room at the bottom.
@@ -411,10 +413,12 @@ final class JLine3Backend private (
 
   def leaveAlternateScreen(): Either[BackendError, Unit] =
     Backend.attempt {
-      releaseKeyboard()
-      write(AnsiSequences.LeaveAlternateScreen)
-      alternateScreenActive = false
-      if isRawMode then acquireKeyboard()
+      screenOwnership.synchronized {
+        releaseKeyboard()
+        write(AnsiSequences.LeaveAlternateScreen)
+        alternateScreenActive = false
+        if isRawMode then acquireKeyboard()
+      }
     }
 
   def enableMouseCapture(): Either[BackendError, Unit] = enableMouseCapture(MouseCaptureMode.Buttons)
@@ -427,26 +431,38 @@ final class JLine3Backend private (
       case MouseCaptureMode.Off                                 => Right(())
       case allowed                                              =>
         Backend.attempt {
-          write(AnsiSequences.enableMouseCapture(allowed))
-          mouseCaptureActive = Some(allowed)
+          screenOwnership.synchronized {
+            val sequence =
+              if mouseCaptureActive.contains(MouseCaptureMode.AllMotion) && allowed == MouseCaptureMode.Buttons then
+                AnsiSequences.disablePrivateMode(1003) + AnsiSequences.enableMouseCapture(allowed)
+              else AnsiSequences.enableMouseCapture(allowed)
+            write(sequence)
+            mouseCaptureActive = Some(allowed)
+          }
         }
 
   def disableMouseCapture(): Either[BackendError, Unit] =
     Backend.attempt {
-      write(AnsiSequences.DisableMouseCapture)
-      mouseCaptureActive = None
+      screenOwnership.synchronized {
+        write(AnsiSequences.DisableMouseCapture)
+        mouseCaptureActive = None
+      }
     }
 
   def hideCursor(): Either[BackendError, Unit] =
     Backend.attempt {
-      write(AnsiSequences.HideCursor)
-      cursorHidden = true
+      screenOwnership.synchronized {
+        write(AnsiSequences.HideCursor)
+        cursorHidden = true
+      }
     }
 
   def showCursor(): Either[BackendError, Unit] =
     Backend.attempt {
-      write(AnsiSequences.ShowCursor)
-      cursorHidden = false
+      screenOwnership.synchronized {
+        write(AnsiSequences.ShowCursor)
+        cursorHidden = false
+      }
     }
 
   /** Writes DECSCUSR (`CSI n SP q`) to pick the hardware cursor's shape.
@@ -456,8 +472,10 @@ final class JLine3Backend private (
     */
   override def setCursorShape(shape: CursorShape): Either[BackendError, Unit] =
     Backend.attempt {
-      write(AnsiSequences.cursorShape(shape))
-      cursorShape = shape
+      screenOwnership.synchronized {
+        write(AnsiSequences.cursorShape(shape))
+        cursorShape = shape
+      }
     }
 
   /** Writes OSC 22 to pick the mouse pointer's shape, unless the environment ruled pointer shapes out.
@@ -468,8 +486,10 @@ final class JLine3Backend private (
     */
   override def setPointerShape(shape: PointerShape): Either[BackendError, Unit] =
     Backend.attempt {
-      if probed.pointerShapes.usable then write(AnsiSequences.pointerShape(shape))
-      pointerShape = shape
+      screenOwnership.synchronized {
+        if probed.pointerShapes.usable then write(AnsiSequences.pointerShape(shape))
+        pointerShape = shape
+      }
     }
 
   /** Writes the notification in the dialect [[DesktopNotificationProtocol.detect]] chose, or nothing when the
@@ -490,8 +510,10 @@ final class JLine3Backend private (
   /** Writes OSC 9;4 in any of its five states, under the same gate and memory as [[setTaskbarProgress]]. */
   override def setTaskbarState(state: TaskbarState): Either[BackendError, Unit] =
     Backend.attempt {
-      if probed.taskbarProgress.usable then write(AnsiSequences.taskbarState(state))
-      taskbarState = state
+      screenOwnership.synchronized {
+        if probed.taskbarProgress.usable then write(AnsiSequences.taskbarState(state))
+        taskbarState = state
+      }
     }
 
   /** Writes CUP (`CSI row ; column H`) to park the terminal's own caret on `position`.
@@ -510,8 +532,10 @@ final class JLine3Backend private (
     */
   override def setCursorBlink(blinking: Boolean): Either[BackendError, Unit] =
     Backend.attempt {
-      write(if blinking then AnsiSequences.EnableCursorBlink else AnsiSequences.DisableCursorBlink)
-      cursorBlinkSuppressed = !blinking
+      screenOwnership.synchronized {
+        write(if blinking then AnsiSequences.EnableCursorBlink else AnsiSequences.DisableCursorBlink)
+        cursorBlinkSuppressed = !blinking
+      }
     }
 
   def readEvent(timeout: Duration): Either[BackendError, Option[Event]] =
@@ -528,9 +552,13 @@ final class JLine3Backend private (
 
   override def clearRegion(kind: ClearType): Either[BackendError, Unit] =
     Backend.attempt {
-      // A failed flush can still have erased cells or images. In either case the baseline is no longer trustworthy.
-      try write(AnsiSequences.clear(kind))
-      finally requestFullRedraw()
+      screenOwnership.synchronized {
+        if suspendedState.isDefined then requestFullRedraw()
+        else
+          // A failed flush can still have erased cells or images. In either case the baseline is no longer trustworthy.
+          try write(AnsiSequences.clear(kind))
+          finally requestFullRedraw()
+      }
     }
 
   /** Writes the XTerm "resize the text area" sequence.
@@ -570,10 +598,16 @@ final class JLine3Backend private (
     scrollRegion(region, lines, ScrollDirection.Down)
 
   private def scrollRegion(region: RowRange, lines: Int, direction: ScrollDirection): Either[BackendError, Unit] =
-    val result = scrollRegions.scroll(region, lines, direction, () => takeDownPictures())
-    // Either batch may have reached the terminal before its writer reported failure.
-    if result.isLeft then requestFullRedraw()
-    result
+    screenOwnership.synchronized {
+      if suspendedState.isDefined then
+        requestFullRedraw()
+        Right(())
+      else
+        val result = scrollRegions.scroll(region, lines, direction, () => takeDownPictures())
+        // Either batch may have reached the terminal before its writer reported failure.
+        if result.isLeft then requestFullRedraw()
+        result
+    }
 
   /** Deletes every picture on screen before the terminal moves rows itself: a kitty picture scrolls with the text, so
     * after the move it is no longer where the graphics layer believes it is. The next frame places it again wherever
@@ -673,8 +707,12 @@ final class JLine3Backend private (
     if n <= 0 then Right(())
     else
       Backend.attempt {
-        write(AnsiSequences.scrollUp(n))
-        requestFullRedraw()
+        screenOwnership.synchronized {
+          if suspendedState.isDefined then requestFullRedraw()
+          else
+            write(AnsiSequences.scrollUp(n))
+            requestFullRedraw()
+        }
       }
 
   /** Restores the terminal and releases the JLine handle, reporting the first step that failed.

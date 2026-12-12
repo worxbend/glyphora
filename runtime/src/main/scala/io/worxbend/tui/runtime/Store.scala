@@ -30,9 +30,10 @@ final class Store[S] private (initial: S, limit: Int)(using SignalEquality[S]):
   private val signal: Signal[S] = Signal(initial)
 
   // most recent last; `past.last` is the state one undo away. A Vector so a full history drops its oldest entry in
-  // effectively constant time instead of rebuilding the whole list on every dispatch.
-  private var past: Vector[S] = Vector.empty
-  private var future: List[S] = Nil
+  // effectively constant time instead of rebuilding the whole list on every dispatch. `@volatile` so untracked
+  // `canUndo`/`canRedo` reads are race-free from any thread, matching `peek`.
+  @volatile private var past: Vector[S] = Vector.empty
+  @volatile private var future: List[S] = Nil
 
   /** The state as a read-only reactive value, for a `Computed` or a view that wants to read it directly. */
   val state: Reactive[S] = signal
@@ -58,10 +59,10 @@ final class Store[S] private (initial: S, limit: Int)(using SignalEquality[S]):
       future = Nil
       signal.set(after)
 
-  /** Whether [[undo]] has a state to go back to. */
+  /** Whether [[undo]] has a state to go back to. Untracked read; safe from any thread. */
   def canUndo: Boolean = past.nonEmpty
 
-  /** Whether [[redo]] has a state to go forward to. */
+  /** Whether [[redo]] has a state to go forward to. Untracked read; safe from any thread. */
   def canRedo: Boolean = future.nonEmpty
 
   /** Steps back one state; `false` when there is none (no history configured, or all of it already undone). */

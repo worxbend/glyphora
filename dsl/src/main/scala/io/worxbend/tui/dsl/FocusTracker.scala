@@ -273,8 +273,10 @@ private[dsl] final class FocusTracker(private[dsl] val bounds: NodeBounds = Node
     scopeOf(focusedIndex).group.map(membersOf).filter(_.size > 1) match
       case Some(members) =>
         val at = members.indexOf(focusedIndex)
-        focusTo(members((at + (if forward then 1 else members.size - 1)) % members.size))
-        true
+        if at < 0 then false
+        else
+          focusTo(members((at + (if forward then 1 else members.size - 1)) % members.size))
+          true
       case None          => false
 
   /** Spatial navigation: the nearest focusable painted in `direction` from the focused one, by the hit areas the last

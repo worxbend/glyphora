@@ -50,12 +50,21 @@ object RgbaImage:
   /** The largest byte array a JVM reliably allocates: a few words under `Int.MaxValue` are reserved for its header. */
   private val MaxBytes: Long = Int.MaxValue - 8
 
+  /** Pixel ceiling corresponding to [[MaxBytes]]. Checked before multiplying by 4 so `width.toLong * height * 4` never
+    * overflows signed 64-bit `Long`.
+    */
+  private val MaxPixels: Long = MaxBytes / 4
+
   /** An image over `rgba`, which must hold exactly `width * height * 4` bytes; `Left` names what is wrong otherwise. */
   def fromRgba(width: Int, height: Int, rgba: IArray[Byte]): Either[String, RgbaImage] =
     if width <= 0 || height <= 0 then Left(s"an image needs a positive size, not ${width}x$height")
-    else if width.toLong * height * 4 != rgba.length then
-      Left(s"a ${width}x$height RGBA image needs ${width.toLong * height * 4} bytes, not ${rgba.length}")
-    else Right(RgbaImage(width, height, IArray.genericWrapArray(rgba).toArray))
+    else
+      val pixels = width.toLong * height
+      if pixels > MaxPixels then
+        Left(s"a ${width}x$height RGBA image needs more than $MaxBytes bytes, not ${rgba.length}")
+      else if pixels * 4 != rgba.length then
+        Left(s"a ${width}x$height RGBA image needs ${pixels * 4} bytes, not ${rgba.length}")
+      else Right(RgbaImage(width, height, IArray.genericWrapArray(rgba).toArray))
 
   /** An image whose pixel `(x, y)` is `pixel(x, y)` as a packed `0xAARRGGBB` integer — the layout of
     * `java.awt.image.BufferedImage.getRGB`, so a decoded picture converts without reshuffling bytes.
@@ -66,12 +75,13 @@ object RgbaImage:
     */
   def tabulate(width: Int, height: Int)(pixel: (Int, Int) => Int): RgbaImage =
     require(width > 0 && height > 0, s"an image needs a positive size, not ${width}x$height")
+    val pixels = width.toLong * height
     require(
-      width.toLong * height * 4 <= MaxBytes,
-      s"an image of ${width}x$height is too large: ${width.toLong * height * 4} bytes",
+      pixels <= MaxPixels,
+      s"an image of ${width}x$height is too large: more than $MaxBytes bytes",
     )
-    val bytes = new Array[Byte](width * height * 4)
-    var y     = 0
+    val bytes  = new Array[Byte](width * height * 4)
+    var y      = 0
     while y < height do
       var x = 0
       while x < width do
@@ -91,10 +101,10 @@ object RgbaImage:
     * [[Color.Rgb]], so the stored pixel matches every other reader.
     */
   def fromColors(rows: Seq[Seq[Color.Rgb]]): Either[String, RgbaImage] =
-    val width = rows.map(_.size).maxOption.getOrElse(0)
-    val bytes = width.toLong * rows.size * 4
+    val width  = rows.map(_.size).maxOption.getOrElse(0)
+    val pixels = width.toLong * rows.size
     if rows.isEmpty || width == 0 then Left("an image needs at least one pixel")
-    else if bytes > MaxBytes then Left(s"an image of ${width}x${rows.size} is too large: $bytes bytes")
+    else if pixels > MaxPixels then Left(s"an image of ${width}x${rows.size} is too large: more than $MaxBytes bytes")
     else
       // indexed once up front: a List row read per pixel would make the conversion quadratic in the row length
       val indexed = rows.iterator.map(_.toIndexedSeq).toIndexedSeq

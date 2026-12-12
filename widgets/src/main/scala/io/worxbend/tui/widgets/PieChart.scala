@@ -14,7 +14,7 @@ final case class PieChart(
 
   def render(area: Rect, buffer: Buffer): Unit =
     val total = data.map((_, value) => weight(value)).sum
-    if !area.isEmpty && total > 0 then
+    if !area.isEmpty && total.isFinite && total > 0 then
       val legendWidth = if showLegend then LegendFit.width(data.map((label, _) => label), LegendPadding) else 0
       // a legend wider than the area would otherwise push the disc — and the legend's own left edge — outside it
       val discWidth   = math.max(0, area.width - legendWidth)
@@ -48,8 +48,8 @@ final case class PieChart(
   /** Columns a legend entry needs beyond its label: the `■ ` swatch and the widest ` 100%` suffix. */
   private val LegendPadding = 7
 
-  /** A slice's share of the disc: negative and NaN values (`NaN > 0` is false) take none. */
-  private def weight(value: Double): Double = if value > 0 then value else 0.0
+  /** A slice's share of the disc: negative, NaN and infinite values take none. */
+  private def weight(value: Double): Double = if value.isFinite && value > 0 then value else 0.0
 
   private def renderLegend(area: Rect, buffer: Buffer, discWidth: Int, total: Double): Unit =
     data.take(area.height).zipWithIndex.foreach { case ((label, value), index) =>

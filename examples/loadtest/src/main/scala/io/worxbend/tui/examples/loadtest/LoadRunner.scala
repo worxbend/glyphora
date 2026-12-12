@@ -36,10 +36,10 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
   /** A runner whose workers get [[LoadRunner.SettleTimeout]] to finish their current request once a run is stopped. */
   def this(target: Target) = this(target, LoadRunner.SettleTimeout)
 
-  private val completed   = GenerationQueue[Sample]()
-  private val cancelled   = AtomicBoolean(false)
-  private val liveWorkers = AtomicInteger(0)
-  private val generation  = AtomicInteger(0)
+  private val completed     = GenerationQueue[Sample]()
+  private val currentCancel = java.util.concurrent.atomic.AtomicReference(AtomicBoolean(false))
+  private val liveWorkers   = AtomicInteger(0)
+  private val generation    = AtomicInteger(0)
 
   /** Thread-name prefix for this runner's workers. Unique per instance so a test can prove *its* pool is gone even when
     * another runner is alive in the same JVM.
@@ -63,9 +63,10 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * keeps the concurrency limit meaningful.
     */
   def start(plan: Plan)(onFinished: RunOutcome => Unit): Unit =
-    val mine = generation.incrementAndGet()
-    cancelled.set(false)
-    Async.runCatching(driveRun(plan, mine)) {
+    val mine         = generation.incrementAndGet()
+    val runCancelled = AtomicBoolean(false)
+    currentCancel.getAndSet(runCancelled).set(true)
+    Async.runCatching(driveRun(plan, mine, runCancelled)) {
       case Right(outcome) => onFinished(outcome)
       case Left(failure)  => onFinished(RunOutcome.Crashed(Option(failure.getMessage).getOrElse(failure.toString)))
     }
@@ -75,7 +76,7 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * `Async.run` hands back no cancellation handle — only `Async.after`/`every` do — so cancellation is a flag the
     * worker loop reads between requests, plus the timeout the target already enforces on the request itself.
     */
-  def stop(): Unit = cancelled.set(true)
+  def stop(): Unit = currentCancel.get().set(true)
 
   /** Takes everything finished since the last call.
     *
@@ -87,21 +88,21 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
   def drain(): Vector[Sample] = completed.drain(generation.get())
 
   /** Runs on one `Async` worker thread: owns the pool, waits for it, and reports how it ended. */
-  private def driveRun(plan: Plan, mine: Int): RunOutcome =
+  private def driveRun(plan: Plan, mine: Int, runCancelled: AtomicBoolean): RunOutcome =
     val threads   = math.max(1, math.min(LoadRunner.MaxConcurrency, plan.concurrency))
     val remaining = AtomicInteger(math.max(0, plan.requests))
     val pool      = Executors.newFixedThreadPool(threads, workerFactory)
     val settled   =
       try
-        (1 to threads).foreach(_ => pool.execute(() => fireUntilDone(remaining, mine)))
-        drainPool(pool)
+        (1 to threads).foreach(_ => pool.execute(() => fireUntilDone(remaining, mine, runCancelled)))
+        drainPool(pool, runCancelled)
       finally
         // belt and braces: however the block above ended, including `execute` refusing a task, this pool does not
         // outlive the call
         pool.shutdownNow()
     val unsent    = remaining.get()
     if !settled then RunOutcome.Crashed("workers did not stop within the settle timeout")
-    else if cancelled.get() then RunOutcome.Stopped
+    else if runCancelled.get() then RunOutcome.Stopped
     else if unsent > 0 then RunOutcome.Crashed(s"workers stopped with $unsent requests unsent")
     else RunOutcome.Completed
 
@@ -111,10 +112,10 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * whole run open at the end while the others idle; with tickets, a slow response costs only that worker's next
     * request.
     */
-  private def fireUntilDone(remaining: AtomicInteger, mine: Int): Unit =
+  private def fireUntilDone(remaining: AtomicInteger, mine: Int, runCancelled: AtomicBoolean): Unit =
     liveWorkers.incrementAndGet()
     try
-      while generation.get() == mine && !cancelled.get() && remaining.getAndDecrement() > 0 do
+      while generation.get() == mine && !runCancelled.get() && remaining.getAndDecrement() > 0 do
         val sample = target.fire() match
           case Right(latency) => Sample.Ok(latency.toMicros)
           case Left(reason)   => Sample.Failed(reason)
@@ -130,9 +131,9 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * run is never interrupted and then mistaken for a completed one. `false` means a worker is still alive after both
     * settle waits — a leak, which the summary reports rather than hides.
     */
-  private def drainPool(pool: ExecutorService): Boolean =
+  private def drainPool(pool: ExecutorService, runCancelled: AtomicBoolean): Boolean =
     pool.shutdown() // refuse new tasks; the ones already submitted run to completion
-    while !cancelled.get() && !pool.awaitTermination(LoadRunner.PollMillis, TimeUnit.MILLISECONDS) do ()
+    while !runCancelled.get() && !pool.awaitTermination(LoadRunner.PollMillis, TimeUnit.MILLISECONDS) do ()
     if pool.awaitTermination(settleTimeout.toMillis, TimeUnit.MILLISECONDS) then true
     else
       pool.shutdownNow()

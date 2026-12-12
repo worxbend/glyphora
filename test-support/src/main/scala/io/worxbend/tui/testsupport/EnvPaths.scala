@@ -21,7 +21,7 @@ object EnvPaths:
     * empty value leaked by a CI job is not a setting. Fails, naming both, when the path is relative.
     */
   private[testsupport] def absoluteDirectory(variable: String, value: Option[String]): Option[Path] =
-    value.filter(_.nonEmpty).map { raw =>
+    value.filterNot(_.isBlank).map { raw =>
       val path = Path.of(raw)
       if !path.isAbsolute then
         CallSite.fail(s"$variable must be an absolute path (the test JVM runs in a Mill sandbox), got $raw")

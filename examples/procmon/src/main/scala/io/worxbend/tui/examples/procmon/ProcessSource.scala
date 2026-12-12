@@ -86,13 +86,19 @@ object PsProcessSource:
           val _ = process.destroyForcibly()
         }
       }
+    val utf8   = scala.io.Codec.UTF8
+      .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+      .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
     val lines  =
-      try Using.resource(scala.io.Source.fromInputStream(process.getInputStream, "UTF-8"))(_.getLines().toVector)
+      try Using.resource(scala.io.Source.fromInputStream(process.getInputStream)(using utf8))(_.getLines().toVector)
       catch
-        case _: IOException if killed.get => Vector.empty
+        case _: IOException if killed.get       => Vector.empty
+        case scala.util.control.NonFatal(error) =>
+          val _ = process.destroyForcibly()
+          throw error
     // A timed-out or failed `ps` is a failed sample, not an empty or partial table: throwing lets `Async.runCatching`
     // report it, where returning the rows read so far would blank the screen and call it "0 processes".
-    if killed.get || !process.waitFor(timeout, unit) then
+    if !process.waitFor(timeout, unit) || killed.get then
       val _ = process.destroyForcibly()
       throw IOException(s"ps did not finish within $timeout ${unit.toString.toLowerCase(Locale.ROOT)}")
     val status = process.exitValue()

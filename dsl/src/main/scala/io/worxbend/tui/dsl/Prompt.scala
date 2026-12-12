@@ -155,10 +155,14 @@ object Prompt:
     val parse: String => Either[String, Path] = raw =>
       if raw.trim.isEmpty then Left(Messages.active.promptPathRequired)
       else
-        val resolved = base.resolve(raw.trim).normalize
-        if mustExist && !Files.exists(resolved) then
-          Left(Messages.active.filled(Messages.active.promptPathMissing, "input" -> raw))
-        else Right(resolved)
+        try
+          val resolved = base.resolve(raw.trim).normalize
+          if mustExist && !Files.exists(resolved) then
+            Left(Messages.active.filled(Messages.active.promptPathMissing, "input" -> raw))
+          else Right(resolved)
+        catch
+          case error: java.nio.file.InvalidPathException =>
+            Left(Option(error.getMessage).getOrElse(s"invalid path: $raw"))
     val display: Path => String               = chosen =>
       if chosen.startsWith(base) then base.relativize(chosen).toString else chosen.toString
     single(session, TextStep[Path](label, default, parse, display, complete = Some(PathCompletion.candidates(base))))
@@ -303,12 +307,15 @@ private[dsl] object PathCompletion:
     val (dir, stem) =
       if separator < 0 then ("", typed)
       else (typed.take(separator + 1), typed.drop(separator + 1))
-    val directory   = base.resolve(if dir.isEmpty then "." else dir).normalize
-    if !Files.isDirectory(directory) then Nil
-    else
-      Using(Files.list(directory))(_.iterator.asScala.toVector)
-        .getOrElse(Vector.empty)
-        .map(entry => entry -> entry.getFileName.toString)
-        .filter((_, name) => name.startsWith(stem) && (stem.startsWith(".") || !name.startsWith(".")))
-        .map((entry, name) => dir + name + (if Files.isDirectory(entry) then "/" else ""))
-        .sorted
+    val directory   =
+      try Some(base.resolve(if dir.isEmpty then "." else dir).normalize)
+      catch case _: java.nio.file.InvalidPathException => None
+    directory match
+      case Some(validDir) if Files.isDirectory(validDir) =>
+        Using(Files.list(validDir))(_.iterator.asScala.toVector)
+          .getOrElse(Vector.empty)
+          .map(entry => entry -> entry.getFileName.toString)
+          .filter((_, name) => name.startsWith(stem) && (stem.startsWith(".") || !name.startsWith(".")))
+          .map((entry, name) => dir + name + (if Files.isDirectory(entry) then "/" else ""))
+          .sorted
+      case _                                             => Nil

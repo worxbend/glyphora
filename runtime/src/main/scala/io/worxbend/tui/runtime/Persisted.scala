@@ -172,7 +172,7 @@ object Persisted:
 
     private def write(text: String): Unit =
       Option(path.toAbsolutePath.getParent).foreach(parent => { val _ = Files.createDirectories(parent) })
-      val temp = Files.createTempFile(path.toAbsolutePath.getParent, s".${path.getFileName}", ".tmp")
+      val temp = Files.createTempFile(path.toAbsolutePath.getParent, s".${path.getFileName}-tmp-", ".tmp")
       try
         Files.writeString(temp, text, StandardCharsets.UTF_8)
         val _ = Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

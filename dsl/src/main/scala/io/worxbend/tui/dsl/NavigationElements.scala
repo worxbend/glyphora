@@ -515,6 +515,8 @@ final case class FocusGroupElement(content: Element, props: ElementProps = Eleme
   private[dsl] override def claim: SizeClaim                                        = content.claim
   private[dsl] override def intrinsicHeight(width: Int): Option[Int]                =
     constrainedHeight(content.intrinsicHeight(width))
+  private[dsl] override def intrinsicWidth(height: Int): Option[Int]                =
+    constrainedWidth(content.intrinsicWidth(height))
   private[dsl] def withProps(props: ElementProps): FocusGroupElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): FocusGroupElement =
     children.headOption.fold(this)(child => copy(content = child))

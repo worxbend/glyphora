@@ -631,8 +631,21 @@ final class Buffer(val area: Rect):
     * that moment. A placement this buffer does not hold whole counts as covered.
     */
   def covers(placement: GraphicPlacement): Boolean =
-    placement.area.intersection(area) != placement.area ||
-      !IArray.genericWrapArray(cellsIn(placement.area)).sameElements(placement.underneath)
+    val region = placement.area
+    if region.intersection(area) != region then true
+    else
+      val underneath = placement.underneath
+      var covered    = false
+      var i          = 0
+      var y          = region.y
+      while y < region.bottom && !covered do
+        var x = region.x
+        while x < region.right && !covered do
+          if !sameCell(cells(indexOf(x, y)), underneath(i)) then covered = true
+          i += 1
+          x += 1
+        y += 1
+      covered
 
   /** Drops the placements `keep` rejects, handing their cells back to ordinary diffing — except cells a kept placement
     * overlaps, which stay reserved for it. The partner of [[covers]] for a backend that cannot draw a picture, or must

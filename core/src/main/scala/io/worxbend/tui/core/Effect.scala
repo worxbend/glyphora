@@ -395,7 +395,7 @@ object Effect:
   private def cellNoise(x: Int, y: Int, seed: Int): Double =
     var h = x * NoiseMixX + y * NoiseMixY + seed * NoiseMixSeed
     h = (h ^ (h >>> 13)) * NoiseFinalMix
-    ((h ^ (h >>> 16)) & 0x7fffffff).toDouble / Int.MaxValue
+    ((h ^ (h >>> 16)) & 0x7fffffff).toDouble / 0x80000000L.toDouble
 
   private def eraseWhere(buffer: Buffer, area: Rect)(hide: (Int, Int) => Boolean): Unit =
     area.foreachPosition: (x, y) =>

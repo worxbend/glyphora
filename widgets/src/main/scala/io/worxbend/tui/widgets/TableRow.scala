@@ -72,7 +72,7 @@ object TableRow:
     */
   private[widgets] def fitting(sources: Iterator[Source], lines: Int): Seq[TableRow] =
     val taken = Seq.newBuilder[TableRow]
-    var used  = 0
+    var used  = 0L
     while used < lines && sources.hasNext do
       val row = of(sources.next())
       taken += row

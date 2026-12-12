@@ -16,11 +16,12 @@ object LayoutPages:
   private def broken: Element = throw IllegalStateException("broken widget")
 
   def all(): Vector[GalleryPage] =
-    val split    = Signal(40)
-    val scroll   = ScrollViewState()
-    val lazily   = LazyListState()
-    val longText = (1 to 30).map(i => s"line $i of a view taller than its viewport").mkString("\n")
-    val counter  = Signal(0)
+    val split         = Signal(40)
+    val scroll        = ScrollViewState()
+    val lazily        = LazyListState()
+    val longText      = (1 to 30).map(i => s"line $i of a view taller than its viewport").mkString("\n")
+    val memoCounter   = Signal(0)
+    val widgetCounter = Signal(0)
     Vector(
       page("column", "children stacked top to bottom")(column(boxed("first"), boxed("second"), boxed("third"))),
       page("row", "children side by side")(row(boxed("left").fill, boxed("middle").fill, boxed("right").fill)),
@@ -84,7 +85,7 @@ object LayoutPages:
         column(each(Seq("alpha", "beta", "gamma"))(identity)(name => text(s"• $name")).toSeq*)
       ),
       page("memo", "a subtree rebuilt only when its inputs change")(
-        memo(counter.peek)(panel(text(s"built for counter = ${counter.peek}")).rounded)
+        memo(memoCounter.peek)(panel(text(s"built for counter = ${memoCounter.peek}")).rounded)
       ),
       page("errorBoundary", "a subtree that throws is replaced by its fallback")(
         errorBoundary(error => notice(s"could not draw: ${error.getMessage}", NoticeLevel.Error))(
@@ -96,7 +97,7 @@ object LayoutPages:
       ),
       page("interactiveWidget", "a raw widget with key, paste and mouse handlers")(
         interactiveWidget(
-          counter,
+          widgetCounter,
           InteractiveHandlers[Signal[Int]](onKey = (state, _) => { state.update(_ + 1); true }),
         )((state, context) =>
           // the context carries focus: a raw widget that ignores it looks the same focused and not

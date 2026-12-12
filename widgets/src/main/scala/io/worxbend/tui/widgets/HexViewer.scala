@@ -72,7 +72,7 @@ final case class HexViewer(
 
   private val perRow    = math.max(1, bytesPerRow)
   private val half      = (perRow + 1) / 2
-  private val rowCount  = (bytes.size + perRow - 1) / perRow
+  private val rowCount  = ((bytes.size.toLong + perRow - 1) / perRow).toInt
   private val hexStart  = HexViewer.OffsetDigits + 2
   private val hexWidth  = perRow * 3 + (if perRow > half then 1 else 0)
   private val textStart = hexStart + hexWidth + 1
@@ -81,8 +81,9 @@ final case class HexViewer(
   override def widthAt(height: Int): Option[Int] = Some(textStart + perRow + 2)
 
   def render(area: Rect, buffer: Buffer, state: HexViewerState): Unit =
-    if state.selected.exists(_ >= bytes.size) then state.select(bytes.size - 1, bytes.size)
-    state.offset = ScrollWindow.offsetFor(state.offset, state.selected.map(_ / perRow), rowCount, area.height)
+    state.selected = Selection.clamped(state.selected, bytes.size)
+    state.offset =
+      ScrollWindow.offsetFor(state.offset, state.selected.map(_ / perRow), rowCount, math.max(1, area.height))
     if !area.isEmpty then
       (0 until math.min(area.height, rowCount - state.offset)).foreach { line =>
         drawRow(area, buffer, state.offset + line, area.y + line, state.selected)

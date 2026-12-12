@@ -753,7 +753,7 @@ trait TuiApp:
           TerminalRunner.cleanupBeforeStart(
             backend,
             error,
-            () => Cleanup.all(() => leaveRemainingScreens(), () => onStop()),
+            () => Messages.scoped(runMessages)(Cleanup.all(() => leaveRemainingScreens(), () => onStop())),
           )
           throw error
     TerminalRunner(
@@ -811,8 +811,10 @@ trait TuiApp:
     shownTaskbar = TaskbarState.Cleared
     terminalFocused = true
     screenStack.beginRun()
-    Messages.scoped(runMessages)(onStart())
-    screenStack.enterRemaining()
+    Messages.scoped(runMessages) {
+      onStart()
+      screenStack.enterRemaining()
+    }
 
   /** `config` with the app's stdio-capture default applied. A print run ([[PrintBackend]]) never captures: it has no UI
     * for a `println` to land above, and the headless `printAbove` it would be handed to drops it — so the app's own
@@ -832,8 +834,8 @@ trait TuiApp:
     activeHost.set(None)
     Cleanup.all(
       () => ambientTicker.cancel(run),
-      () => leaveRemainingScreens(),
-      () => onStop(),
+      () => Messages.scoped(runMessages)(leaveRemainingScreens()),
+      () => Messages.scoped(runMessages)(onStop()),
       // the view's hooks: running effects are cancelled and in-flight `useTask`s closed with their app
       () => run.host.reset(),
       () => scope.dispose(),

@@ -37,14 +37,17 @@ final case class Breadcrumb(
     * column it starts at relative to the area and the columns it takes. Separators lie between consecutive segments.
     */
   def segments(width: Int): Seq[Breadcrumb.Segment] =
-    var x = 0
-    folded(math.max(0, width)).zipWithIndex.map { case (item, position) =>
-      if position > 0 then x += CharWidth.of(separator)
-      val label = labelOf(item, width)
-      val start = x
-      x += CharWidth.of(label)
-      Breadcrumb.Segment(item, start, CharWidth.of(label))
-    }
+    if width <= 0 then Seq.empty
+    else
+      var x = 0
+      folded(width).zipWithIndex.map { case (item, position) =>
+        if position > 0 then x += CharWidth.of(separator)
+        val label = labelOf(item, width)
+        val start = x
+        val w     = CharWidth.of(label)
+        x += w
+        Breadcrumb.Segment(item, start, w)
+      }
 
   /** The index of the item drawn at column `x` (relative to the area) of a `width`-column trail; `None` over a
     * separator, the fold or blank space.
@@ -70,9 +73,10 @@ final case class Breadcrumb(
 
   /** The label a segment draws: the item itself, or the fold; a lone last item narrower than its label is clipped. */
   private def labelOf(item: Option[Int], width: Int): String =
-    item.fold(ellipsis) { index =>
+    item.fold(CharWidth.substringByWidth(ellipsis, width)) { index =>
       val label = items(index)
       if CharWidth.of(label) <= width then label
+      else if CharWidth.of(ellipsis) > width then CharWidth.substringByWidth(ellipsis, width)
       else
         val room = math.max(0, width - CharWidth.of(ellipsis))
         CharWidth.substringByWidth(label, room) + ellipsis

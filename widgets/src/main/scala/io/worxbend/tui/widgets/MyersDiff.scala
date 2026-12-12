@@ -60,14 +60,14 @@ private[widgets] object MyersDiff:
   private def search[A](before: IndexedSeq[A], after: IndexedSeq[A], maxDistance: Int): Option[IndexedSeq[Edit]] =
     val n       = before.size
     val m       = after.size
-    val max     = n + m
-    val offset  = max + 1
-    val v       = Array.fill(2 * max + 3)(0)
+    val limit   = math.min(n.toLong + m.toLong, maxDistance.toLong).toInt
+    val offset  = limit + 1
+    val v       = new Array[Int](2 * limit + 3)
     // trace(d) is the frontier as it stood when the search for distance d began, kept for diagonals -d-1..d+1 only
     val trace   = mutable.ArrayBuffer.empty[Array[Int]]
     var d       = 0
     var reached = false
-    while !reached && d <= maxDistance do
+    while !reached && d <= limit do
       trace += v.slice(offset - d - 1, offset + d + 2)
       var k = -d
       while !reached && k <= d do

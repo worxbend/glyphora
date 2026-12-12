@@ -127,8 +127,10 @@ final class DiffViewState extends Versioned:
 
   /** Expands the first folded run on screen — on the rows the last frame showed; answers whether there was one. */
   def expandFirstVisible(): Boolean =
-    val rows = cache.fold(IndexedSeq.empty[DiffRow])(_.rows)
-    (offset until math.min(rows.size, offset + scroll.viewportRows))
+    val rows  = cache.fold(IndexedSeq.empty[DiffRow])(_.rows)
+    val start = math.max(0, offset)
+    val end   = math.min(rows.size.toLong, start.toLong + math.max(0, scroll.viewportRows)).toInt
+    (start until end)
       .find { row =>
         rows(row) match
           case DiffRow.Collapsed(_, _) => true

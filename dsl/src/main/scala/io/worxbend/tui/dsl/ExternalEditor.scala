@@ -70,8 +70,10 @@ private[dsl] object ExternalEditor:
     * vim's `:cq` and git's commit editor say "abort", so a non-zero exit discards whatever the file holds.
     */
   def edit(command: Seq[String], initial: String, suffix: String, suspend: (=> Unit) => Unit): Option[String] =
-    val file = Files.createTempFile("glyphora-edit-", suffix)
+    var tempFile = Option.empty[Path]
     try
+      val file = Files.createTempFile("glyphora-edit-", suffix)
+      tempFile = Some(file)
       Files.writeString(file, initial)
       launch(command :+ file.toString, suspend).flatMap {
         case 0    =>
@@ -86,7 +88,13 @@ private[dsl] object ExternalEditor:
         log.log(Level.WARNING, s"could not edit externally with ${command.mkString(" ")}", error)
         None
     finally
-      val _ = Files.deleteIfExists(file)
+      tempFile.foreach { file =>
+        try
+          val _ = Files.deleteIfExists(file)
+        catch
+          case NonFatal(error) =>
+            log.log(Level.WARNING, s"could not delete temporary editor file $file", error)
+      }
 
   /** Opens `path` in the editor, at `line` when given (`+N`, which vi, vim, nano and emacs all accept). */
   def open(command: Seq[String], path: Path, line: Option[Int], suspend: (=> Unit) => Unit): Unit =

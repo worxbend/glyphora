@@ -147,7 +147,9 @@ final class LoadTestApp(
 
   private def adjustConcurrency(delta: Int): Unit =
     whenNotRunning {
-      plan.update(current => current.copy(concurrency = LoadTestApp.clampConcurrency(current.concurrency + delta)))
+      plan.update(current =>
+        current.copy(concurrency = LoadTestApp.clampConcurrency(current.concurrency.toLong + delta))
+      )
     }
 
   /** Rewrites the request count with `scale`, e.g. `_ * 2` for the `]` key and `_ / 2` for `[`.
@@ -155,9 +157,9 @@ final class LoadTestApp(
     * Taking the arithmetic as a function rather than a `double: Boolean` flag keeps the two keys reading as what they
     * do at the call site. Render thread only, like every other key handler: it writes a `Signal`.
     */
-  private def scaleRequests(scale: Int => Int): Unit =
+  private def scaleRequests(scale: Long => Long): Unit =
     whenNotRunning {
-      plan.update(current => current.copy(requests = LoadTestApp.clampRequests(scale(current.requests))))
+      plan.update(current => current.copy(requests = LoadTestApp.clampRequests(scale(current.requests.toLong))))
     }
 
   // ---- view ----
@@ -360,9 +362,11 @@ object LoadTestApp:
   private val SummaryWidth  = 56
   private val SummaryHeight = 17
 
-  private def clampConcurrency(value: Int): Int = math.max(MinConcurrency, math.min(MaxConcurrency, value))
+  private def clampConcurrency(value: Long): Int =
+    math.max(MinConcurrency.toLong, math.min(MaxConcurrency.toLong, value)).toInt
 
-  private def clampRequests(value: Int): Int = math.max(MinRequests, math.min(MaxRequests, value))
+  private def clampRequests(value: Long): Int =
+    math.max(MinRequests.toLong, math.min(MaxRequests.toLong, value)).toInt
 
   private[loadtest] def ms(micros: Long): Double = micros / 1000.0
 

@@ -162,10 +162,13 @@ final case class MenuElement(
         state.selectNext(items)
         true
       case MouseEventKind.Down if event.button == MouseButton.Left =>
-        val row = event.position.y - (area.y + MenuBorderRows) + state.offset
-        if row >= 0 && row < items.size && items(row).selectable then
-          state.selected = Some(row)
-          onSelect(row)
+        val localRow = event.position.y - (area.y + MenuBorderRows)
+        val innerH   = area.height - 2 * MenuBorderRows
+        if localRow >= 0 && localRow < innerH then
+          val row = localRow + state.offset
+          if row >= 0 && row < items.size && items(row).selectable then
+            state.selected = Some(row)
+            onSelect(row)
         true
       case _                                                       => false
 

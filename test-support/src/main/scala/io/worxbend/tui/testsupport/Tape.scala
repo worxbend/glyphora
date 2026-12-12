@@ -176,14 +176,14 @@ object Tape:
     val castPath = directory.resolve(s"$name.cast")
     val clock    = VirtualClock()
     // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
-    val session  = Using.resource(
-      AsciicastRecorder(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8), () => clock.nanos, () => 0L)
-    ) { recorder =>
-      Pilot.using(size)(app) { pilot =>
-        val session = Session(pilot, recorder, clock, directory, waitTimeout, size)
-        session.record()
-        tape.commands.drop(leading.length).foreach(session.perform)
-        session
+    val session  = Using.resource(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8)) { writer =>
+      Using.resource(AsciicastRecorder(writer, () => clock.nanos, () => 0L)) { recorder =>
+        Pilot.using(size)(app) { pilot =>
+          val session = Session(pilot, recorder, clock, directory, waitTimeout, size)
+          session.record()
+          tape.commands.drop(leading.length).foreach(session.perform)
+          session
+        }
       }
     }
     TapeResult(castPath, session.screenshots, session.frames)

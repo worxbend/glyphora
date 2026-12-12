@@ -205,10 +205,10 @@ private[terminal] final class InputDecoder(
     * at all. `MaxWaitMillis` is where that clamp sits.
     */
   private def awaitReply[A](timeout: Duration, arrived: () => Option[A]): Option[A] =
-    val unbounded = !timeout.isFinite || timeout.toMillis >= InputDecoder.MaxWaitMillis
+    val unbounded = !timeout.isFinite || timeout.toMillis >= InputDecoder.MaxWaitMillis / 2
     val deadline  = if unbounded then Long.MaxValue else nanoTime() + timeout.toMillis * NanosPerMilli
     // `ended` stops the wait: past end of file `decodeOnce` answers without reading, so the loop would only spin
-    while arrived().isEmpty && !ended && (unbounded || nanoTime() < deadline) do
+    while arrived().isEmpty && !ended && (unbounded || deadline - nanoTime() > 0) do
       // an unbounded wait still reads in bounded steps, so the loop keeps its shape and each read has a sane timeout
       // to hand the terminal
       val remaining =
@@ -337,7 +337,7 @@ private[terminal] final class InputDecoder(
   private def resumeControlString(skip: ControlStringSkip): Option[Event] =
     var result: Option[Event] = None
     try
-      while controlString.nonEmpty && skip.consumed < MaxControlStringLength do
+      while controlString.contains(skip) && skip.consumed < MaxControlStringLength do
         if skip.afterEsc then
           val terminator = nextInSequence()
           controlString = None
@@ -363,7 +363,7 @@ private[terminal] final class InputDecoder(
           else if c < 0 then controlString = None
           else if c == Esc then skip.afterEsc = true
           else if skip.payload.length < MaxCapturedControlString then skip.payload.append(c.toChar)
-      if skip.consumed >= MaxControlStringLength then controlString = None
+      if skip.consumed >= MaxControlStringLength && controlString.contains(skip) then controlString = None
       result
     catch
       // the wake consumed no character: the skip, its terminator state and its length budget stay exactly as they are,
@@ -549,7 +549,7 @@ private[terminal] final class InputDecoder(
     */
   private def parameterFields(params: String): Seq[String] =
     if params.isEmpty then Seq.empty
-    else params.split(';').toSeq.map(field => if field.isEmpty then "1" else field)
+    else params.split(";", -1).toSeq.map(field => if field.isEmpty then "1" else field)
 
   /** Decodes a CSI key sequence, then applies the kitty event type ([[kittyEventType]]) the sequence carried.
     *

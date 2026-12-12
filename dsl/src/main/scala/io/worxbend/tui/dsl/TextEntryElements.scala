@@ -302,10 +302,12 @@ final case class AutocompleteElement(
           insertText(Character.toString(c))
           true
         case KeyCode.Down                            =>
-          state.highlighted = math.min(state.highlighted + 1, math.max(0, matches.size - 1))
+          val visible = matches
+          state.highlighted = math.min(highlightedIndex(visible) + 1, math.max(0, visible.size - 1))
           true
         case KeyCode.Up                              =>
-          state.highlighted = math.max(0, state.highlighted - 1)
+          val visible = matches
+          state.highlighted = math.max(0, highlightedIndex(visible) - 1)
           true
         case KeyCode.Enter                           =>
           val visible = matches
