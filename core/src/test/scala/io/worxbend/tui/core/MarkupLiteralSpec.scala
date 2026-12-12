@@ -134,6 +134,10 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     val tail    = errorsOf("""import io.worxbend.tui.core.markup; val s = "red"; markup"[fg=$s bold]x[/]"""")
     assert(tail.contains("end right after"), tail)
 
+  test("a closing slash followed by an interpolated key= is rejected as a style error"):
+    val message = errorsOf("""import io.worxbend.tui.core.markup; val x = 123; markup"[bold]x[/ fg=$x]"""")
+    assert(message.contains("'/' is not a style"), message)
+
   test("[[ is a literal bracket and ] outside a tag needs no escape"):
     assert(markup"[[bold] is literal" == Text.raw("[bold] is literal"))
     assert(markup"a]b" == Text.raw("a]b"))

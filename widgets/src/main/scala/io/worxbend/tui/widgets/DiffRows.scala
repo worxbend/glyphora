@@ -2,6 +2,8 @@ package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{CharWidth, Line, Span, Style}
 
+import scala.collection.mutable
+
 /** Names one run of context in a patch — the `segment`th part of hunk `hunk` of file `file` — so an expanded run stays
   * expanded while the same patch is redrawn.
   */
@@ -32,8 +34,26 @@ private[widgets] object DiffRow:
 
   /** Digits in the largest line number any hunk of `patch` reaches, so every gutter lines up. */
   def gutterWidth(patch: Patch): Int =
-    val largest = patch.hunks.map(h => math.max(h.oldStart + h.oldCount - 1, h.newStart + h.newCount - 1)).maxOption
-    largest.fold(1)(n => math.max(1, n.toString.length))
+    var largest = 0
+    var hasHunk = false
+    val files   = patch.files.iterator
+    while files.hasNext do
+      val hunks = files.next().hunks.iterator
+      while hunks.hasNext do
+        val h     = hunks.next()
+        var oldC  = 0
+        var newC  = 0
+        val lines = h.lines.iterator
+        while lines.hasNext do
+          lines.next() match
+            case DiffLine.Context(_) => oldC += 1; newC += 1
+            case DiffLine.Added(_)   => newC += 1
+            case DiffLine.Removed(_) => oldC += 1
+        val end   = math.max(h.oldStart + oldC - 1, h.newStart + newC - 1)
+        if !hasHunk || end > largest then
+          largest = end
+          hasHunk = true
+    if !hasHunk then 1 else math.max(1, largest.toString.length)
 
   /** The widest line text among `rows`, in columns — how far a [[DiffViewState]] may scroll sideways. */
   def widestText(rows: IndexedSeq[DiffRow]): Int =
@@ -55,16 +75,26 @@ private[widgets] object DiffRow:
     }
 
   def layout(patch: Patch, options: DiffViewOptions, expanded: Set[DiffFold]): IndexedSeq[DiffRow] =
-    val notice = if patch.approximate then IndexedSeq(Notice(options.approximateNotice)) else IndexedSeq.empty
-    notice ++ patch.files.toIndexedSeq.zipWithIndex.flatMap { (file, fileIndex) =>
-      val title = (file.oldPath, file.newPath) match
+    val out       = Vector.newBuilder[DiffRow]
+    if patch.approximate then out += Notice(options.approximateNotice)
+    val files     = patch.files.iterator
+    var fileIndex = 0
+    while files.hasNext do
+      val file      = files.next()
+      val title     = (file.oldPath, file.newPath) match
         case (Some(before), Some(after)) if before != after => Some(s"$before → $after")
         case (before, after)                                => after.orElse(before)
-      val lexer = options.lexer.orElse(if options.lexerFromPath then lexerFor(file) else None)
-      title.map(FileHeader(_)).toIndexedSeq ++ file.hunks.zipWithIndex.flatMap((hunk, hunkIndex) =>
-        HunkHeader(Patch.header(hunk)) +: body(hunk, options, lexer, expanded, DiffFold(fileIndex, hunkIndex, _))
-      )
-    }
+      val lexer     = options.lexer.orElse(if options.lexerFromPath then lexerFor(file) else None)
+      title.foreach(t => out += FileHeader(t))
+      val hunks     = file.hunks.iterator
+      var hunkIndex = 0
+      while hunks.hasNext do
+        val hunk = hunks.next()
+        out += HunkHeader(Patch.header(hunk))
+        out ++= body(hunk, options, lexer, expanded, DiffFold(fileIndex, hunkIndex, _))
+        hunkIndex += 1
+      fileIndex += 1
+    out.result()
 
   /** The built-in lexer the extension of `file`'s path names — its new path, or its old one for a deleted file. */
   private def lexerFor(file: FilePatch): Option[Lexer] =
@@ -233,10 +263,24 @@ private[widgets] object DiffRow:
         val (edits, exact) = MyersDiff.diffBounded(oldTokens.map(_._1), newTokens.map(_._1), 256)
         if !exact then (Set.empty, Set.empty)
         else
-          def offsets(token: (String, Int)): Range = token._2 until token._2 + token._1.length
-          val deleted  = edits.filter(_.op == MyersDiff.Op.Delete).flatMap(edit => offsets(oldTokens(edit.oldIndex)))
-          val inserted = edits.filter(_.op == MyersDiff.Op.Insert).flatMap(edit => offsets(newTokens(edit.newIndex)))
-          (deleted.toSet, inserted.toSet)
+          val deleted  = Set.newBuilder[Int]
+          val inserted = Set.newBuilder[Int]
+          val it       = edits.iterator
+          while it.hasNext do
+            val edit = it.next()
+            edit.op match
+              case MyersDiff.Op.Delete => addTokenOffsets(deleted, oldTokens(edit.oldIndex))
+              case MyersDiff.Op.Insert => addTokenOffsets(inserted, newTokens(edit.newIndex))
+              case MyersDiff.Op.Equal  => ()
+          (deleted.result(), inserted.result())
+
+  private def addTokenOffsets(builder: mutable.Builder[Int, Set[Int]], token: (String, Int)): Unit =
+    val start = token._2
+    val end   = start + token._1.length
+    var i     = start
+    while i < end do
+      builder += i
+      i += 1
 
   /** `text` as spans: the lexer's styles (or none) over `tint`, with `emphasis` laid over the characters in `marked`.
     * Neighbouring characters that end up in the same style share a span.
@@ -249,22 +293,35 @@ private[widgets] object DiffRow:
       options: DiffViewOptions,
       lexer: Option[Lexer],
   ): Line =
-    val lexed  = lexer.fold(Seq(Span.raw(text)))(_.highlightLine(text, options.syntaxTheme).spans)
-    val spans  = Vector.newBuilder[Span]
-    val run    = StringBuilder()
-    var style  = Option.empty[Style]
-    var offset = 0
-    lexed.foreach { span =>
-      span.content.foreach { char =>
-        val base    = tint.patch(span.style)
-        val current = if marked.contains(offset) then base.patch(emphasis) else base
-        if !style.contains(current) && run.nonEmpty then
-          spans += Span(run.result(), style.getOrElse(Style.Default))
-          run.clear()
-        run.append(char)
-        style = Some(current)
-        offset += 1
+    val lexed = lexer.fold(Seq(Span.raw(text)))(_.highlightLine(text, options.syntaxTheme).spans)
+    if marked.isEmpty then
+      val out = Vector.newBuilder[Span]
+      lexed.foreach { span =>
+        if span.content.nonEmpty then out += Span(span.content, tint.patch(span.style))
       }
-    }
-    if run.nonEmpty then spans += Span(run.result(), style.getOrElse(Style.Default))
-    Line(spans.result())
+      Line(out.result())
+    else
+      val spans        = Vector.newBuilder[Span]
+      val run          = StringBuilder()
+      var hasStyle     = false
+      var currentStyle = Style.Default
+      var offset       = 0
+      lexed.foreach { span =>
+        val content  = span.content
+        val base     = tint.patch(span.style)
+        val emphBase = base.patch(emphasis)
+        var i        = 0
+        val len      = content.length
+        while i < len do
+          val current = if marked.contains(offset) then emphBase else base
+          if hasStyle && current != currentStyle && run.nonEmpty then
+            spans += Span(run.result(), currentStyle)
+            run.clear()
+          run.append(content.charAt(i))
+          currentStyle = current
+          hasStyle = true
+          offset += 1
+          i += 1
+      }
+      if run.nonEmpty then spans += Span(run.result(), currentStyle)
+      Line(spans.result())

@@ -499,6 +499,28 @@ final class RunnerLifecycleSpec extends AnyFunSuite:
     val backend = HeadlessBackend(Size(10, 3))
     assertThrows[IllegalArgumentException](backend.readEvent(Duration.Zero))
 
+  test("TickSchedule clamps pollTimeout between the 1ms floor and the configured rate and fires when due"):
+    var now      = 10_000_000L
+    val schedule = TickSchedule(Some(50.millis), () => now)
+    assert(schedule.pollTimeout == 50.millis)
+    assert(!schedule.takeDue())
+
+    now += 20_000_000L
+    assert(schedule.pollTimeout == 30.millis)
+    assert(!schedule.takeDue())
+
+    now += 30_000_000L
+    assert(schedule.pollTimeout == 1.millis)
+    assert(schedule.takeDue())
+    assert(schedule.pollTimeout == 50.millis)
+
+    val subMilli = TickSchedule(Some(Duration.fromNanos(500_000L)), () => now)
+    assert(subMilli.pollTimeout == 1.millis)
+
+    val unconfigured = TickSchedule(None, () => now)
+    assert(unconfigured.pollTimeout == 100.millis)
+    assert(!unconfigured.takeDue())
+
   test("a tick that falls due in the iteration that quits is not delivered to the handler"):
     // only the repaint used to be guarded by `state.isLive`, not the dispatch itself: a tick falling due in the same
     // iteration that stopped the run reached the handler as one last Event.Tick the app could no longer answer

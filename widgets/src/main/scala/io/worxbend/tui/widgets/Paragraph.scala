@@ -110,10 +110,10 @@ final case class Paragraph(
           case Alignment.Right  => tooWideBy
         // The horizontal offset is thrown away on top of whatever the alignment already threw away, so a right-aligned
         // line scrolled by two columns shows two columns further left than the end it would otherwise keep.
-        val skipWidth  = alignSkip + math.max(0, scrollX)
+        val skipWidth  = math.min(Int.MaxValue.toLong, alignSkip.toLong + math.max(0L, scrollX.toLong)).toInt
         // What is left of the line once those columns are gone, capped at the area: the number the alignment places.
         // With no scroll offset and no over-wide line this is the plain `min(line.width, area.width)` it always was.
-        val drawnWidth = math.max(0, math.min(lineWidth - skipWidth, area.width))
+        val drawnWidth = math.max(0L, math.min(lineWidth.toLong - skipWidth.toLong, area.width.toLong)).toInt
         val startX     = placement.originAt(area.x, area.width, drawnWidth)
         // the paragraph has already placed the line itself, by choosing `startX`, so the renderer is told to draw from
         // there and not to align a second time

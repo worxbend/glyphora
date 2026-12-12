@@ -52,10 +52,12 @@ final class DropdownState private (initialOpen: Boolean, val menu: MenuState) ex
     * caller reaching into `menu` and rebuilding the popup's entries by hand is the same arithmetic with two extra
     * places to get it wrong.
     */
-  def selectNext(options: Seq[String]): Unit = menu.selectNext(items(options))
+  def selectNext(options: Seq[String]): Unit =
+    Selection.nextSelectable(menu.selected, options.size, _ => true).foreach(index => menu.selected = Some(index))
 
   /** Moves the highlight to the previous option, wrapping past the first one — the mirror of [[selectNext]]. */
-  def selectPrevious(options: Seq[String]): Unit = menu.selectPrevious(items(options))
+  def selectPrevious(options: Seq[String]): Unit =
+    Selection.previousSelectable(menu.selected, options.size, _ => true).foreach(index => menu.selected = Some(index))
 
   /** Highlights the option showing at popup row `visibleRow` — 0 is the first visible option — and answers its index
     * into the option list, or `None` when the row names no option.
@@ -70,11 +72,6 @@ final class DropdownState private (initialOpen: Boolean, val menu: MenuState) ex
       menu.selected = Some(i)
       i
     }
-
-  /** The popup's entries for `options`, rebuilt per call: the option list can change between frames, and a stored copy
-    * would go stale silently.
-    */
-  private def items(options: Seq[String]): Seq[MenuEntry] = options.map(label => MenuEntry.Item(label))
 
 object DropdownState:
 
@@ -124,7 +121,7 @@ final case class Dropdown(
   override def widthAt(height: Int): Option[Int] =
     val _      = height
     val glyph  = math.max(CharWidth.of(closedGlyph), CharWidth.of(openGlyph))
-    val widest = options.map(CharWidth.of).maxOption.getOrElse(0)
+    val widest = options.iterator.map(CharWidth.of).maxOption.getOrElse(0)
     Some(math.max(glyph + 1 + widest, widest + PopupChrome.ExtraWidth))
 
   /** Natural height: one row.
@@ -152,8 +149,7 @@ final case class Dropdown(
     */
   def renderPopup(area: Rect, buffer: Buffer, state: DropdownState): Unit =
     if !area.isEmpty && options.nonEmpty then
-      Menu(options.map(label => MenuEntry.Item(label)), style, highlightStyle, borderType = borderType)
-        .render(area, buffer, state.menu)
+      Menu.renderOptions(area, buffer, state.menu, options, style, highlightStyle, borderType)
 
   /** The always-visible row: an open/closed glyph, then the option in force.
     *
@@ -162,13 +158,16 @@ final case class Dropdown(
     */
   private def renderClosedRow(area: Rect, buffer: Buffer, state: DropdownState): Unit =
     val glyph = if state.open then openGlyph else closedGlyph
-    val label = options.lift(clampedSelection).getOrElse("")
+    val label = selectedLabel
     val row   = CharWidth.substringByWidth(s"$glyph $label", area.width)
     buffer.setString(area.x, area.y, " ".repeat(area.width), style)
     buffer.setString(area.x, area.y, row, style)
 
-  /** The chosen index pulled back inside the option list. A dropdown handed a stale index — the list shrank underneath
+  /** The chosen label pulled back inside the option list. A dropdown handed a stale index — the list shrank underneath
     * it — shows the nearest real option rather than an empty row.
     */
-  private def clampedSelection: Int =
-    if options.isEmpty then 0 else math.max(0, math.min(selected, options.size - 1))
+  private def selectedLabel: String =
+    if selected <= 0 then options.headOption.getOrElse("")
+    else
+      val count = options.size
+      if count == 0 then "" else options(math.min(selected, count - 1))

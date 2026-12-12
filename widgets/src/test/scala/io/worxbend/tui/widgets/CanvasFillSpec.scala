@@ -127,3 +127,15 @@ final class CanvasFillSpec extends AnyFunSuite:
     assert(blankPrefix > 2, s"the top row is filled too far left: '${lines(0)}'")
     assert(lines(0).drop(blankPrefix).forall(_ == '#'), s"the top row has a hole in it: '${lines(0)}'")
     (0 until 10).foreach(column => assert(lines(9).lift(column).contains('#'), s"column $column misses the baseline"))
+
+  test("filled segment with ±1e308 y coordinates and wide finite Bounds(-1e308, 1e308) fills without NaN"):
+    val steepCanvas = Canvas(unit, unit, Seq(Shape.FilledLine(0.0, -1e308, 1.0, 1e308, 0.0)), marker = "#")
+    val steepLines  = trimmedLines(rendered(steepCanvas, 5, 5))
+    assert(steepLines(4) == "#####")
+    assert(steepLines(0).endsWith("##"))
+
+    val wide       = Bounds(-1e308, 1e308)
+    val wideCanvas = Canvas(wide, wide, Seq(Shape.FilledLine(-1e308, 0.0, 1e308, 1e308, -1e308)), marker = "#")
+    val wideLines  = trimmedLines(rendered(wideCanvas, 5, 5))
+    assert(wideLines(4) == "#####")
+    assert(wideLines(0).endsWith("#"))

@@ -80,6 +80,18 @@ final class CanvasSegmentSpec extends AnyFunSuite:
     assert(buffer.get(0, 4).symbol == "*")
     assert(buffer.get(4, 0).symbol == "*")
 
+  test("wide finite Bounds(-1e308, 1e308) and ±1e308 segments render without Infinity/NaN overflow"):
+    val wide       = Bounds(-1e308, 1e308)
+    val wideCanvas = Canvas(wide, wide, Seq(Shape.SegmentShape(-1e308, -1e308, 1e308, 1e308)), marker = "*")
+    val wideBuffer = rendered(wideCanvas, 5, 5)
+    assert(wideBuffer.get(0, 4).symbol == "*")
+    assert(wideBuffer.get(2, 2).symbol == "*")
+    assert(wideBuffer.get(4, 0).symbol == "*")
+
+    val steepCanvas = Canvas(unit, unit, Seq(Shape.SegmentShape(0.0, -1e308, 1.0, 1e308)), marker = "*")
+    val steepBuffer = rendered(steepCanvas, 5, 5)
+    assert(trimmedLines(steepBuffer).exists(_.contains("*")))
+
   test("a segment with a non-finite endpoint is skipped rather than half drawn"):
     val cases = Seq(
       Shape.SegmentShape(0.0, 0.0, Double.PositiveInfinity, 1.0),

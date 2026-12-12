@@ -33,14 +33,16 @@ final case class Tabs(
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
       val cursor = RowCursor(buffer, area.y, area.x, area.right)
-      titles.zipWithIndex.foreach { (title, index) =>
+      val it     = titles.iterator
+      var index  = 0
+      while it.hasNext do
+        val title    = it.next()
         val tabStyle = if index == selected then style.patch(highlightStyle) else style
         cursor.write(paddingLeft, tabStyle)
         cursor.skip(LineRenderer.render(buffer, cursor.at, area.y, title, cursor.remaining, tabStyle))
         cursor.write(paddingRight, tabStyle)
-        val isLast   = index == titles.size - 1
-        if !isLast then cursor.write(divider, style)
-      }
+        if it.hasNext then cursor.write(divider, style)
+        index += 1
 
   /** The columns this bar needs to draw every tab in full: each title inside its padding, plus one divider between
     * neighbours. A tab bar is always one row and its width never depends on how many rows it is given, so `height` is

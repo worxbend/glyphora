@@ -19,19 +19,25 @@ private[runtime] final class TickSchedule(rate: Option[FiniteDuration], nanoTime
   /** The floor for any poll: short enough to be indistinguishable from "check now", never zero. */
   private val MinPollNanos: Long = 1_000_000L
 
+  private val MinPollTimeout: FiniteDuration = Duration.fromNanos(MinPollNanos)
+  private val rateNanos: Long                = rate match
+    case Some(configured) => configured.toNanos
+    case None             => 0L
+
   private var lastTick: Long = nanoTime()
 
   /** Answers whether a tick is owed now, consuming it when one is: the schedule is re-stamped, so one iteration of the
     * loop must ask exactly once — asking twice would swallow the second tick.
     */
   def takeDue(): Boolean =
-    rate.exists { r =>
-      val now = nanoTime()
-      if now - lastTick >= r.toNanos then
-        lastTick = now
-        true
-      else false
-    }
+    rate match
+      case None    => false
+      case Some(_) =>
+        val now = nanoTime()
+        if now - lastTick >= rateNanos then
+          lastTick = now
+          true
+        else false
 
   /** Block on input at most until the next tick is due (or a coarse default poll when there is no tick rate), so ticks
     * stay on schedule while input stays responsive.
@@ -41,7 +47,10 @@ private[runtime] final class TickSchedule(rate: Option[FiniteDuration], nanoTime
     */
   def pollTimeout: FiniteDuration =
     rate match
-      case None       => DefaultPollTimeout
-      case Some(rate) =>
-        val remainingNanos = rate.toNanos - (nanoTime() - lastTick)
-        Duration.fromNanos(math.max(MinPollNanos, math.min(remainingNanos, rate.toNanos)))
+      case None             => DefaultPollTimeout
+      case Some(configured) =>
+        val remainingNanos = rateNanos - (nanoTime() - lastTick)
+        val clampedNanos   = math.max(MinPollNanos, math.min(remainingNanos, rateNanos))
+        if clampedNanos == MinPollNanos then MinPollTimeout
+        else if clampedNanos == rateNanos then configured
+        else Duration.fromNanos(clampedNanos)

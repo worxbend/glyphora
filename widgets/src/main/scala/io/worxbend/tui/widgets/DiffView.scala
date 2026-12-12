@@ -179,14 +179,25 @@ final class DiffViewState extends Versioned:
 
   def last(): Unit = scroll.last()
 
-  private[widgets] def rowsFor(patch: Patch, options: DiffViewOptions): IndexedSeq[DiffRow] =
+  private[widgets] def layoutCacheFor(patch: Patch, options: DiffViewOptions): DiffLayoutCache =
     cache match
-      case Some(laid) if (laid.patch eq patch) && laid.options == options && laid.expanded == expanded => laid.rows
+      case Some(laid) if (laid.patch eq patch) && laid.options == options && laid.expanded == expanded => laid
       case _                                                                                           =>
         val rows = DiffRow.layout(patch, options, expanded)
-        cache = Some(DiffLayoutCache(patch, options, expanded, rows, DiffRow.widestText(rows)))
+        val laid = DiffLayoutCache(
+          patch,
+          options,
+          expanded,
+          rows,
+          DiffRow.widestText(rows),
+          DiffRow.gutterWidth(patch),
+        )
+        cache = Some(laid)
         hunkRows = DiffRow.hunkRows(rows)
-        rows
+        laid
+
+  private[widgets] def rowsFor(patch: Patch, options: DiffViewOptions): IndexedSeq[DiffRow] =
+    layoutCacheFor(patch, options).rows
 
 /** The rows a [[DiffViewState]] laid out last, with what they were laid out for and the widest line text among them. */
 private[widgets] final case class DiffLayoutCache(
@@ -195,6 +206,7 @@ private[widgets] final case class DiffLayoutCache(
     expanded: Set[DiffFold],
     rows: IndexedSeq[DiffRow],
     widestText: Int,
+    gutterWidth: Int,
 )
 
 /** A unified diff, drawn as `git diff` prints it or side by side — the review pane of a coding agent, a commit browser,
@@ -227,17 +239,20 @@ final case class DiffView(patch: Patch, options: DiffViewOptions = DiffViewOptio
     state.rowsFor(patch, options).size
 
   def render(area: Rect, buffer: Buffer, state: DiffViewState): Unit =
-    val laidOut    = state.rowsFor(patch, options)
+    val laid       = state.layoutCacheFor(patch, options)
+    val laidOut    = laid.rows
     state.clampColumn()
     state.recordFrame(laidOut.size, math.max(1, area.height))
     val nextOffset = math.max(0, math.min(state.offset, laidOut.size - 1))
     if nextOffset != state.offset then state.offset = nextOffset
     if !area.isEmpty then
       buffer.setStyle(area, options.style)
-      val gutter = DiffRow.gutterWidth(patch)
-      laidOut.slice(state.offset, state.offset + area.height).zipWithIndex.foreach { (row, index) =>
-        drawRow(buffer, area, area.y + index, row, gutter, state.column)
-      }
+      val gutter = laid.gutterWidth
+      val limit  = math.min(area.height, laidOut.size - state.offset)
+      var row    = 0
+      while row < limit do
+        drawRow(buffer, area, area.y + row, laidOut(state.offset + row), gutter, state.column)
+        row += 1
 
   private def drawRow(buffer: Buffer, area: Rect, y: Int, row: DiffRow, gutter: Int, column: Int): Unit =
     def full(line: Line): Unit =
@@ -269,16 +284,48 @@ final case class DiffView(patch: Patch, options: DiffViewOptions = DiffViewOptio
         right.foreach(side => drawNumbered(buffer, rightX, y, rightWidth, side, gutter, column))
 
   private def drawNumbered(buffer: Buffer, x: Int, y: Int, width: Int, side: DiffSide, gutter: Int, column: Int): Unit =
-    val textAt = drawGutter(buffer, x, y, width, Seq(side.number), gutter)
+    val textAt = drawGutterOne(buffer, x, y, width, side.number, gutter)
     drawSide(buffer, textAt, y, x + width - textAt, side, column)
+
+  private def drawGutterOne(buffer: Buffer, x: Int, y: Int, width: Int, number: Option[Int], gutter: Int): Int =
+    if !options.lineNumbers || width <= 0 then x
+    else
+      val sb = StringBuilder(gutter + 1)
+      appendPaddedNumber(sb, number, gutter)
+      sb.append(' ')
+      renderGutterText(buffer, x, y, width, sb.result())
 
   /** Writes the right-aligned line numbers (`None` is a blank column) and returns the column the marker starts at. */
   private def drawGutter(buffer: Buffer, x: Int, y: Int, width: Int, numbers: Seq[Option[Int]], gutter: Int): Int =
     if !options.lineNumbers || width <= 0 then x
     else
-      val text    = numbers.map(number => padLeft(number.fold("")(_.toString), gutter)).mkString("", " ", " ")
-      val written = LineRenderer.render(buffer, x, y, Line.styled(text, options.lineNumberStyle), width, options.style)
-      x + written
+      val sb = StringBuilder(math.max(1, numbers.size * (gutter + 1)))
+      if numbers.isEmpty then sb.append(' ')
+      else
+        val it = numbers.iterator
+        while it.hasNext do
+          appendPaddedNumber(sb, it.next(), gutter)
+          sb.append(' ')
+      renderGutterText(buffer, x, y, width, sb.result())
+
+  private def appendPaddedNumber(sb: StringBuilder, number: Option[Int], gutter: Int): Unit =
+    number match
+      case Some(n) =>
+        val digits = n.toString
+        var pad    = math.max(0, gutter - digits.length)
+        while pad > 0 do
+          sb.append(' ')
+          pad -= 1
+        sb.append(digits)
+      case None    =>
+        var pad = gutter
+        while pad > 0 do
+          sb.append(' ')
+          pad -= 1
+
+  private def renderGutterText(buffer: Buffer, x: Int, y: Int, width: Int, text: String): Int =
+    val written = LineRenderer.render(buffer, x, y, Line.styled(text, options.lineNumberStyle), width, options.style)
+    x + written
 
   /** The marker, then the text scrolled `column` columns to the left; the marker never scrolls. */
   private def drawSide(buffer: Buffer, x: Int, y: Int, width: Int, side: DiffSide, column: Int): Unit =
@@ -300,5 +347,3 @@ final case class DiffView(patch: Patch, options: DiffViewOptions = DiffViewOptio
           Alignment.Left,
           column,
         )
-
-  private def padLeft(text: String, width: Int): String = " " * math.max(0, width - CharWidth.of(text)) + text

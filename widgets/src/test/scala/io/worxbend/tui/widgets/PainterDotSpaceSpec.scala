@@ -131,3 +131,15 @@ final class PainterDotSpaceSpec extends AnyFunSuite:
     assert(painter.dotSize == (0, 0))
     assert(painter.getPoint(0.5, 0.5).isEmpty)
     painter.paintDot(0, 0, Style.Default)
+
+  test("getPoint and dotsPerWorldUnit stay finite on wide finite Bounds(-1e308, 1e308)"):
+    val wide           = Bounds(-1e308, 1e308)
+    val painter        = Painter(Rect(0, 0, 5, 5), wide, wide, CanvasResolution.Cell, "•")
+    assert(painter.getPoint(-1e308, 1e308) == Some((0, 0)))
+    assert(painter.getPoint(1e308, 1e308) == Some((4, 0)))
+    assert(painter.getPoint(-1e308, -1e308) == Some((0, 4)))
+    assert(painter.getPoint(1e308, -1e308) == Some((4, 4)))
+    assert(painter.getPoint(0.0, 0.0) == Some((2, 2)))
+    val (across, down) = painter.dotsPerWorldUnit
+    assert(across.isFinite && across > 0.0)
+    assert(down.isFinite && down > 0.0)

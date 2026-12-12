@@ -95,7 +95,7 @@ final case class TagInput(
 
   /** Where the caret sits when the field is drawn into `area`; `None` when it would fall outside. */
   def caretAt(area: Rect, state: TagInputState): Option[Position] =
-    inputArea(area, state).flatMap(rect => TextInput().caretAt(rect, state.input))
+    inputArea(area, state).flatMap(rect => field(state).input.caretAt(rect, state.input))
 
   def render(area: Rect, buffer: Buffer, state: TagInputState): Unit =
     if !area.isEmpty then flow(state).render(area, buffer)
@@ -132,7 +132,7 @@ object TagInput:
   private[widgets] final case class Field(input: TextInput, state: TagInputState, suggestionStyle: Style)
       extends Widget
       with Measured:
-    private def ghost: String                      =
+    private lazy val ghost: String                 =
       state.suggestion
         .map(completion => CharWidth.dropByWidth(completion, CharWidth.of(state.input.value)))
         .getOrElse("")

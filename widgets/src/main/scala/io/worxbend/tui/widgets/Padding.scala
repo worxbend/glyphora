@@ -10,10 +10,12 @@ package io.worxbend.tui.widgets
 final case class Padding(left: Int, right: Int, top: Int, bottom: Int):
 
   /** The columns this padding removes from a content area. */
-  def horizontalCells: Int = math.max(0, left) + math.max(0, right)
+  def horizontalCells: Int =
+    math.min(Int.MaxValue.toLong, math.max(0L, left.toLong) + math.max(0L, right.toLong)).toInt
 
   /** The rows this padding removes from a content area. */
-  def verticalCells: Int = math.max(0, top) + math.max(0, bottom)
+  def verticalCells: Int =
+    math.min(Int.MaxValue.toLong, math.max(0L, top.toLong) + math.max(0L, bottom.toLong)).toInt
 
 object Padding:
 
@@ -56,4 +58,6 @@ object Padding:
     * Example: `Padding.proportional(1)` is one blank row above and below the content and two blank columns either side
     * — on a typical font that reads as an even one-character margin all the way round.
     */
-  def proportional(n: Int): Padding = symmetric(2 * n, n)
+  def proportional(n: Int): Padding =
+    val horiz = math.max(Int.MinValue.toLong, math.min(Int.MaxValue.toLong, 2L * n.toLong)).toInt
+    symmetric(horiz, n)

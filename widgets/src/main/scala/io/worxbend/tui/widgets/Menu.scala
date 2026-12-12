@@ -123,50 +123,117 @@ final case class Menu(
   def render(area: Rect, buffer: Buffer, state: MenuState): Unit =
     if !area.isEmpty then
       state.normalize(items)
-      val block     = Block(borderType = borderType, borderStyle = style)
-      block.render(area, buffer)
-      val inner     = block.inner(area)
       val itemCount = items.size
-      if !inner.isEmpty && itemCount > 0 then
-        val visible = math.min(inner.height, itemCount)
-        state.offset = ScrollWindow.offsetFor(state.offset, state.selected, itemCount, inner.height)
-        val iter    = items.iterator.drop(state.offset).take(visible)
-        var row     = 0
+      Menu.renderFrame(area, buffer, state, itemCount, style, borderType) { (inner, offset, visible) =>
+        val iter = items.iterator.drop(offset).take(visible)
+        var row  = 0
         while iter.hasNext do
-          renderItem(buffer, inner, row, state.offset + row, iter.next(), state.selected)
+          iter.next() match
+            case MenuEntry.Separator                      =>
+              Menu.renderSeparator(buffer, inner, row, style)
+            case MenuEntry.Item(label, shortcut, enabled) =>
+              Menu.renderRow(
+                buffer,
+                inner,
+                row,
+                offset + row,
+                label,
+                shortcut,
+                enabled,
+                state.selected,
+                style,
+                highlightStyle,
+                disabledStyle,
+              )
           row += 1
+      }
 
-  private def renderItem(
+object Menu:
+
+  private[widgets] def renderOptions(
+      area: Rect,
+      buffer: Buffer,
+      state: MenuState,
+      options: Seq[String],
+      style: Style,
+      highlightStyle: Style,
+      borderType: BorderType,
+  ): Unit =
+    if !area.isEmpty then
+      val itemCount = options.size
+      if !state.selected.exists(i => i >= 0 && i < itemCount) then
+        state.selected = if itemCount > 0 then Some(0) else None
+      renderFrame(area, buffer, state, itemCount, style, borderType) { (inner, offset, visible) =>
+        val iter = options.iterator.drop(offset).take(visible)
+        var row  = 0
+        while iter.hasNext do
+          renderRow(
+            buffer,
+            inner,
+            row,
+            offset + row,
+            iter.next(),
+            shortcut = None,
+            enabled = true,
+            state.selected,
+            style,
+            highlightStyle,
+            Style.Default,
+          )
+          row += 1
+      }
+
+  private def renderFrame(
+      area: Rect,
+      buffer: Buffer,
+      state: MenuState,
+      itemCount: Int,
+      style: Style,
+      borderType: BorderType,
+  )(drawVisible: (Rect, Int, Int) => Unit): Unit =
+    val block = Block(borderType = borderType, borderStyle = style)
+    block.render(area, buffer)
+    val inner = block.inner(area)
+    if !inner.isEmpty && itemCount > 0 then
+      val visible = math.min(inner.height, itemCount)
+      state.offset = ScrollWindow.offsetFor(state.offset, state.selected, itemCount, inner.height)
+      drawVisible(inner, state.offset, visible)
+
+  private def renderSeparator(buffer: Buffer, inner: Rect, row: Int, style: Style): Unit =
+    val rule = "─".repeat(math.max(0, inner.width))
+    buffer.setString(inner.x, inner.y + row, rule, style)
+
+  private def renderRow(
       buffer: Buffer,
       inner: Rect,
       row: Int,
       index: Int,
-      entry: MenuEntry,
+      label: String,
+      shortcut: Option[String],
+      enabled: Boolean,
       selected: Option[Int],
+      style: Style,
+      highlightStyle: Style,
+      disabledStyle: Style,
   ): Unit =
-    val y = inner.y + row
-    entry match
-      case MenuEntry.Separator                      =>
-        val rule = "─".repeat(math.max(0, inner.width))
-        buffer.setString(inner.x, y, rule, style)
-      case MenuEntry.Item(label, shortcut, enabled) =>
-        val rowStyle =
-          if selected.contains(index) then style.patch(highlightStyle)
-          else if !enabled then style.patch(disabledStyle)
-          else style
-        // paint the full row so the highlight spans the popup width
-        buffer.setString(inner.x, y, " ".repeat(inner.width), rowStyle)
-        shortcut match
-          case Some(hint) =>
-            val padded = hint + " "
-            val hintW  = CharWidth.of(padded)
-            // the hint shares the row: it claims its own columns plus a two-column gap, and the label is fitted to
-            // what remains rather than written full-width and overwritten at the tail. A hint that would leave the
-            // label no column at all is dropped instead — a shortcut nobody can read is worth less than the label.
-            if hintW + 2 < inner.width then
-              val fitted = CharWidth.substringByWidth(" " + label, inner.width - hintW - 2)
-              buffer.setString(inner.x, y, fitted, rowStyle)
-              buffer.setString(inner.right - hintW, y, padded, rowStyle)
-            else buffer.setString(inner.x, y, CharWidth.substringByWidth(" " + label, inner.width), rowStyle)
-          case None       =>
-            buffer.setString(inner.x, y, CharWidth.substringByWidth(" " + label, inner.width), rowStyle)
+    val y        = inner.y + row
+    val rowStyle =
+      if selected.contains(index) then style.patch(highlightStyle)
+      else if !enabled then style.patch(disabledStyle)
+      else style
+    // paint the full row so the highlight spans the popup width
+    buffer.setString(inner.x, y, " ".repeat(inner.width), rowStyle)
+    shortcut match
+      case Some(hint) =>
+        val padded = hint + " "
+        val hintW  = CharWidth.of(padded)
+        // the hint shares the row: it claims its own columns plus a two-column gap, and the label is fitted to
+        // what remains rather than written full-width and overwritten at the tail. A hint that would leave the
+        // label no column at all is dropped instead — a shortcut nobody can read is worth less than the label.
+        if hintW + 2 < inner.width then
+          val fitted = CharWidth.substringByWidth(" " + label, inner.width - hintW - 2)
+          buffer.setString(inner.x, y, fitted, rowStyle)
+          buffer.setString(inner.right - hintW, y, padded, rowStyle)
+        else buffer.setString(inner.x, y, CharWidth.substringByWidth(" " + label, inner.width), rowStyle)
+      case None       =>
+        buffer.setString(inner.x, y, CharWidth.substringByWidth(" " + label, inner.width), rowStyle)

@@ -6,6 +6,7 @@ import org.jline.terminal.impl.{AbstractUnixSysTerminal, PosixSysTerminal}
 import org.jline.utils.{NonBlocking, NonBlockingInputStream, NonBlockingReader}
 
 import java.io.{FileDescriptor, FileInputStream, InterruptedIOException}
+import scala.annotation.tailrec
 
 /** A synchronous reader cannot steal a subprocess's first key after its caller has stopped polling.
   *
@@ -17,6 +18,10 @@ import java.io.{FileDescriptor, FileInputStream, InterruptedIOException}
   * Other implementations retain their reader and use Terminal.pause(true) where supported during handover.
   */
 private[terminal] object TerminalInput:
+  private val PollSliceMillis: Long = 5L
+  private val NanosPerMilli: Long   = 1_000_000L
+  private val StdinFd: Int          = 0
+
   // Never close this shared descriptor; one wrapper for the process, not one retained FileDescriptor parent per run.
   private lazy val stdin = FileInputStream(FileDescriptor.in)
 
@@ -40,23 +45,21 @@ private[terminal] object TerminalInput:
       next
 
     private def poll(timeout: Long): Int =
-      val started   = System.nanoTime()
-      var remaining = timeout
-      var result    = NonBlockingInputStream.READ_EXPIRED
-      var waiting   = true
-      while waiting do
+      val started = System.nanoTime()
+
+      @tailrec
+      def loop(remaining: Long): Int =
         if Thread.interrupted() then throw InterruptedIOException()
-        if stdin.available() > 0 then
-          result = stdin.read()
-          waiting = false
-        else if CLibrary.isatty(0) == 0 then
-          result = NonBlockingInputStream.EOF
-          waiting = false
+        if stdin.available() > 0 then stdin.read()
+        else if CLibrary.isatty(StdinFd) == 0 then NonBlockingInputStream.EOF
         else
-          val slice = if timeout <= 0 then 5L else math.min(5L, math.max(1L, remaining))
+          val slice = if timeout <= 0 then PollSliceMillis else math.min(PollSliceMillis, math.max(1L, remaining))
           try Thread.sleep(slice)
           catch case _: InterruptedException => throw InterruptedIOException()
           if timeout > 0 then
-            remaining = timeout - (System.nanoTime() - started) / 1000000L
-            waiting = remaining > 0
-      result
+            val nextRemaining = timeout - (System.nanoTime() - started) / NanosPerMilli
+            if nextRemaining > 0 then loop(nextRemaining)
+            else NonBlockingInputStream.READ_EXPIRED
+          else loop(remaining)
+
+      loop(timeout)

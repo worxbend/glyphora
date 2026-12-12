@@ -48,12 +48,27 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
   /** How many lines have been wrapped from scratch — an instrumentation hook for the cache above. */
   private[widgets] var wrapComputations: Long = 0L
 
-  /** The wrap spans of line `index` at `width`, from the cache when the line is unchanged. */
-  private[widgets] def spansOf(index: Int, width: Int): Vector[(Int, Int)] =
+  private def ensureWrapWidth(width: Int): Unit =
     if width != wrapCacheWidth then
       wrapCache = java.util.IdentityHashMap()
       wrapCacheWidth = width
       rowIndex = None
+
+  /** Keeps only the entries of lines still in the document, so replaced line vectors do not pile up. */
+  private def pruneByLiveLines[V <: AnyRef](
+      cache: java.util.IdentityHashMap[Vector[String], V]
+  ): java.util.IdentityHashMap[Vector[String], V] =
+    val kept = java.util.IdentityHashMap[Vector[String], V]()
+    clusterLines.foreach { line =>
+      val entry = cache.get(line)
+      if entry != null then // scalafix:ok DisableSyntax; Java identity map
+        val _ = kept.put(line, entry)
+    }
+    kept
+
+  /** The wrap spans of line `index` at `width`, from the cache when the line is unchanged. */
+  private[widgets] def spansOf(index: Int, width: Int): Vector[(Int, Int)] =
+    ensureWrapWidth(width)
     val line   = clusterLines(index)
     val cached = wrapCache.get(line)
     if cached != null then cached // scalafix:ok DisableSyntax; `IdentityHashMap.get` answers null for a missing key
@@ -69,20 +84,14 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
     * touched lines in logarithmic time. Looking up a visible row never constructs the invisible rows.
     */
   private[widgets] def rowsAt(width: Int): WrappedLineIndex =
-    if width != wrapCacheWidth then
-      wrapCache = java.util.IdentityHashMap()
-      wrapCacheWidth = width
-      rowIndex = None
-    if rowIndex.isEmpty then
-      rowIndex = Some(WrappedLineIndex(Array.tabulate(lineCount)(line => spansOf(line, width).size)))
-    if wrapCache.size > 2 * lineCount then
-      val kept = java.util.IdentityHashMap[Vector[String], Vector[(Int, Int)]]()
-      clusterLines.foreach { line =>
-        val spans = wrapCache.get(line)
-        if spans != null then kept.put(line, spans) // scalafix:ok DisableSyntax; Java identity map
-      }
-      wrapCache = kept
-    rowIndex.get
+    ensureWrapWidth(width)
+    val index = rowIndex.getOrElse {
+      val built = WrappedLineIndex(Array.tabulate(lineCount)(line => spansOf(line, width).size))
+      rowIndex = Some(built)
+      built
+    }
+    if wrapCache.size > 2 * lineCount then wrapCache = pruneByLiveLines(wrapCache)
+    index
 
   override protected def textChanged(fromLine: Int, removedLines: Int, insertedLines: Int): Unit =
     if removedLines != insertedLines then rowIndex = None
@@ -208,18 +217,9 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
     else
       tokenComputations += 1
       val styles = compute(start)
-      if tokenCache.size > 2 * lineCount then pruneTokenCache()
+      if tokenCache.size > 2 * lineCount then tokenCache = pruneByLiveLines(tokenCache)
       val _      = tokenCache.put(clusters, TextAreaState.TokenStyles(lexer, syntax, start, styles))
       styles
-
-  /** Keeps only the entries of lines still in the document, so replaced line vectors do not pile up. */
-  private def pruneTokenCache(): Unit =
-    val kept = java.util.IdentityHashMap[Vector[String], TextAreaState.TokenStyles]()
-    clusterLines.foreach { line =>
-      val styles = tokenCache.get(line)
-      if styles != null then kept.put(line, styles) // scalafix:ok DisableSyntax; Java identity map
-    }
-    tokenCache = kept
 
   // --- incremental search ----------------------------------------------------------------------------------------
 

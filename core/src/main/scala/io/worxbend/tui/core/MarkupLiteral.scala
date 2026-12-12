@@ -70,23 +70,27 @@ object MarkupLiteral:
   // The grammar. Pure functions over the literal parts, so the whole of what the interpolator accepts is in one place.
   // ---------------------------------------------------------------------------------------------------------------
 
+  /** A tag-value hole, whose `$value` stands in for a `fg=`, `bg=` or `link=` attribute's value. */
+  private enum TagHole:
+    case Fg(index: Int)
+    case Bg(index: Int)
+    case Link(index: Int)
+
   /** One word of a tag, resolved. A hole is a `$value` standing in for the word's value. */
   private enum Attribute:
     case Literal(style: Style)
-    case FgHole(index: Int)
-    case BgHole(index: Int)
-    case LinkHole(index: Int)
+    case Hole(hole: TagHole)
 
   /** One styled piece of one row of the result. */
   private enum Piece:
     case Literal(content: String, steps: List[Attribute])
     case Hole(index: Int, steps: List[Attribute])
 
-  /** The `[name=` keys whose value may be a hole, with the attribute that carries it. */
-  private val HoleKeys: ListMap[String, Int => Attribute] = ListMap(
-    "link" -> Attribute.LinkHole.apply,
-    "fg"   -> Attribute.FgHole.apply,
-    "bg"   -> Attribute.BgHole.apply,
+  /** The `[name=` keys whose value may be a hole, with the hole constructor that carries it. */
+  private val HoleKeys: ListMap[String, Int => TagHole] = ListMap(
+    "link" -> TagHole.Link.apply,
+    "fg"   -> TagHole.Fg.apply,
+    "bg"   -> TagHole.Bg.apply,
   )
 
   /** The [[HoleKeys]] written as `link=, fg= or bg=`, joined by `conjunction`, so the messages follow the map. */
@@ -101,7 +105,7 @@ object MarkupLiteral:
       "fg=<colour>, bg=<colour>, link=<url>, or [/] (or [/name]) to close the innermost tag"
 
   /** One parsed template: its rows of pieces plus every tag-value hole in order (including empty tags). */
-  private final case class Parsed(lines: Seq[Seq[Piece]], tagHoles: Vector[Attribute])
+  private final case class Parsed(lines: Seq[Seq[Piece]], tagHoles: Vector[TagHole])
 
   /** Parses the literal `parts` of a template with `holeCount` interpolated values between them into rows of pieces.
     * `Left` carries the first problem found, worded for a compile error.
@@ -116,7 +120,7 @@ object MarkupLiteral:
     private val lines    = ArrayBuffer(ArrayBuffer.empty[Piece])
     private val stack    = ArrayBuffer.empty[List[Attribute]] // open tags, outermost first
     private val written  = ArrayBuffer.empty[String]          // each open tag's words as written, in step with `stack`
-    private val tagHoles = ArrayBuffer.empty[Attribute]
+    private val tagHoles = ArrayBuffer.empty[TagHole]
     private val run      = StringBuilder()
     private var pending = Option.empty[String] // a tag left open at a part boundary, awaiting its hole and `]`
     private var error   = Option.empty[String]
@@ -183,16 +187,15 @@ object MarkupLiteral:
     /** The tag opened by the `[` at `at`: closed within this part, or left open for the hole after it. */
     private def readTag(index: Int, text: String, at: Int): Either[String, Int] =
       val close = text.indexOf(']', at + 1)
-      if close >= 0 then
-        val body = text.slice(at + 1, close)
-        openTag(body, None, body).map(_ => close + 1)
+      if close >= 0 then handleLiteralTag(text.slice(at + 1, close)).map(_ => close + 1)
       else
         // the hole is consumed by the tag, not rendered as text
         openHoleTag(text.drop(at + 1), index).map(_ => text.length)
 
     /** A tag `body` that runs into hole `index`, which must stand as the whole value of its last `key=` word. */
     private def openHoleTag(body: String, index: Int): Either[String, Unit] =
-      val key = tagWords(body).lastOption.filter(_.endsWith("="))
+      val words = tagWords(body)
+      val key   = words.lastOption.filter(_.endsWith("="))
       if index >= holeCount || index == parts.length - 1 then Left(s"the tag [$body is never closed with ]")
       else
         key match
@@ -210,8 +213,7 @@ object MarkupLiteral:
                     "a value is text, not markup"
                 )
               case Some(hole) =>
-                val words = tagWords(body).dropRight(1)
-                openTag(words.mkString(" "), Some(hole(index)), body).map(_ => pending = Some(body))
+                pushOpenTag(words.dropRight(1), Some(hole(index)), body).map(_ => pending = Some(body))
 
     private def steps: List[Attribute] = stack.toList.flatten
 
@@ -225,20 +227,26 @@ object MarkupLiteral:
       stack.remove(stack.length - 1)
       written.remove(written.length - 1)
 
-    private def openTag(body: String, trailingHole: Option[Attribute], asWritten: String): Either[String, Unit] =
+    private def handleLiteralTag(body: String): Either[String, Unit] =
       val words = tagWords(body)
       if words == List("/") then
         if stack.isEmpty then Left("[/] closes nothing: there is no open tag before it")
         else Right(closeTag())
-      else if words.headOption.exists(_.startsWith("/")) && trailingHole.isEmpty then closeNamedTag(body)
-      else if words.isEmpty && trailingHole.isEmpty then Left("an empty tag [] is not a style; did you mean [[?")
-      else
-        attributes(words).map { resolved =>
-          flushRun()
-          trailingHole.foreach(tagHoles += _)
-          stack += resolved ++ trailingHole.toList
-          written += normalizedTag(asWritten)
-        }
+      else if words.headOption.exists(_.startsWith("/")) then closeNamedTag(body)
+      else if words.isEmpty then Left("an empty tag [] is not a style; did you mean [[?")
+      else pushOpenTag(words, None, body)
+
+    private def pushOpenTag(
+        words: List[String],
+        trailingHole: Option[TagHole],
+        asWritten: String,
+    ): Either[String, Unit] =
+      attributes(words).map { resolved =>
+        flushRun()
+        trailingHole.foreach(tagHoles += _)
+        stack += resolved ++ trailingHole.map(Attribute.Hole.apply).toList
+        written += normalizedTag(asWritten)
+      }
 
     /** A `[/name]` close, checked against the innermost open tag. */
     private def closeNamedTag(body: String): Either[String, Unit] =
@@ -371,31 +379,27 @@ object MarkupLiteral:
     * their expression a single time.
     */
   private def bindTagHoles(
-      remaining: List[Attribute],
+      remaining: List[TagHole],
       holes: Seq[Expr[Any]],
       bound: Map[Int, BoundHole],
   )(body: Map[Int, BoundHole] => Expr[Text])(using Quotes): Expr[Text] =
+    def bindColor(index: Int, key: String, tail: List[TagHole]): Expr[Text] =
+      val color = colorArgument(holes(index), key)
+      '{
+        val value = $color
+        ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.ColorHole('value)))(body) }
+      }
+
     remaining match
-      case Nil                               => body(bound)
-      case Attribute.FgHole(index) :: tail   =>
-        val color = colorArgument(holes(index), "fg")
-        '{
-          val value = $color
-          ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.ColorHole('value)))(body) }
-        }
-      case Attribute.BgHole(index) :: tail   =>
-        val color = colorArgument(holes(index), "bg")
-        '{
-          val value = $color
-          ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.ColorHole('value)))(body) }
-        }
-      case Attribute.LinkHole(index) :: tail =>
+      case Nil                         => body(bound)
+      case TagHole.Fg(index) :: tail   => bindColor(index, "fg", tail)
+      case TagHole.Bg(index) :: tail   => bindColor(index, "bg", tail)
+      case TagHole.Link(index) :: tail =>
         val url = linkArgument(holes(index))
         '{
           val value = $url
           ${ bindTagHoles(tail, holes, bound.updated(index, BoundHole.LinkHole('value)))(body) }
         }
-      case Attribute.Literal(_) :: tail      => bindTagHoles(tail, holes, bound)(body)
 
   /** Runtime implementation detail of expanded markup: split interpolated newlines without interpreting tags. Pure,
     * with no shared state; public because expansions can live in any caller package. Answers `text` itself when no span
@@ -434,18 +438,18 @@ object MarkupLiteral:
         case Some(expr)                            => '{ $expr.patch(${ encodeLiteral(folded) }) }
 
     steps.foreach:
-      case Attribute.Literal(style)  => literal = literal.patch(style)
-      case Attribute.FgHole(index)   =>
+      case Attribute.Literal(style)        => literal = literal.patch(style)
+      case Attribute.Hole(TagHole.Fg(i))   =>
         val base                       = flush()
-        val BoundHole.ColorHole(color) = bound(index): @unchecked
+        val BoundHole.ColorHole(color) = bound(i): @unchecked
         emitted = Some('{ $base.withFg($color) })
-      case Attribute.BgHole(index)   =>
+      case Attribute.Hole(TagHole.Bg(i))   =>
         val base                       = flush()
-        val BoundHole.ColorHole(color) = bound(index): @unchecked
+        val BoundHole.ColorHole(color) = bound(i): @unchecked
         emitted = Some('{ $base.withBg($color) })
-      case Attribute.LinkHole(index) =>
+      case Attribute.Hole(TagHole.Link(i)) =>
         val base                    = flush()
-        val BoundHole.LinkHole(url) = bound(index): @unchecked
+        val BoundHole.LinkHole(url) = bound(i): @unchecked
         emitted = Some('{ $base.withLink($url) })
     flush()
 
@@ -491,28 +495,29 @@ object MarkupLiteral:
       case Some(c) => '{ Some(${ encodeColor(c) }) }
       case None    => '{ None }
 
-  /** `Modifiers` is an opaque `Int`, so the held flags are ORed back together out of the public constants. A flag
-    * missing from the table aborts the expansion instead of silently encoding as unset.
+  /** `Modifiers` is an opaque `Int`, so the held flags are ORed back together out of the public constants in
+    * [[modifierExprs]]. A flag missing from the table aborts the expansion instead of silently encoding as unset.
     */
   private def encodeModifiers(modifiers: Modifiers)(using q: Quotes): Expr[Modifiers] =
-    import q.reflect.report
-    val flags: List[(Modifiers, Expr[Modifiers])] = List(
-      Modifiers.Bold       -> '{ Modifiers.Bold },
-      Modifiers.Dim        -> '{ Modifiers.Dim },
-      Modifiers.Italic     -> '{ Modifiers.Italic },
-      Modifiers.Underline  -> '{ Modifiers.Underline },
-      Modifiers.Blink      -> '{ Modifiers.Blink },
-      Modifiers.RapidBlink -> '{ Modifiers.RapidBlink },
-      Modifiers.Reverse    -> '{ Modifiers.Reverse },
-      Modifiers.Hidden     -> '{ Modifiers.Hidden },
-      Modifiers.CrossedOut -> '{ Modifiers.CrossedOut },
-    )
-    val unencodable                               = modifiers.without(flags.foldLeft(Modifiers.None)(_ | _._1))
-    if !unencodable.isEmpty then report.errorAndAbort(s"markup cannot encode modifiers ${unencodable.show}")
-    flags.filter((flag, _) => modifiers.hasAny(flag)).foldLeft('{ Modifiers.None }) { (acc, entry) =>
-      val one = entry._2
-      '{ $acc | $one }
-    }
+    val table       = modifierExprs
+    val unencodable = table.foldLeft(modifiers) { case (remaining, (flag, _)) => remaining.without(flag) }
+    if !unencodable.isEmpty then q.reflect.report.errorAndAbort(s"markup cannot encode modifiers ${unencodable.show}")
+    table
+      .collect { case (flag, expr) if modifiers.hasAny(flag) => expr }
+      .foldLeft('{ Modifiers.None }) { (acc, one) => '{ $acc | $one } }
+
+  /** Each modifier flag paired with the code that names it. */
+  private def modifierExprs(using Quotes): Seq[(Modifiers, Expr[Modifiers])] = Seq(
+    Modifiers.Bold       -> '{ Modifiers.Bold },
+    Modifiers.Dim        -> '{ Modifiers.Dim },
+    Modifiers.Italic     -> '{ Modifiers.Italic },
+    Modifiers.Underline  -> '{ Modifiers.Underline },
+    Modifiers.Blink      -> '{ Modifiers.Blink },
+    Modifiers.RapidBlink -> '{ Modifiers.RapidBlink },
+    Modifiers.Reverse    -> '{ Modifiers.Reverse },
+    Modifiers.Hidden     -> '{ Modifiers.Hidden },
+    Modifiers.CrossedOut -> '{ Modifiers.CrossedOut },
+  )
 
   /** One arm per [[Color]] case, so a colour added later fails this file at compile time. */
   private def encodeColor(color: Color)(using Quotes): Expr[Color] =

@@ -237,14 +237,15 @@ final class TerminalRunner(
       case CaptureStdio.PrintAbove    =>
         // one batch for both streams, so stdout and stderr lines keep their relative order in the scrollback; the
         // fallback is the *original* stream: writing to the capturing one from inside its own sink would loop
-        lazy val capture: StdioCapture  =
-          StdioCapture(line => batch.offer(line), line => batch.offer(line, stderr = true))
-        lazy val batch: PrintAboveBatch =
+        val priorOut = System.out
+        val priorErr = System.err
+        val batch    =
           PrintAboveBatch(
             loop,
             lines => { val _ = backend.printAbove(lines) },
-            (line, stderr) => (if stderr then capture.priorErr else capture.priorOut).println(line),
+            (line, stderr) => (if stderr then priorErr else priorOut).println(line),
           )
+        val capture  = StdioCapture(line => batch.offer(line), line => batch.offer(line, stderr = true))
         capture.install()
         Some(InstalledCapture(capture, Some(batch)))
       case CaptureStdio.Console(ring) =>

@@ -55,9 +55,21 @@ private[runtime] trait SubscriberRegistry extends Subscribable:
     * recomputes during the cascade rewrites its own edges — and mutating the set under its own iterator would throw.
     */
   protected def notifySubscribers(): Unit =
-    subscribers.toSeq.foreach(_.markStale())
+    forEachSnapshot(_.markStale())
 
   /** Drops every subscriber. Notify first when the dependents still need to know they were detached. */
   protected def clearSubscribers(): Unit =
     ownership.check()
-    subscribers.toSeq.foreach(unsubscribe)
+    forEachSnapshot(unsubscribe)
+
+  private inline def forEachSnapshot(inline action: Subscriber => Unit): Unit =
+    val size = subscribers.size
+    if size == 1 then action(subscribers.head)
+    else if size > 1 then
+      val snapshot = new Array[Subscriber](size)
+      val copied   = subscribers.copyToArray(snapshot)
+      var index    = 0
+      while index < copied do
+        val subscriber = snapshot(index)
+        action(subscriber)
+        index += 1

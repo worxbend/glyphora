@@ -75,9 +75,23 @@ final class Painter private[widgets] (
   def dotsPerWorldUnit: (Double, Double) =
     // per axis, so the guards are per axis too: hasExtent would wrongly zero both when only one is degenerate
     val (columns, rows) = dotSize
-    val across          = if xMax > xMin && columns > 1 then (columns - 1) / (xMax - xMin) else 0.0
-    val down            = if yMax > yMin && rows > 1 then (rows - 1) / (yMax - yMin) else 0.0
-    (across, down)
+    (axisDotsPerUnit(xMin, xMax, columns), axisDotsPerUnit(yMin, yMax, rows))
+
+  private def axisDotsPerUnit(min: Double, max: Double, dots: Int): Double =
+    if max > min && dots > 1 then
+      val span = max - min
+      if span.isFinite then (dots - 1) / span else 0.5 * (dots - 1) / (max * 0.5 - min * 0.5)
+    else 0.0
+
+  private def spanFraction(numA: Double, numB: Double, min: Double, max: Double): Double =
+    val span = max - min
+    if span.isFinite then (numA - numB) / span
+    else (numA * 0.5 - numB * 0.5) / (max * 0.5 - min * 0.5)
+
+  private def interpolate(a: Double, b: Double, t: Double): Double =
+    val delta = b - a
+    if delta.isFinite then a + delta * t
+    else a * (1.0 - t) + b * t
 
   /** The dot `(column, row)` a world point falls in, or `None` when there is no such dot.
     *
@@ -92,8 +106,8 @@ final class Painter private[widgets] (
   def getPoint(x: Double, y: Double): Option[(Int, Int)] =
     val insideWorld = x.isFinite && y.isFinite && x >= xMin && x <= xMax && y >= yMin && y <= yMax
     if insideWorld && hasExtent && surface.dotWidth > 0 && surface.dotHeight > 0 then
-      val column = ((x - xMin) / (xMax - xMin) * (surface.dotWidth - 1)).round.toInt
-      val row    = ((yMax - y) / (yMax - yMin) * (surface.dotHeight - 1)).round.toInt
+      val column = (spanFraction(x, xMin, xMin, xMax) * (surface.dotWidth - 1)).round.toInt
+      val row    = (spanFraction(yMax, y, yMin, yMax) * (surface.dotHeight - 1)).round.toInt
       Some((column, row))
     else None
 
@@ -203,13 +217,22 @@ final class Painter private[widgets] (
     val columns = surface.dotWidth
     if columns <= 1 || ax == bx then (ay, by)
     else
-      val worldPerColumn = (xMax - xMin) / (columns - 1)
-      val lowX           = math.min(ax, bx)
-      val highX          = math.max(ax, bx)
-      val leftX          = clampInto(xMin + (column - 0.5) * worldPerColumn, lowX, highX)
-      val rightX         = clampInto(xMin + (column + 0.5) * worldPerColumn, lowX, highX)
-      val slope          = (by - ay) / (bx - ax)
-      (ay + slope * (leftX - ax), ay + slope * (rightX - ax))
+      val lowX                = math.min(ax, bx)
+      val highX               = math.max(ax, bx)
+      val span                = xMax - xMin
+      val (leftRaw, rightRaw) =
+        if span.isFinite then
+          val worldPerColumn = span / (columns - 1)
+          (xMin + (column - 0.5) * worldPerColumn, xMin + (column + 0.5) * worldPerColumn)
+        else
+          val halfPerColumn = (xMax * 0.5 - xMin * 0.5) / (columns - 1)
+          val xMinHalf      = xMin * 0.5
+          ((xMinHalf + (column - 0.5) * halfPerColumn) * 2.0, (xMinHalf + (column + 0.5) * halfPerColumn) * 2.0)
+      val leftX               = clampInto(leftRaw, lowX, highX)
+      val rightX              = clampInto(rightRaw, lowX, highX)
+      val tLeft               = spanFraction(leftX, ax, ax, bx)
+      val tRight              = spanFraction(rightX, ax, ax, bx)
+      (interpolate(ay, by, tLeft), interpolate(ay, by, tRight))
 
   /** The dot column a world x falls in, ignoring y entirely. `None` when the canvas has no dots or the x is outside the
     * horizontal bounds — the same rejection [[getPoint]] makes, which is why it is asked rather than repeated.
@@ -238,14 +261,12 @@ final class Painter private[widgets] (
   private def clipToBounds(x1: Double, y1: Double, x2: Double, y2: Double): Option[(Double, Double, Double, Double)] =
     if !hasExtent then None
     else
-      val dx = x2 - x1
-      val dy = y2 - y1
-      visibleSpan(dx, dy, x1, y1, includeYEdges = true).map { (t0, t1) =>
+      visibleSpan(x1, y1, x2, y2, includeYEdges = true).map { (t0, t1) =>
         (
-          clampInto(x1 + dx * t0, xMin, xMax),
-          clampInto(y1 + dy * t0, yMin, yMax),
-          clampInto(x1 + dx * t1, xMin, xMax),
-          clampInto(y1 + dy * t1, yMin, yMax),
+          clampInto(interpolate(x1, x2, t0), xMin, xMax),
+          clampInto(interpolate(y1, y2, t0), yMin, yMax),
+          clampInto(interpolate(x1, x2, t1), xMin, xMax),
+          clampInto(interpolate(y1, y2, t1), yMin, yMax),
         )
       }
 
@@ -259,10 +280,13 @@ final class Painter private[widgets] (
   private def clipToXBounds(x1: Double, y1: Double, x2: Double, y2: Double): Option[(Double, Double, Double, Double)] =
     if !hasExtent then None
     else
-      val dx = x2 - x1
-      val dy = y2 - y1
-      visibleSpan(dx, dy, x1, y1, includeYEdges = false).map { (t0, t1) =>
-        (clampInto(x1 + dx * t0, xMin, xMax), y1 + dy * t0, clampInto(x1 + dx * t1, xMin, xMax), y1 + dy * t1)
+      visibleSpan(x1, y1, x2, y2, includeYEdges = false).map { (t0, t1) =>
+        (
+          clampInto(interpolate(x1, x2, t0), xMin, xMax),
+          interpolate(y1, y2, t0),
+          clampInto(interpolate(x1, x2, t1), xMin, xMax),
+          interpolate(y1, y2, t1),
+        )
       }
 
   /** Narrows `0..1` — the whole segment — against each bound edge in turn, or `None` if nothing survives. See
@@ -279,10 +303,10 @@ final class Painter private[widgets] (
     * real values — what [[clipToXBounds]] needs.
     */
   private def visibleSpan(
-      dx: Double,
-      dy: Double,
       x1: Double,
       y1: Double,
+      x2: Double,
+      y2: Double,
       includeYEdges: Boolean,
   ): Option[(Double, Double)] =
     var t0      = 0.0
@@ -301,11 +325,29 @@ final class Painter private[widgets] (
           else if crossing < t0 then visible = false
           else if crossing < t1 then t1 = crossing
 
-    narrow(-dx, x1 - xMin)
-    narrow(dx, xMax - x1)
+    val dx      = x2 - x1
+    val xMinGap = x1 - xMin
+    val xMaxGap = xMax - x1
+    if dx.isFinite && xMinGap.isFinite && xMaxGap.isFinite then
+      narrow(-dx, xMinGap)
+      narrow(dx, xMaxGap)
+    else
+      val dxHalf = x2 * 0.5 - x1 * 0.5
+      narrow(-dxHalf, x1 * 0.5 - xMin * 0.5)
+      narrow(dxHalf, xMax * 0.5 - x1 * 0.5)
+
     if includeYEdges then
-      narrow(-dy, y1 - yMin)
-      narrow(dy, yMax - y1)
+      val dy      = y2 - y1
+      val yMinGap = y1 - yMin
+      val yMaxGap = yMax - y1
+      if dy.isFinite && yMinGap.isFinite && yMaxGap.isFinite then
+        narrow(-dy, yMinGap)
+        narrow(dy, yMaxGap)
+      else
+        val dyHalf = y2 * 0.5 - y1 * 0.5
+        narrow(-dyHalf, y1 * 0.5 - yMin * 0.5)
+        narrow(dyHalf, yMax * 0.5 - y1 * 0.5)
+
     if visible then Some((t0, t1)) else None
 
   private def clampInto(value: Double, low: Double, high: Double): Double = math.min(high, math.max(low, value))

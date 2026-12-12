@@ -384,3 +384,41 @@ final class ReactiveSpec extends AnyFunSuite:
     assert(recovered.peek == -1)
     source.set(1)
     assert(recovered.peek == 1)
+
+  test("notifying multiple subscribers preserves snapshot isolation under re-entrant subscription changes"):
+    val source = Signal(0)
+    val order  = scala.collection.mutable.ArrayBuffer.empty[String]
+    val late   = ReactiveScope.onInvalidation(() => order += "late")
+    val first  = ReactiveScope.onInvalidation { () =>
+      order += "first"
+      val _ = source.get(using late)
+    }
+    val second = ReactiveScope.onInvalidation(() => order += "second")
+    val _      = source.get(using first)
+    val _      = source.get(using second)
+    assert(source.subscriberCount == 2)
+
+    source.set(1)
+    assert(order.toSeq == Seq("first", "second"))
+    assert(source.subscriberCount == 3)
+
+    order.clear()
+    source.set(2)
+    assert(order.toSeq == Seq("first", "second", "late"))
+
+  test("disposing a computed with multiple subscribers notifies and detaches all of them"):
+    val source     = Signal(1)
+    val shared     = Computed(source.get * 10)
+    var seenFirst  = 0
+    var seenSecond = 0
+    val first      = ReactiveScope.onInvalidation(() => seenFirst += 1)
+    val second     = ReactiveScope.onInvalidation(() => seenSecond += 1)
+    assert(shared.get(using first) == 10)
+    assert(shared.get(using second) == 10)
+    assert(shared.subscriberCount == 2)
+
+    shared.dispose()
+    assert(seenFirst == 1)
+    assert(seenSecond == 1)
+    assert(shared.subscriberCount == 0)
+    assert(source.subscriberCount == 0)

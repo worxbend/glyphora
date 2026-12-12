@@ -268,8 +268,8 @@ object Patch:
       val oldPrefix = edits.iterator.scanLeft(0)((n, e) => if e.op != MyersDiff.Op.Insert then n + 1 else n).toArray
       val newPrefix = edits.iterator.scanLeft(0)((n, e) => if e.op != MyersDiff.Op.Delete then n + 1 else n).toArray
       val hunks     = groups.map { (first, last) =>
-        val from      = math.max(0, first - context)
-        val until     = math.min(edits.size, last + context + 1)
+        val from      = math.max(0L, first.toLong - context.toLong).toInt
+        val until     = math.min(edits.size.toLong, last.toLong + context.toLong + 1L).toInt
         val oldBefore = oldPrefix(from)
         val newBefore = newPrefix(from)
         val body      = edits.slice(from, until).map { edit =>
@@ -294,7 +294,7 @@ object Patch:
     var groupFirst = changes.head
     var groupLast  = changes.head
     changes.iterator.drop(1).foreach { change =>
-      if change - groupLast - 1 > 2 * context then
+      if (change - groupLast - 1).toLong > 2L * context.toLong then
         groups += ((groupFirst, groupLast))
         groupFirst = change
       groupLast = change

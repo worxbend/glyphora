@@ -15,7 +15,7 @@ private[runtime] final class ReactiveOwner:
   /** Validate every endpoint's connected component before committing any first claim. */
   def checkTogether(other: Option[ReactiveOwner]): Unit =
     RenderThread.checkRenderThread()
-    if !isCurrent || !other.forall(_.isCurrent) then
+    if !isCurrent || !isOtherCurrent(other) then
       ReactiveOwner.synchronized {
         val current   = RenderThread.currentOwner
         val component = mutable.Set.empty[ReactiveOwner]
@@ -33,6 +33,11 @@ private[runtime] final class ReactiveOwner:
       }
 
   private def isCurrent: Boolean = RenderThread.isCurrentOwner(owner)
+
+  private def isOtherCurrent(other: Option[ReactiveOwner]): Boolean =
+    other match
+      case Some(owner) => owner.isCurrent
+      case None        => true
 
   def connect(other: ReactiveOwner): Unit = ReactiveOwner.synchronized {
     checkTogether(Some(other))

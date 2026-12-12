@@ -21,9 +21,7 @@ object StandardOutput:
 
   /** Whether standard output is a terminal, as opposed to a file, a pipe or an IDE's output panel. */
   def isTerminal: Boolean =
-    provider match
-      case Some(jni) => jni.isSystemStream(SystemStream.Output)
-      case None      => Option(System.console()).exists(_.isTerminal)
+    isStreamTerminal(SystemStream.Output)
 
   /** Whether standard *input* is a terminal — the question an interactive prompt asks before opening one. With stdin a
     * pipe, JLine's system terminal cannot be built (it degrades to a dumb terminal, logging a warning), and it does not
@@ -31,20 +29,21 @@ object StandardOutput:
     * fallback as [[isTerminal]].
     */
   def isInputTerminal: Boolean =
-    provider match
-      case Some(jni) => jni.isSystemStream(SystemStream.Input)
-      case None      => Option(System.console()).exists(_.isTerminal)
+    isStreamTerminal(SystemStream.Input)
 
   /** The terminal's width in columns, or `None` when standard output is not a terminal or the width cannot be read. */
   def width: Option[Int] =
-    if !isTerminal then None
-    else
-      provider.flatMap { jni =>
-        try
-          val columns = jni.systemStreamWidth(SystemStream.Output)
-          Option.when(columns > 0)(columns)
-        catch case NonFatal(_) => None
-      }
+    provider.filter(_.isSystemStream(SystemStream.Output)).flatMap { jni =>
+      try
+        val columns = jni.systemStreamWidth(SystemStream.Output)
+        Option.when(columns > 0)(columns)
+      catch case NonFatal(_) => None
+    }
+
+  private def isStreamTerminal(stream: SystemStream): Boolean =
+    provider match
+      case Some(jni) => jni.isSystemStream(stream)
+      case None      => Option(System.console()).exists(_.isTerminal)
 
   /** The JNI provider, loaded on each call rather than cached: loading is a cheap class lookup once the library is in,
     * and caching a failure would make a transient one permanent for the process.

@@ -53,6 +53,24 @@ final class PatchSpec extends AnyFunSuite:
     // two changes whose context windows touch share one hunk
     assert(Patch.of(before, after, context = 7).hunks.size == 1)
 
+  test("Patch.of with context = Int.MaxValue preserves the full single hunk without Int overflow"):
+    val hunks      = Patch.of("a\nb\nc", "a\nB\nc", context = Int.MaxValue).hunks
+    assert(hunks == Seq(Hunk(1, 1, Seq(Context("a"), Removed("b"), Added("B"), Context("c")))))
+    // two separated changes also merge into one hunk when context > Int.MaxValue / 2
+    val twoChanges = Patch.of("a\nb\nc\nd\ne", "A\nb\nc\nd\nE", context = Int.MaxValue).hunks
+    assert(twoChanges.size == 1)
+    assert(
+      twoChanges.head.lines == Seq(
+        Removed("a"),
+        Added("A"),
+        Context("b"),
+        Context("c"),
+        Context("d"),
+        Removed("e"),
+        Added("E"),
+      )
+    )
+
   private val twoHunks =
     """diff --git a/src/app.txt b/src/app.txt
       |index 3b18e51..a2c3f1d 100644

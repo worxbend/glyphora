@@ -95,6 +95,39 @@ final class StdioCaptureSpec extends AnyFunSuite:
       assert(backend.printAboveCalls <= 2, s"${backend.printAboveCalls} trips for one burst")
     }
 
+  test("background writes during PrintAbove capture install and teardown lose no lines"):
+    withRealStreams { (realOut, _) =>
+      val keepRunning  = java.util.concurrent.atomic.AtomicBoolean(true)
+      val started      = java.util.concurrent.CountDownLatch(1)
+      val emitted      = java.util.concurrent.atomic.AtomicInteger(0)
+      val writer       = Thread(() =>
+        started.countDown()
+        while keepRunning.get() do
+          val n = emitted.incrementAndGet()
+          System.out.println(s"bg-$n")
+          java.util.concurrent.locks.LockSupport.parkNanos(10_000L)
+      )
+      writer.start()
+      assert(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+      val printedAbove = Vector.newBuilder[String]
+      try
+        for _ <- 1 to 10 do
+          val backend = HeadlessBackend(Size(20, 3))
+          val result  = TerminalRunner(backend, RunnerConfig.Default.withCaptureStdio(CaptureStdio.PrintAbove)).run(
+            _.quit(),
+            (_, _) => EventOutcome.Ignored,
+            paint,
+          )
+          assert(result == Right(()))
+          printedAbove ++= backend.printedAbove
+      finally
+        keepRunning.set(false)
+        writer.join()
+      val actual       = (printedAbove.result() ++ realOut.toString("UTF-8").linesIterator).toSet
+      val expected     = (1 to emitted.get()).map(i => s"bg-$i").toSet
+      assert(actual == expected)
+    }
+
   test("System.out and System.err are restored when the app throws"):
     withRealStreams { (_, _) =>
       val backend   = HeadlessBackend(Size(20, 3))

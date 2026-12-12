@@ -21,23 +21,37 @@ final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0)
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      placements(area.width).foreach { (item, at) =>
+      walkPlacements(area.width) { (item, at) =>
         val target = Rect(area.x + at.x, area.y + at.y, at.width, at.height).intersection(area)
         if !target.isEmpty then item.render(target, buffer)
       }
 
   override def heightAt(width: Int): Option[Int] =
-    val placed = placements(math.max(0, width))
-    Some(placed.map((_, at) => at.bottom).maxOption.getOrElse(0))
+    var maxBottom = 0
+    walkPlacements(math.max(0, width))((_, at) => maxBottom = math.max(maxBottom, at.bottom))
+    Some(maxBottom)
 
   override def widthAt(height: Int): Option[Int] =
-    LayoutItem
-      .allOrNone(items.map(LayoutItem.widthOf(_, 1)))
-      .map(widths => widths.sum + gap * math.max(0, widths.size - 1))
+    val _     = height
+    val it    = items.iterator
+    var total = 0
+    var count = 0
+    var valid = true
+    while valid && it.hasNext do
+      LayoutItem.widthOf(it.next(), 1) match
+        case Some(w) =>
+          total += w
+          count += 1
+        case None    => valid = false
+    if valid then Some(total + gap * math.max(0, count - 1)) else None
 
   /** Each item with the rectangle it is drawn into, relative to the area's top-left corner, at `width` columns. */
   private[widgets] def placements(width: Int): Seq[(Widget, Rect)] =
-    val placed     = Vector.newBuilder[(Widget, Rect)]
+    val placed = Vector.newBuilder[(Widget, Rect)]
+    walkPlacements(width)((item, at) => placed += item -> at)
+    placed.result()
+
+  private def walkPlacements(width: Int)(onPlace: (Widget, Rect) => Unit): Unit =
     var x          = 0
     var y          = 0
     var lineHeight = 0
@@ -50,7 +64,7 @@ final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0)
         x = 0
         lineHeight = 0
       val itemH   = math.max(1, LayoutItem.heightOf(item, itemW).getOrElse(1))
-      placed += item -> Rect(x, y, itemW, itemH)
+      onPlace(item, Rect(x, y, itemW, itemH))
       lineHeight = math.max(lineHeight, itemH)
       x += itemW + gap
       if ownLine then
@@ -58,4 +72,3 @@ final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0)
         x = 0
         lineHeight = 0
     }
-    placed.result()

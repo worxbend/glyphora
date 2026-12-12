@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Modifiers, Position, Rect}
+import io.worxbend.tui.core.{Modifiers, Position, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{lines, rendered}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -67,3 +67,11 @@ final class TagInputSpec extends AnyFunSuite:
     val before = state.version
     state.input.insert("x")
     assert(state.version > before)
+
+  test("caretAt honors Modifiers.Hidden on TagInput.style"):
+    val state   = TagInputState(Seq("scala"))
+    state.input.setValue("abc")
+    val visible = TagInput()
+    val hidden  = TagInput(style = Style.Default.hidden)
+    assert(visible.caretAt(Rect(0, 0, 20, 1), state).contains(Position(11, 0)))
+    assert(hidden.caretAt(Rect(0, 0, 20, 1), state).isEmpty)

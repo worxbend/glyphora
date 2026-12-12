@@ -304,6 +304,14 @@ final class ParagraphSpec extends AnyFunSuite:
     val buffer = rendered(Paragraph(Text.raw("ab\nlonger"), scrollX = 4), 6, 2)
     assert(trimmedLines(buffer) == Seq("", "er"))
 
+  test("scrollX = Int.MaxValue on centered over-wide line renders blank without overflow"):
+    val buffer = rendered(
+      Paragraph(Text.raw("0123456789abcdefghij"), alignment = Alignment.Center, scrollX = Int.MaxValue),
+      10,
+      1,
+    )
+    assert(trimmedLines(buffer) == Seq(""))
+
   test("the paragraph style paints the whole area, not only the cells with text in them"):
     val buffer = rendered(Paragraph(Text.raw("hi"), style = Style.Default.withBg(Color.Blue)), 4, 2)
     assert(buffer.get(0, 0).style.bg.contains(Color.Blue)) // under the text
