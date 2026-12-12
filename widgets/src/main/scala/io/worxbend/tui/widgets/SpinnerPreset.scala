@@ -292,6 +292,12 @@ object SpinnerPreset:
       BouncingBall,
       Layers,
       Balloon,
+      Rotor,
+      Pointer,
+      Halves,
+      Corners,
+      Pie,
+      Diamond,
     )
 
   /** Presets needing color emoji. Every frame is two columns wide, so they shift a following label by two. */

@@ -177,4 +177,5 @@ object GoldenFrames:
     * from each row — has already happened in `BufferAssertions.trimmedLines`, which is why a frame that ends in blank
     * rows arrives here as text ending in bare newlines.
     */
-  private def normalise(text: String): String = TrailingNewlines.matcher(text).replaceAll("")
+  private def normalise(text: String): String =
+    TrailingNewlines.matcher(text.replace("\r\n", "\n")).replaceAll("")

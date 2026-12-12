@@ -168,6 +168,13 @@ final class ElementHost:
     pointer = PointerCapture()
     pointerLayerRevision = tracker.layerRevision
     val _        = gestures.selection.clear()
+    gestures.drag.end()
+    gestures.leavesThisFrame = false
+    bounds.clearTargets()
+    bounds.begin()
+    bounds.publish()
+    motionDemanded = false
+    cuesDemanded = false
     session = ViewSession(key => boundsOf(key))
     lastTree = None
     targetPaths.clear()
@@ -518,7 +525,7 @@ final class ElementHost:
     event.kind == MouseEventKind.Drag && gestures.selection.edgeScroll(event.position).exists { (edge, down) =>
       val kind  = if down then MouseEventKind.ScrollDown else MouseEventKind.ScrollUp
       val wheel = MouseEvent(edge, kind, KeyModifiers.None)
-      lastTree.exists(EventRouter.dispatchMouse(_, wheel, tracker.mouseHit(edge), targetPaths.get))
+      lastTree.exists(EventRouter.dispatchMouse(_, wheel, tracker.mouseHit(edge, wheel = true), targetPaths.get))
     }
 
   /** Updates the hovered and pressed targets the next focus pass stamps, `true` when either changed. Hover follows the

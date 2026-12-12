@@ -219,17 +219,22 @@ object AsciicastRecorder:
     * cursor sequence, so this loop runs over every byte of every repaint and avoids boxing and formatting per char.
     */
   private def writeJsonChars(text: String, out: Writer): Unit =
-    var i = 0
+    var runStart = 0
+    var i        = 0
     while i < text.length do
-      text.charAt(i) match
-        case '"'           => out.write("\\\"")
-        case '\\'          => out.write("\\\\")
-        case '\n'          => out.write("\\n")
-        case '\r'          => out.write("\\r")
-        case '\t'          => out.write("\\t")
-        case c if c < 0x20 =>
-          out.write("\\u00")
-          out.write(HexDigits.charAt((c >> 4) & 0xf).toInt)
-          out.write(HexDigits.charAt(c & 0xf).toInt)
-        case other         => out.write(other.toInt)
+      val c = text.charAt(i)
+      if c == '"' || c == '\\' || c < 0x20 then
+        if i > runStart then out.write(text, runStart, i - runStart)
+        c match
+          case '"'  => out.write("\\\"")
+          case '\\' => out.write("\\\\")
+          case '\n' => out.write("\\n")
+          case '\r' => out.write("\\r")
+          case '\t' => out.write("\\t")
+          case _    =>
+            out.write("\\u00")
+            out.write(HexDigits.charAt((c >> 4) & 0xf).toInt)
+            out.write(HexDigits.charAt(c & 0xf).toInt)
+        runStart = i + 1
       i += 1
+    if runStart < text.length then out.write(text, runStart, text.length - runStart)

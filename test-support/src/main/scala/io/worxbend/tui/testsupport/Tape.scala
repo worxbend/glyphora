@@ -139,8 +139,11 @@ object Tape:
       while ok && i < body.length do
         val c = body.charAt(i)
         if c == '\\' && i + 1 < body.length then
-          out += body.charAt(i + 1)
-          i += 2
+          val next = body.charAt(i + 1)
+          if next == '"' || next == '\\' then
+            out += next
+            i += 2
+          else ok = false
         else if c == '"' || c == '\\' then ok = false
         else
           out += c

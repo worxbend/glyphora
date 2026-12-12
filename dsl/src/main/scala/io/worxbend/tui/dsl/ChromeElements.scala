@@ -480,7 +480,7 @@ final case class ContextMenuElement(
     if decorated.nonEmpty then decorated
     else
       val opener = ElementProps(onMouse = Some { event =>
-        if event.kind == MouseEventKind.Down && event.button == MouseButton.Right then
+        if items.nonEmpty && event.kind == MouseEventKind.Down && event.button == MouseButton.Right then
           state.openAt(event.position)
           true
         else false
@@ -508,7 +508,7 @@ final case class ContextMenuElement(
   private[dsl] override def intrinsicWidth(height: Int): Option[Int]                 =
     constrainedWidth(target.intrinsicWidth(height))
   private[dsl] override def captureKeyHandler: Option[BuiltinKeyHandler]             =
-    Some(event => state.isOpen && whileOpen(event))
+    Some(event => state.isOpen && items.nonEmpty && whileOpen(event))
 
   private def choose(item: Int): Unit =
     state.close()
@@ -605,6 +605,7 @@ final case class WindowElement(
         state.raise()
         val onGrip = event.position.x == area.right - 1 && event.position.y == area.bottom - 1
         if onGrip || event.position.y == area.y then state.startDrag(event.position, resizing = onGrip)
+        else if state.dragging then state.endDrag()
         true
       case MouseEventKind.Drag if state.dragging                   =>
         state.dragTo(event.position)

@@ -179,12 +179,12 @@ final case class LazyListView(
     state.repair(count)
     val clip = area.intersection(buffer.area)
     if count > 0 && !area.isEmpty && !clip.isEmpty then
-      val page    = math.max(1, area.height / rows)
-      val itself  = count.toLong * rows > area.height
-      val offset  = if itself then state.settledOffset(count, page) else 0
+      val page   = math.max(1, area.height / rows)
+      val itself = count.toLong * rows > area.height
+      val offset = if itself then state.settledOffset(count, page) else 0
       // the items the clip shows, in item indices: from the one under the clip's top row to the one under its last
-      val first   = math.min(count - 1, offset + (clip.y - area.y) / rows)
-      val last    = math.min(count, offset + (clip.bottom - area.y + rows - 1) / rows)
+      val first  = math.min(count.toLong, offset.toLong + (clip.y.toLong - area.y.toLong) / rows).toInt
+      val last   = math.min(count.toLong, offset.toLong + (clip.bottom.toLong - area.y.toLong + rows - 1L) / rows).toInt
       var missing = false
       (first until last).foreach { index =>
         val top  = area.y + (index - offset) * rows

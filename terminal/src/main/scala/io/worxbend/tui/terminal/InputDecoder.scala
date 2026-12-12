@@ -206,7 +206,7 @@ private[terminal] final class InputDecoder(
     */
   private def awaitReply[A](timeout: Duration, arrived: () => Option[A]): Option[A] =
     val unbounded = !timeout.isFinite || timeout.toMillis >= InputDecoder.MaxWaitMillis / 2
-    val deadline  = if unbounded then Long.MaxValue else nanoTime() + timeout.toMillis * NanosPerMilli
+    val deadline  = if unbounded then Long.MaxValue else nanoTime() + math.max(1L, timeout.toMillis) * NanosPerMilli
     // `ended` stops the wait: past end of file `decodeOnce` answers without reading, so the loop would only spin
     while arrived().isEmpty && !ended && (unbounded || deadline - nanoTime() > 0) do
       // an unbounded wait still reads in bounded steps, so the loop keeps its shape and each read has a sane timeout
@@ -337,7 +337,7 @@ private[terminal] final class InputDecoder(
   private def resumeControlString(skip: ControlStringSkip): Option[Event] =
     var result: Option[Event] = None
     try
-      while controlString.contains(skip) && skip.consumed < MaxControlStringLength do
+      while controlString.contains(skip) && (skip.afterEsc || skip.consumed < MaxControlStringLength) do
         if skip.afterEsc then
           val terminator = nextInSequence()
           controlString = None
@@ -386,8 +386,12 @@ private[terminal] final class InputDecoder(
     */
   private def decodeCsi(): Option[Event] =
     scanCsi(CsiProgress()) match
-      case CsiScan.Complete(params, finalByte) => decodeCsiFinal(params, finalByte)
-      case CsiScan.Torn | CsiScan.Overrun      => None
+      case CsiScan.Complete(params, finalByte)      => decodeCsiFinal(params, finalByte)
+      case CsiScan.Overrun(prefix, Some(finalByte)) =>
+        if finalByte == 'c' then
+          val _ = replies.captureProbeReply(prefix, finalByte)
+        None
+      case CsiScan.Torn | CsiScan.Overrun(_, None)  => None
 
   /** Reads the body of a CSI sequence — everything after the `ESC [` introducer — and names how it ended.
     *
@@ -428,11 +432,13 @@ private[terminal] final class InputDecoder(
           pushBack(c)
           done = true
         else if c >= 0x40 && c <= 0x7e then
-          result = if progress.overrun then CsiScan.Overrun else CsiScan.Complete(progress.params.result(), c)
+          result =
+            if progress.overrun then CsiScan.Overrun(progress.privatePrefix, Some(c))
+            else CsiScan.Complete(progress.params.result(), c)
           done = true
         else if progress.params.length < MaxParamLength then progress.params.append(c.toChar)
         else if progress.consumed >= MaxSequenceLength then
-          result = CsiScan.Overrun // not a sequence at all: stop looking for a final byte
+          result = CsiScan.Overrun(progress.privatePrefix, None) // not a sequence at all: stop looking for a final byte
           done = true
         else progress.overrun = true // parameters are being dropped; the scan continues so the stream stays aligned
       catch
@@ -448,7 +454,10 @@ private[terminal] final class InputDecoder(
   /** Picks an overrun scan up where a wake left it. It can only end Torn or Overrun, and neither is an event. */
   private def resumeCsiOverrun(progress: CsiProgress): Option[Event] =
     csiOverrun = None // re-installed by the scan if another wake lands before the final byte
-    val _ = scanCsi(progress)
+    scanCsi(progress) match
+      case CsiScan.Overrun(prefix, Some('c')) =>
+        val _ = replies.captureProbeReply(prefix, 'c')
+      case _                                  => ()
     None
 
   /** Mutable progress of one CSI scan, confined to the decoder's one reading thread. It outlives the scan only when a
@@ -458,6 +467,11 @@ private[terminal] final class InputDecoder(
     val params   = StringBuilder()
     var consumed = 0
     var overrun  = false
+
+    def privatePrefix: String =
+      if params.nonEmpty && (params.charAt(0) == '?' || params.charAt(0) == '>' || params.charAt(0) == '=') then
+        params.charAt(0).toString
+      else ""
 
   /** Dispatches a complete CSI sequence to its decoding tier: mouse report, terminal reply, or key.
     *
@@ -921,7 +935,7 @@ private[terminal] object InputDecoder:
     case Torn
 
     /** The sequence outgrew its size budget, so its parameters are incomplete and the whole sequence is dropped. */
-    case Overrun
+    case Overrun(prefix: String, finalByte: Option[Int])
 
   /** What the read function returns when the input stream has reached end of file.
     *

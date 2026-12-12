@@ -152,7 +152,7 @@ object Codec:
       val colon = text.indexOf(':', offset)
       if colon < 0 then Left(s"expected a length-prefixed value at offset $offset, found end of input")
       else
-        text.slice(offset, colon).toIntOption match
+        parseIntSlice(offset, colon) match
           case Some(length) if length < 0                        =>
             Left(s"expected a non-negative length at offset $offset, found $length")
           case Some(length) if length <= text.length - colon - 1 =>
@@ -163,6 +163,12 @@ object Codec:
             Left(s"value at offset $offset claims more text than remains (truncated input?)")
           case None                                              =>
             Left(s"expected a length at offset $offset, found '${text.slice(offset, colon)}'")
+
+    private def parseIntSlice(start: Int, end: Int): Option[Int] =
+      if start >= end then None
+      else
+        try Some(java.lang.Integer.parseInt(text, start, end, 10))
+        catch case _: NumberFormatException => None
 
   private def writeAtom(payload: String, out: StringBuilder): Unit =
     out.append(payload.length).append(':').append(payload)
@@ -182,7 +188,8 @@ object Codec:
 
   /** The second half of [[readAs]]: `Codec.readAs[PrefsV1](old => Prefs(old.theme, old.width, sidebar = true))`. */
   final class ReadAs[Old](old: Codec[Old]):
-    def apply[A](upgrade: Old => A): Reader => Either[String, A] = in => old.read(in).map(upgrade)
+    def apply[A](upgrade: Old => A): Reader => Either[String, A] =
+      in => old.read(in).flatMap(decoded => constructed(upgrade(decoded)))
 
   private def parsed[A](name: String)(parse: String => Option[A]): Codec[A] =
     atom[A](_.toString, raw => parse(raw).toRight(s"'$raw' is not $name"))
@@ -227,7 +234,10 @@ object Codec:
           case other => Left(s"expected an Option marker, found '$other'")
         }
 
-  private def collection[A, C <: Iterable[A]](inner: Codec[A], build: Vector[A] => C): Codec[C] =
+  private def collection[A, C <: Iterable[A]](
+      inner: Codec[A],
+      newBuilder: () => scala.collection.mutable.Builder[A, C],
+  ): Codec[C] =
     new Codec[C]:
       def write(value: C, out: StringBuilder): Unit =
         writeAtom(value.size.toString, out)
@@ -235,7 +245,7 @@ object Codec:
       def read(in: Codec.Reader): Either[String, C] =
         in.atom().flatMap(_.toIntOption.filter(_ >= 0).toRight("expected a collection size")).flatMap { size =>
           in.admitItems(size).flatMap { _ =>
-            val items = Vector.newBuilder[A]
+            val items = newBuilder()
             var error = Option.empty[String]
             var index = 0
             while error.isEmpty && index < size do
@@ -243,18 +253,18 @@ object Codec:
                 case Right(item) => items += item
                 case Left(why)   => error = Some(why)
               index += 1
-            error.toLeft(build(items.result()))
+            error.toLeft(items.result())
           }
         }
 
-  given seq[A](using inner: Codec[A]): Codec[Seq[A]]       = collection(inner, identity)
-  given list[A](using inner: Codec[A]): Codec[List[A]]     = collection(inner, _.toList)
-  given vector[A](using inner: Codec[A]): Codec[Vector[A]] = collection(inner, identity)
-  given set[A](using inner: Codec[A]): Codec[Set[A]]       = collection(inner, _.toSet)
+  given seq[A](using inner: Codec[A]): Codec[Seq[A]]       = collection(inner, () => Vector.newBuilder[A])
+  given list[A](using inner: Codec[A]): Codec[List[A]]     = collection(inner, () => List.newBuilder[A])
+  given vector[A](using inner: Codec[A]): Codec[Vector[A]] = collection(inner, () => Vector.newBuilder[A])
+  given set[A](using inner: Codec[A]): Codec[Set[A]]       = collection(inner, () => Set.newBuilder[A])
 
   /** A `Map` is a collection of key/value pairs: its size, then each key followed by its value. */
   given map[K, V](using key: Codec[K], value: Codec[V]): Codec[Map[K, V]] =
-    collection[(K, V), Map[K, V]](pair(key, value), _.toMap)
+    collection[(K, V), Map[K, V]](pair(key, value), () => Map.newBuilder[K, V])
 
   private def pair[K, V](key: Codec[K], value: Codec[V]): Codec[(K, V)] =
     new Codec[(K, V)]:
@@ -282,16 +292,19 @@ object Codec:
     */
   def lazyProduct[A](fields: => List[Codec[?]], fromProduct: Product => A): Codec[A] =
     new Codec[A]:
-      private lazy val fieldCodecs: IndexedSeq[Codec[?]] = fields.toIndexedSeq
+      private lazy val fieldCodecs: IndexedSeq[Codec[Any]] =
+        // each codec was summoned for exactly the field type at this position, which `Codec[?]` has erased
+        fields.iterator.map(_.asInstanceOf[Codec[Any]]).toIndexedSeq // scalafix:ok DisableSyntax; erased per-field type
 
       def write(value: A, out: StringBuilder): Unit =
         // a `Mirror.ProductOf[A]` exists only for case classes and singleton cases, every one of which is a `Product`;
         // the mirror does not state that bound to the compiler, so it is restated here
         val product = value.asInstanceOf[Product] // scalafix:ok DisableSyntax; mirrored products are Products
-        product.productIterator.zip(fieldCodecs.iterator).foreach { (field, codec) =>
-          // each codec was summoned for exactly the field type at this position, which `Codec[?]` has erased
-          codec.asInstanceOf[Codec[Any]].write(field, out) // scalafix:ok DisableSyntax; erased per-field type
-        }
+        val codecs  = fieldCodecs
+        var index   = 0
+        while index < codecs.length do
+          codecs(index).write(product.productElement(index), out)
+          index += 1
       def read(in: Codec.Reader): Either[String, A] =
         val codecs = fieldCodecs
         val values = Array.ofDim[Any](codecs.length)
@@ -321,6 +334,10 @@ object Codec:
   def lazySum[A](labels: List[String], cases: => List[Codec[?]], ordinal: A => Int): Codec[A] =
     val labelSeq = labels.toIndexedSeq
     val allowed  = labelSeq.mkString(", ")
+    require(
+      labelSeq.distinct.sizeIs == labelSeq.length,
+      s"sum codec labels must be distinct, found duplicate(s) in $allowed",
+    )
     new Codec[A]:
       private lazy val caseSeq: IndexedSeq[Codec[A]]  =
         val resolved = cases

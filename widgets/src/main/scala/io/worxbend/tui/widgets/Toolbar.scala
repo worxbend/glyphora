@@ -124,10 +124,11 @@ final case class Toolbar(
     Toolbar.Window(start, end)
 
   private def placementsOf(area: Rect, sizes: IndexedSeq[Int], window: Toolbar.Window): Seq[Toolbar.Placement] =
-    var x = area.x + (if window.start > 0 then beforeWidth else 0)
+    val limit = area.right - (if window.end < sizes.size then afterWidth else 0)
+    var x     = area.x + (if window.start > 0 then beforeWidth else 0)
     (window.start until window.end).map { index =>
       if index > window.start then x += between
-      val placed = Rect(x, area.y, math.max(0, math.min(sizes(index), area.right - x)), 1)
+      val placed = Rect(x, area.y, math.max(0, math.min(sizes(index), limit - x)), 1)
       x += sizes(index)
       Toolbar.Placement(index, placed)
     }

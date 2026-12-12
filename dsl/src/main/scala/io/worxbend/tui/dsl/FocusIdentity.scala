@@ -12,6 +12,6 @@ private[dsl] final case class FocusIdentity(keys: List[String] = Nil, positions:
     else node
 
   def beneath(node: Element): FocusIdentity =
-    node.props.focusKey.fold(this)(key => FocusIdentity(key :: keys))
+    node.props.focusKey.filterNot(_.startsWith("@focus:")).fold(this)(key => FocusIdentity(key :: keys))
 
   def child(index: Int): FocusIdentity = copy(positions = index :: positions)

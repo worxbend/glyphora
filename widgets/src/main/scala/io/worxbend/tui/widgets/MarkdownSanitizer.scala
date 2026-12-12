@@ -70,9 +70,14 @@ object MarkdownSanitizer:
 
   /** `[label](partial` shows the label; `[label` (or `[label]` at the very end) drops the brackets. */
   private def link(line: String, index: Int): Option[String] =
-    val middle = line.indexOf("](", index + 1)
-    val label  = if middle < 0 then line.drop(index + 1) else line.slice(index + 1, middle)
-    if middle >= 0 then Option.when(label.nonEmpty)(line.take(index) + label)
-    else if !label.contains(']') then Some(line.take(index) + label)
+    val closeBracket = line.indexOf(']', index + 1)
+    val middle       = line.indexOf("](", index + 1)
+    if middle >= 0 && closeBracket != middle then None
     else
-      Option.when(label.endsWith("]") && label.indexOf(']') == label.length - 1)(line.take(index) + label.dropRight(1))
+      val label = if middle < 0 then line.drop(index + 1) else line.slice(index + 1, middle)
+      if middle >= 0 then Option.when(label.nonEmpty)(line.take(index) + label)
+      else if !label.contains(']') then Some(line.take(index) + label)
+      else
+        Option.when(label.endsWith("]") && label.indexOf(']') == label.length - 1)(
+          line.take(index) + label.dropRight(1)
+        )

@@ -454,8 +454,9 @@ final case class DataTable[K](
     * belong at.
     */
   private[widgets] def clampPage(state: DataTableState[K]): Unit =
-    val total = filteredRows(state).size
-    state.paging = state.paging.map(window => window.copy(page = pageOf(window, total)))
+    val total      = filteredRows(state).size
+    val nextPaging = state.paging.map(window => window.copy(page = pageOf(window, total)))
+    if nextPaging != state.paging then state.paging = nextPaging
 
   /** One page size for every use: `Paging(0, …)` arises naturally from `area.height - 2` on a short terminal, and
     * paging by 0 shows no rows at all on every page.
@@ -515,7 +516,8 @@ final case class DataTable[K](
       val constraints = TableColumns.resolve(widths, Iterator(columns.size), grid.width)
       val segments    = Layout(Direction.Horizontal, constraints, columnSpacing, flex).split(grid)
       // a column index past the last column would highlight nothing and hide the fact that it was set wrong
-      state.selectedColumn = Selection.clamped(state.selectedColumn, segments.size)
+      val nextColumn  = Selection.clamped(state.selectedColumn, segments.size)
+      if nextColumn != state.selectedColumn then state.selectedColumn = nextColumn
       renderHeader(buffer, segments, state)
       if footerRows == 1 then
         footer.foreach(cells => renderRow(buffer, segments, cells, area.bottom - 1, _ => footerStyle))
@@ -528,7 +530,7 @@ final case class DataTable[K](
     * offset anchored to an existing row rather than one past the selection.
     */
   private def reconcileSelection(state: DataTableState[K], view: Seq[KeyedRow[K]], bodyHeight: Int): Unit =
-    val anchored = state.selectedRowKey.flatMap { key =>
+    val anchored   = state.selectedRowKey.flatMap { key =>
       // the row the selection sat on last frame is checked first: on the common frame, where nothing moved, that is
       // one read, and a provider over a million rows is not scanned for a key that has not gone anywhere
       state.selected.filter(index => view.lift(index).exists(_.key == key)).orElse {
@@ -536,13 +538,14 @@ final case class DataTable[K](
         Option.when(index >= 0)(index)
       }
     }
-    val selected = Selection.clamped(anchored.orElse(state.selected), view.size)
-    state.selected = selected
+    val selected   = Selection.clamped(anchored.orElse(state.selected), view.size)
+    if selected != state.selected then state.selected = selected
     // assigning `selected` clears the recorded key, so the anchor is written after it, from the resolved row
     state.selectedRowKey = selected.map(index => view(index).key)
-    state.offset =
+    val nextOffset =
       if multiLine then ScrollWindow.offsetForItems(state.offset, selected, heightsOf(view), math.max(1, bodyHeight))
       else ScrollWindow.offsetFor(state.offset, selected, view.size, math.max(1, bodyHeight))
+    if nextOffset != state.offset then state.offset = nextOffset
 
   /** Paints the reconciled window of body rows that fits; layout and state repair belong to [[render]]. */
   private def renderBody(

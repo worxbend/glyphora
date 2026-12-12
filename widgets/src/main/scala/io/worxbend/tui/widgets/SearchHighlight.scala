@@ -28,7 +28,14 @@ private[widgets] object SearchHighlight:
   def clusterMatches(clusters: IndexedSeq[String], query: String): Vector[(Int, Int)] =
     val sensitive = query.exists(_.isUpper)
     val needle    = needleOf(query, sensitive)
-    if needle.isEmpty then Vector.empty
+    clusterMatchesPrepared(clusters, needle, sensitive)
+
+  private def clusterMatchesPrepared(
+      clusters: IndexedSeq[String],
+      needle: Vector[String],
+      sensitive: Boolean,
+  ): Vector[(Int, Int)] =
+    if needle.isEmpty || clusters.size < needle.size then Vector.empty
     else
       val folded = clusters.map(fold(_, sensitive))
       val found  = Vector.newBuilder[(Int, Int)]
@@ -44,14 +51,20 @@ private[widgets] object SearchHighlight:
   def find(rows: IndexedSeq[IndexedSeq[Glyph]], query: String): Vector[SearchMatch] =
     if query.isEmpty then Vector.empty
     else
-      rows.indices.iterator.flatMap { row =>
-        val glyphs = rows(row)
-        clusterMatches(glyphs.map(_.cluster), query).iterator.map { (from, until) =>
-          val first = glyphs(from)
-          val last  = glyphs(until - 1)
-          SearchMatch(row, first.column, last.column + last.width - first.column)
-        }
-      }.toVector
+      val sensitive = query.exists(_.isUpper)
+      val needle    = needleOf(query, sensitive)
+      if needle.isEmpty then Vector.empty
+      else
+        rows.indices.iterator.flatMap { row =>
+          val glyphs = rows(row)
+          if glyphs.size < needle.size then Iterator.empty
+          else
+            clusterMatchesPrepared(glyphs.map(_.cluster), needle, sensitive).iterator.map { (from, until) =>
+              val first = glyphs(from)
+              val last  = glyphs(until - 1)
+              SearchMatch(row, first.column, last.column + last.width - first.column)
+            }
+        }.toVector
 
   /** The clusters `text` draws as, with their columns — zero-width clusters are not drawn, so they take no column. */
   def glyphsOf(text: String): IndexedSeq[Glyph] =
@@ -112,5 +125,8 @@ private[widgets] object SearchHighlight:
     CharWidth.graphemeClusters(Normalizer.normalize(query, Normalizer.Form.NFC)).map(fold(_, sensitive)).toVector
 
   private def fold(cluster: String, sensitive: Boolean): String =
-    val composed = Normalizer.normalize(cluster, Normalizer.Form.NFC)
-    if sensitive then composed else composed.toLowerCase(Locale.ROOT)
+    if cluster.length == 1 && cluster.charAt(0) < 0x80 then
+      if sensitive then cluster else cluster.toLowerCase(Locale.ROOT)
+    else
+      val composed = Normalizer.normalize(cluster, Normalizer.Form.NFC)
+      if sensitive then composed else composed.toLowerCase(Locale.ROOT)

@@ -227,7 +227,7 @@ object BufferExport:
   private def blankIsVisible(style: Style, colors: AnsiColors): Boolean =
     (colors.emitsColor && style.bg.exists(_ != Color.Reset)) ||
       style.modifiers.hasAny(Modifiers.Reverse | Modifiers.Underline | Modifiers.CrossedOut) ||
-      style.underlineStyle != UnderlineStyle.None
+      style.underlineDrawsOnBlank
 
   /** Emits the OSC-8 transitions that carry the hyperlink state from `open` to `next`, and answers `next`. */
   private def carryLink(body: StringBuilder, open: Option[String], next: Option[String]): Option[String] =
@@ -303,7 +303,7 @@ object BufferExport:
       val foreground = if reversed then bg.getOrElse(resolveBackground(options)) else fg
       val background = if reversed then Some(fg) else bg
       val lines      = Seq(
-        Option.when(style.modifiers.hasAny(Modifiers.Underline) || style.underlineStyle != UnderlineStyle.None)(
+        Option.when(style.modifiers.hasAny(Modifiers.Underline) || style.underlineDrawsOnBlank)(
           "underline"
         ),
         Option.when(style.modifiers.hasAny(Modifiers.CrossedOut))("line-through"),

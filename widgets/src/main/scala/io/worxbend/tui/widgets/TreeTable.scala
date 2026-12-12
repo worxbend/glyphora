@@ -53,19 +53,19 @@ final case class TreeTable[K](
     state.offset = ScrollWindow.offsetFor(state.offset, selected, visible.rows.size, math.max(1, bodyHeight))
     if !area.isEmpty then
       val constraints = TableColumns.resolve(widths, Iterator(columns.size), area.width)
-      val layout      = Layout(Direction.Horizontal, constraints, columnSpacing, Flex.Start)
-      drawRow(buffer, layout.split(area.copy(height = 1)), columns, headerStyle)
+      val segments = Layout(Direction.Horizontal, constraints, columnSpacing, Flex.Start).split(area.copy(height = 1))
+      drawRow(buffer, segments, area.y, columns, headerStyle)
       visible.rows.slice(state.offset, state.offset + bodyHeight).zipWithIndex.foreach { (row, line) =>
-        val rowArea  = Rect(area.x, area.y + 1 + line, area.width, 1)
+        val y        = area.y + 1 + line
+        val rowArea  = Rect(area.x, y, area.width, 1)
         val rowStyle = if state.selected.contains(row.key) then style.patch(highlightStyle) else style
         buffer.setStyle(rowArea, rowStyle)
-        drawRow(buffer, layout.split(rowArea), treeCell(row, state) +: cells(row.key), rowStyle)
+        drawRow(buffer, segments, y, treeCell(row, state) +: cells(row.key), rowStyle)
       }
 
-  private def drawRow(buffer: Buffer, segments: Seq[Rect], texts: Seq[String], rowStyle: Style): Unit =
+  private def drawRow(buffer: Buffer, segments: Seq[Rect], y: Int, texts: Seq[String], rowStyle: Style): Unit =
     segments.zip(texts).foreach { (segment, text) =>
-      if !segment.isEmpty then
-        buffer.setString(segment.x, segment.y, CharWidth.substringByWidth(text, segment.width), rowStyle)
+      if !segment.isEmpty then buffer.setString(segment.x, y, CharWidth.substringByWidth(text, segment.width), rowStyle)
     }
 
   private def treeCell(row: Tree.Row[K], state: TreeState[K]): String =

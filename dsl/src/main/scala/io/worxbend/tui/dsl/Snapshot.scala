@@ -55,7 +55,7 @@ object Snapshot:
         tracker.reconcile(frame.analysis.focusKeys, frame.analysis.autofocus)
         // no bounds recorder: a snapshot is a picture, and nothing is left behind to ask where a node landed in it
         FocusPass
-          .decorate(resolved, tracker, theme.focus, bounds = None, disabledStyle = theme.disabled)
+          .decorate(resolved, tracker, theme.focus, bounds = None, disabledStyle = theme.disabled, theme = theme)
           .widget
           .render(area, buffer)
       }

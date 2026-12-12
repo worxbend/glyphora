@@ -274,13 +274,20 @@ final case class PromptComposer(
   def popupWidget(state: PromptComposerState): Widget =
     val open = state.popup
     (area, buffer) =>
-      open.foreach { popup =>
-        popup.items.take(area.height).zipWithIndex.foreach { (item, index) =>
-          val rowStyle = if index == popup.highlighted then style.reverse else style
-          val cell     = CharWidth.substringByWidth(" " + item, area.width)
-          buffer.setString(area.x, area.y + index, cell + " " * math.max(0, area.width - CharWidth.of(cell)), rowStyle)
+      if !area.isEmpty then
+        open.foreach { popup =>
+          val start = ScrollWindow.offsetFor(0, Some(popup.highlighted), popup.items.size, area.height)
+          popup.items.slice(start, start + area.height).zipWithIndex.foreach { (item, index) =>
+            val rowStyle = if start + index == popup.highlighted then style.reverse else style
+            val cell     = CharWidth.substringByWidth(" " + item, area.width)
+            buffer.setString(
+              area.x,
+              area.y + index,
+              cell + " " * math.max(0, area.width - CharWidth.of(cell)),
+              rowStyle,
+            )
+          }
         }
-      }
 
 object PromptComposerState:
   /** Creates render-confined state; provider execution is supplied by the host, never by this widget module. */

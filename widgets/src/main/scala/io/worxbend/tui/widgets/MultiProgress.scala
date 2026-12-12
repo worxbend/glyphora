@@ -72,7 +72,8 @@ final case class MultiProgress(
         case column                => Some(texts.map(row => CharWidth.of(row(c))).foldLeft(column.minWidth)(math.max))
     }
     val flexible = fixed.count(_.isEmpty)
-    val used     = fixed.flatten.sum + options.gap * (columns.size - 1)
+    val gap      = math.max(0, options.gap)
+    val used     = fixed.flatten.sum + gap * (columns.size - 1)
     val left     = math.max(0, width - used)
     val share    = if flexible == 0 then 0 else left / flexible
     var extra    = if flexible == 0 then 0 else left % flexible

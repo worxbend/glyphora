@@ -146,11 +146,16 @@ object Json:
                   case 'u'   =>
                     if pos + 6 > s.length then Left("truncated unicode escape")
                     else
+                      val isFourHex =
+                        (pos + 2 until pos + 6).forall { k =>
+                          val ch = s.charAt(k)
+                          (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+                        }
                       val codePoint =
                         // Offset arithmetic on ASCII, not display width — see the note on `object Json`. A `\u`
                         // escape is exactly four hex digits, so `pos + 2` to `pos + 6` is a fixed-size ASCII window.
-                        try Some(Integer.parseInt(s.substring(pos + 2, pos + 6), 16))
-                        catch case _: NumberFormatException => None
+                        if isFourHex then Some(Integer.parseInt(s.substring(pos + 2, pos + 6), 16))
+                        else None
                       codePoint match
                         case Some(cp) => loop(pos + 6, acc.append(cp.toChar))
                         case None     => Left(s"invalid unicode escape at offset $pos")

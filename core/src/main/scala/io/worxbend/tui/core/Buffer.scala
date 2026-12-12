@@ -232,15 +232,16 @@ final class Buffer(val area: Rect):
     * `io.worxbend.tui.core.Alignment` for the arithmetic the widgets share.
     */
   def setLine(x: Int, y: Int, line: Line, maxWidth: Int, baseStyle: Style = Style.Default): Int =
-    if line.spans.lengthIs == 1 then setSpan(x, y, line.spans.head, maxWidth, baseStyle.patch(line.style))
+    val limit = math.min(area.right.toLong, x.toLong + math.max(0, maxWidth)).toInt
+    if y < area.y || y >= area.bottom || limit <= x || line.spans.isEmpty then 0
+    else if line.spans.lengthIs == 1 then setSpan(x, y, line.spans.head, maxWidth, baseStyle.patch(line.style))
     else if line.spans.forall(span => CharWidth.isPrintableAscii(span.content)) then
       setAsciiLine(x, y, line, maxWidth, baseStyle.patch(line.style))
     else
-      val limit     = math.min(area.right.toLong, x.toLong + math.max(0, maxWidth)).toInt
       var column    = x
       var truncated = false
       val clusters  = line.styledGraphemes(baseStyle)
-      while y >= area.y && y < area.bottom && column < limit && clusters.hasNext && !truncated do
+      while column < limit && clusters.hasNext && !truncated do
         val grapheme = clusters.next()
         val width    = CharWidth.ofCluster(grapheme.cluster)
         if width > 0 then

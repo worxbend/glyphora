@@ -102,14 +102,16 @@ final class DiffViewState extends Versioned:
   def column: Int = columnValue
 
   /** Scrolls the line text `count` columns further right, stopping with the widest line's last column on screen. */
-  def scrollRight(count: Int = 4): Unit = moveColumn(columnValue + math.max(0, count))
+  def scrollRight(count: Int = 4): Unit = moveColumn(columnValue.toLong + math.max(0, count))
 
   /** Scrolls the line text `count` columns back towards its start. */
-  def scrollLeft(count: Int = 4): Unit = moveColumn(columnValue - math.max(0, count))
+  def scrollLeft(count: Int = 4): Unit = moveColumn(columnValue.toLong - math.max(0, count))
 
-  private def moveColumn(target: Int): Unit =
+  private[widgets] def clampColumn(): Unit = moveColumn(columnValue.toLong)
+
+  private def moveColumn(target: Long): Unit =
     val widest  = cache.fold(0)(_.widestText)
-    val clamped = math.max(0, math.min(target, widest - 1))
+    val clamped = math.max(0L, math.min(target, (widest - 1).toLong)).toInt
     if clamped != columnValue then
       columnValue = clamped
       mutations += 1
@@ -225,9 +227,11 @@ final case class DiffView(patch: Patch, options: DiffViewOptions = DiffViewOptio
     state.rowsFor(patch, options).size
 
   def render(area: Rect, buffer: Buffer, state: DiffViewState): Unit =
-    val laidOut = state.rowsFor(patch, options)
+    val laidOut    = state.rowsFor(patch, options)
+    state.clampColumn()
     state.recordFrame(laidOut.size, math.max(1, area.height))
-    state.offset = math.max(0, math.min(state.offset, laidOut.size - 1))
+    val nextOffset = math.max(0, math.min(state.offset, laidOut.size - 1))
+    if nextOffset != state.offset then state.offset = nextOffset
     if !area.isEmpty then
       buffer.setStyle(area, options.style)
       val gutter = DiffRow.gutterWidth(patch)

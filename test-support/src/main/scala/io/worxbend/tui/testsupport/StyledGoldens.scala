@@ -39,7 +39,7 @@ object StyledGoldens:
     * included.
     */
   def parseAnsi(text: String): Buffer =
-    val rows   = TrailingNewlines.replaceFirstIn(text, "").split("\n", -1).toSeq.map(parseRow)
+    val rows   = TrailingNewlines.replaceFirstIn(text.replace("\r\n", "\n"), "").split("\n", -1).toSeq.map(parseRow)
     val width  = rows.map(_.map(chunk => CharWidth.of(chunk.text)).sum).maxOption.getOrElse(0)
     val buffer = Buffer(Rect(0, 0, width, rows.length))
     rows.zipWithIndex.foreach { (chunks, y) =>
@@ -207,12 +207,12 @@ object StyledGoldens:
     Seq(expectedOut, actualOut, reportOut)
 
   private def report(name: String, expected: Buffer, actual: Buffer, expectedSvg: String, actualSvg: String): String =
-    val sameArea    = expected.area == actual.area
-    val differences = if sameArea then BufferAssertions.cellDifferences(actual, expected) else Seq.empty
-    val summary     =
+    val sameArea       = expected.area == actual.area
+    val differences    = if sameArea then BufferAssertions.cellDifferences(actual, expected) else Seq.empty
+    val summary        =
       if !sameArea then s"the frames cover different areas: expected ${expected.area}, actual ${actual.area}"
       else s"${differences.size} of ${expected.area.area} cells differ"
-    val outlines    = differences.map { (position, _, _) =>
+    val outlines       = differences.map { (position, _, _) =>
       val x = (position.x - expected.area.x) * Options.cellWidth
       val y = (position.y - expected.area.y) * Options.cellHeight
       s"""<rect x="$x" y="$y" width="${Options.cellWidth}" height="${Options.cellHeight}" fill="none" stroke="$OutlineColor" stroke-width="2"/>"""
@@ -228,14 +228,16 @@ object StyledGoldens:
          |</svg>
          |</div>
          |</figure>""".stripMargin
+    val escapedName    = escapeHtml(name)
+    val escapedSummary = escapeHtml(summary)
     s"""<!DOCTYPE html>
        |<html>
        |<head>
        |<meta charset="utf-8">
-       |<title>$name: styled golden diff</title>
+       |<title>$escapedName: styled golden diff</title>
        |</head>
        |<body style="background:#111;color:#eee;padding:1em">
-       |<h1 style="font-family:sans-serif;font-size:1.2em">golden/$name.ansi — $summary</h1>
+       |<h1 style="font-family:sans-serif;font-size:1.2em">golden/$escapedName.ansi — $escapedSummary</h1>
        |<div style="display:flex;gap:2em;flex-wrap:wrap">
        |${panel("expected (fixture)", expectedSvg, expected)}
        |${panel("actual (this run)", actualSvg, actual)}
@@ -243,3 +245,17 @@ object StyledGoldens:
        |</body>
        |</html>
        |""".stripMargin
+
+  private def escapeHtml(text: String): String =
+    val out = StringBuilder(text.length)
+    var i   = 0
+    while i < text.length do
+      text.charAt(i) match
+        case '&'  => out.append("&amp;")
+        case '<'  => out.append("&lt;")
+        case '>'  => out.append("&gt;")
+        case '"'  => out.append("&quot;")
+        case '\'' => out.append("&#39;")
+        case c    => out.append(c)
+      i += 1
+    out.result()

@@ -61,7 +61,12 @@ final case class Breadcrumb(
       segments(area.width).zipWithIndex.foreach { case (segment, position) =>
         if position > 0 then
           val sepX = area.x + segment.x - CharWidth.of(separator)
-          buffer.setString(sepX, y, CharWidth.substringByWidth(separator, area.right - sepX), separatorStyle)
+          buffer.setString(
+            sepX,
+            y,
+            CharWidth.substringByWidth(separator, area.right - sepX),
+            style.patch(separatorStyle),
+          )
         val label     = labelOf(segment.item, area.width)
         val itemStyle =
           if segment.item.contains(items.size - 1) then style.patch(currentStyle)

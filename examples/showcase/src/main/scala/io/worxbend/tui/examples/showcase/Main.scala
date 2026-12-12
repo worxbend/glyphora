@@ -66,6 +66,7 @@ class ShowcaseApp extends TuiApp:
   })
 
   def view(using ReactiveScope, Theme): Element =
+    given Theme = themes(themeIndex.get)
     syncSidebar()
     scaffold(
       topBar = Some(topBar("glyphora", tabs = Tabs, selectedTab = selectedTab.get)),

@@ -101,9 +101,9 @@ final case class Inspect(
     with StatefulWidget[InspectState]
     with Measured:
 
-  private val rows: Vector[Inspect.Row] = layout(_ => false)
+  private lazy val rows: Vector[Inspect.Row] = layout(_ => false)
 
-  private val expandable: Set[Vector[Int]] = rows.iterator.filter(_.expandable).map(_.path).toSet
+  private lazy val expandable: Set[Vector[Int]] = rows.iterator.filter(_.expandable).map(_.path).toSet
 
   /** The rows drawn when every node `folded` names is collapsed. */
   private def layout(folded: Vector[Int] => Boolean): Vector[Inspect.Row] =

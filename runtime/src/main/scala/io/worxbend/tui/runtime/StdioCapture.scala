@@ -189,7 +189,8 @@ private[runtime] object StdioCapture:
         if pendingCrs > 0 then
           pending.reset()
           pendingCrs = 0
-        if pending.size() >= MaxLineBytes && !isContinuationByte(b) then emitPending()
+        if pending.size() >= MaxLineBytes && (!isContinuationByte(b) || pending.size() >= MaxLineBytes + 3) then
+          emitPending()
         pending.write(b.toInt)
 
     private def isContinuationByte(b: Byte): Boolean = (b & 0xc0) == 0x80

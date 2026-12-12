@@ -25,7 +25,9 @@ private[tui] object SgrCodec:
     // the styled-underline selector is a text attribute (kept without colour); the underline color is a color (dropped)
     underlineStyleCode(effective.underlineStyle).foreach(code => appendParam(codes, code))
     if colors.emitsColor then
-      effective.underlineColor.foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
+      effective.underlineColor
+        .filter(_ != Color.Reset)
+        .foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
     codes.append('m').result()
 
   /** The SGR that moves a terminal already showing `from` to showing `to`, writing only what actually changed; the
@@ -57,8 +59,9 @@ private[tui] object SgrCodec:
   private def deltaIsSafe(from: Style, to: Style, colors: AnsiColors): Boolean =
     val underlineStyleUnchanged = from.underlineStyle == to.underlineStyle
     val underlineFlagUnchanged  = from.modifiers.hasAny(Modifiers.Underline) == to.modifiers.hasAny(Modifiers.Underline)
-    val underlineColorKept      =
-      !colors.emitsColor || from.underlineColor == to.underlineColor || to.underlineColor.isDefined
+    val fromUl                  = from.underlineColor.filter(_ != Color.Reset)
+    val toUl                    = to.underlineColor.filter(_ != Color.Reset)
+    val underlineColorKept      = !colors.emitsColor || fromUl == toUl || toUl.isDefined
     underlineStyleUnchanged &&
     (underlineFlagUnchanged || to.underlineStyle == UnderlineStyle.None) &&
     underlineColorKept
@@ -83,8 +86,9 @@ private[tui] object SgrCodec:
       // otherwise "let the terminal choose" would come back out of a two-tone policy as "paint it white".
       if from.fg != to.fg then appendParam(codes, foregroundCode(to.fg.fold(Color.Reset)(colors.downsample)))
       if from.bg != to.bg then appendParam(codes, backgroundCode(to.bg.fold(Color.Reset)(colors.downsample)))
-      if from.underlineColor != to.underlineColor then
-        to.underlineColor.foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
+      val fromUl = from.underlineColor.filter(_ != Color.Reset)
+      val toUl   = to.underlineColor.filter(_ != Color.Reset)
+      if fromUl != toUl then toUl.foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
     if codes.isEmpty then "" else s"$Esc[${codes.result()}m"
 
   /** Adds one SGR parameter, writing the `;` separator only when the builder already holds something.

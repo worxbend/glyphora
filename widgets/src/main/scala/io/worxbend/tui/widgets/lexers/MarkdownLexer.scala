@@ -37,17 +37,18 @@ private[widgets] object MarkdownLexer extends Lexer:
     if bullet > 0 && task then bullet + 4 else bullet
 
   private def inlineTokens(body: String, start: Int, sink: SpanSink, theme: SyntaxTheme): Unit =
-    val n       = body.length
-    val middles = ForwardSearch(body, "](")
-    val closes  = ForwardSearch(body, ")")
-    var i       = start
+    val n             = body.length
+    val closeBrackets = ForwardSearch(body, "]")
+    val middles       = ForwardSearch(body, "](")
+    val closes        = ForwardSearch(body, ")")
+    var i             = start
     while i < n do
       val c   = body.charAt(i)
       val end =
         if c == '`' then closing(body, i, "`")
         else if body.startsWith("**", i) then closing(body, i, "**")
         else if c == '*' then closing(body, i, "*")
-        else if c == '[' then link(i, middles, closes)
+        else if c == '[' then link(i, closeBrackets, middles, closes)
         else -1
       if end > 0 then
         sink.emit(
@@ -67,7 +68,15 @@ private[widgets] object MarkdownLexer extends Lexer:
   /** The index past the `)` closing a `[label](url)` link opened at `start`, or -1. The searches are shared across the
     * line, so a run of `[` with no `](` after them costs one scan, not one per bracket.
     */
-  private def link(start: Int, middles: ForwardSearch, closes: ForwardSearch): Int =
-    val middle = middles.from(start + 1)
-    val close  = if middle < 0 then -1 else closes.from(middle + 2)
-    if close < 0 then -1 else close + 1
+  private def link(
+      start: Int,
+      closeBrackets: ForwardSearch,
+      middles: ForwardSearch,
+      closes: ForwardSearch,
+  ): Int =
+    val closeBracket = closeBrackets.from(start + 1)
+    val middle       = middles.from(start + 1)
+    val close        =
+      if middle <= start + 1 || closeBracket != middle then -1
+      else closes.from(middle + 2)
+    if close <= middle + 2 then -1 else close + 1

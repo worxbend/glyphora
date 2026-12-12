@@ -64,10 +64,11 @@ final class DropdownState private (initialOpen: Boolean, val menu: MenuState) ex
     * painted row was clicked, and which option that row holds is the state's own arithmetic.
     */
   def highlightAt(visibleRow: Int, optionCount: Int): Option[Int] =
-    val index = visibleRow + menu.offset
-    Option.when(index >= 0 && index < optionCount) {
-      menu.selected = Some(index)
-      index
+    val index = visibleRow.toLong + menu.offset
+    Option.when(visibleRow >= 0 && index >= 0L && index < optionCount.toLong) {
+      val i = index.toInt
+      menu.selected = Some(i)
+      i
     }
 
   /** The popup's entries for `options`, rebuilt per call: the option list can change between frames, and a stored copy

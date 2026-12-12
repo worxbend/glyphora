@@ -48,6 +48,7 @@ private[runtime] final class LoopBody(
     * failure still arrives as a `Left` and is recorded unchanged.
     */
   private def redraw(): Unit =
+    val _ = state.takeRedrawRequest()
     try state.record(composer.compose())
     catch case NonFatal(error) => state.failHandler(error)
 

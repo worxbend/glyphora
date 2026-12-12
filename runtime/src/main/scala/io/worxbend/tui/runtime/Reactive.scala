@@ -1,7 +1,6 @@
 package io.worxbend.tui.runtime
 
 import scala.collection.mutable
-import scala.compiletime.uninitialized
 import scala.util.control.NonFatal
 
 /** A readable reactive value: a mutable [[Signal]], a cached [[Computed]], or a transparent [[Derived]] view.
@@ -118,19 +117,19 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
   // a val, not a def: subscribe and unsubscribe read it on every tracked read, and a fresh `Some` per read is garbage
   override private[runtime] val reactiveOwner: Option[ReactiveOwner] = Some(ownership)
 
-  private var cachedValue: A    = uninitialized
-  private var stale             = true
+  private var cachedValue: Option[A] = None
+  private var stale                  = true
   // counts invalidations rather than just flagging them, so a recomputation can tell whether it was invalidated again
   // while its own thunk was running
-  private var dirtyEpoch        = 0L
-  private var recomputing       = false
+  private var dirtyEpoch             = 0L
+  private var recomputing            = false
   // a thunk that threw leaves this node stale, yet a dependent that caught the failure has already seen an outcome and
   // cached on it, so the next invalidation must reach that dependent even though this node never became fresh
-  private var failedSinceNotify = false
+  private var failedSinceNotify      = false
   // Two buffers swapped per recomputation, as in GenerationalScope: `renewed` collects what the running thunk reads,
   // and only edges in `dependencies` that it did not renew are unsubscribed afterwards.
-  private var dependencies      = mutable.LinkedHashSet[Subscribable]()
-  private var renewed           = mutable.LinkedHashSet[Subscribable]()
+  private var dependencies           = mutable.LinkedHashSet[Subscribable]()
+  private var renewed                = mutable.LinkedHashSet[Subscribable]()
 
   override private[runtime] def detached(dependency: Subscribable): Unit =
     val _ = dependencies.remove(dependency)
@@ -150,7 +149,10 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
 
   private def cachedOrRecomputed(): A =
     if stale then recompute()
-    cachedValue
+    else
+      cachedValue match
+        case Some(value) => value
+        case None        => recompute()
 
   /** Flags this value dirty and cascades to dependents.
     *
@@ -189,13 +191,14 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
     ownership.check()
     dependencies.toSeq.foreach(_.unsubscribe(this))
     dependencies.clear()
+    cachedValue = None
     stale = true
     failedSinceNotify = false
     dirtyEpoch += 1
     notifySubscribers()
     clearSubscribers()
 
-  private def recompute(): Unit =
+  private def recompute(): A =
     // a thunk that reads its own value — directly, or around a cycle through another computed — would otherwise
     // recurse until the stack runs out. `StackOverflowError` is fatal, so a render loop cannot report it through its
     // `NonFatal` handler and the runner dies with nothing pointing at the cycle. A programming error, not a
@@ -211,7 +214,7 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
       val _ = renewed.add(dependency)
     val epochBefore                   = dirtyEpoch
     recomputing = true
-    cachedValue =
+    val value                         =
       try thunk(using recomputeScope)
       catch
         case NonFatal(error) =>
@@ -220,9 +223,11 @@ final class Computed[A] private (thunk: ReactiveScope ?=> A) extends Reactive[A]
       finally
         recomputing = false
         retireUnrenewedDependencies()
+    cachedValue = Some(value)
     // a thunk that wrote to one of its own dependencies invalidated the value it just produced: stay stale so the next
     // read re-runs, rather than caching a value that is already out of date
     stale = dirtyEpoch != epochBefore
+    value
 
   private def retireUnrenewedDependencies(): Unit =
     // subscribe is idempotent, so a kept edge cost nothing above; unsubscribe only what this run stopped reading

@@ -100,18 +100,20 @@ private[dsl] object SignalMotion:
   private[dsl] def step(): Unit =
     Option(loops.get(RenderThread.capture())).foreach { current =>
       if current.motions.nonEmpty then
-        val now = current.clock()
-        current.motions.filterInPlace { (_, motion) =>
-          if motion.cancelled then false
+        val now      = current.clock()
+        val snapshot = current.motions.toVector
+        snapshot.foreach { case (signal, motion) =>
+          if motion.cancelled then
+            if current.motions.get(signal).exists(_ eq motion) then
+              val _ = current.motions.remove(signal)
           else
             val elapsed = (now - motion.startNanos).nanos
             // the finishing tick writes `to` itself: `from + (to - from) * 1` can round off it, and stays NaN from NaN
             if motion.tween.isDone(elapsed) then
+              if current.motions.get(signal).exists(_ eq motion) then
+                val _ = current.motions.remove(signal)
               motion.apply(motion.tween.to)
-              false
-            else
-              motion.apply(motion.tween.at(elapsed))
-              true
+            else motion.apply(motion.tween.at(elapsed))
         }
     }
 

@@ -237,13 +237,14 @@ private[widgets] object MarkdownParser:
   private def linkRun(text: String, index: Int, theme: MarkdownTheme): Option[(Span, Int)] =
     if text.charAt(index) != '[' then None
     else
-      val close = text.indexOf("](", index + 1)
-      val end   = if close < 0 then -1 else text.indexOf(')', close + 2)
-      if close < 0 || end < 0 then None
+      val closeBracket = text.indexOf(']', index + 1)
+      val close        = text.indexOf("](", index + 1)
+      val end          = if close < 0 || closeBracket != close then -1 else text.indexOf(')', close + 2)
+      if close < 0 || closeBracket != close || end < 0 then None
       else
         val label = text.slice(index + 1, close)
         val url   = text.slice(close + 2, end)
-        if label.isEmpty || url.isEmpty then None
+        if label.isEmpty || url.isEmpty || label.contains('[') then None
         else Some((Span(label, theme.link.withLink(url)), end + 1 - index))
 
   /** Non-empty text between `marker` at `index` and its next occurrence. */

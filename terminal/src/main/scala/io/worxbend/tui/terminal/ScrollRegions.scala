@@ -65,6 +65,8 @@ private[terminal] object ScrollRegions:
     * where a real terminal would be and reaches the same repaint fallback.
     */
   def fits(region: RowRange, terminalSize: Size): Either[BackendError, Unit] =
-    if region.bottom >= terminalSize.height then
+    if region.height < 2 then
+      Left(BackendError.UnsupportedTerminal(s"row range $region needs at least 2 rows for a terminal scroll region"))
+    else if region.bottom >= terminalSize.height then
       Left(BackendError.UnsupportedTerminal(s"row range $region does not fit a terminal of $terminalSize"))
     else Right(())

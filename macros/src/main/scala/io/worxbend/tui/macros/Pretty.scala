@@ -96,7 +96,10 @@ object Pretty:
   given map[K, V](using key: Pretty[K], entry: Pretty[V]): Pretty[Map[K, V]] =
     new Pretty[Map[K, V]]:
       def describe[R](value: Map[K, V], shape: PrettyShape[R]): R =
-        shape.map("Map", value.toSeq.map((k, v) => PrettyEntry(key.describe(k, shape), entry.describe(v, shape))))
+        shape.map(
+          "Map",
+          value.iterator.map((k, v) => PrettyEntry(key.describe(k, shape), entry.describe(v, shape))).toVector,
+        )
 
   /** [[derivePretty]] as a given, so a case class, enum or sealed hierarchy needs no declaration and nested types are
     * reached through the ordinary search. The hand-written instances above are more specific and keep precedence.
@@ -107,15 +110,24 @@ object Pretty:
     * by every [[derivePretty]] call site rather than inlined into each.
     */
   def product[A](name: String, labels: List[String], fields: List[Pretty[?]]): Pretty[A] =
+    require(
+      labels.sizeIs == fields.size,
+      s"product pretty labels (${labels.size}) and fields (${fields.size}) must match",
+    )
     lazyProduct(name, labels, fields)
 
   /** By-name counterpart of [[product]], used by [[derivePretty]] so recursive ADTs do not overflow on init. */
   def lazyProduct[A](name: String, labels: List[String], fields: => List[Pretty[?]]): Pretty[A] =
     new Pretty[A]:
       private lazy val labelledFields: Vector[(String, Pretty[Any])] =
+        val resolved = fields
+        require(
+          labels.sizeIs == resolved.size,
+          s"product pretty labels (${labels.size}) and fields (${resolved.size}) must match",
+        )
         // each instance was summoned for exactly the field type at this position, which `Pretty[?]` has erased
         labels.iterator
-          .zip(fields.iterator.map(_.asInstanceOf[Pretty[Any]])) // scalafix:ok DisableSyntax; erased per-field type
+          .zip(resolved.iterator.map(_.asInstanceOf[Pretty[Any]])) // scalafix:ok DisableSyntax; erased per-field type
           .toVector
 
       def describe[R](value: A, shape: PrettyShape[R]): R =

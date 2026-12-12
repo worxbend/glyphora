@@ -51,7 +51,7 @@ object Progress:
     * instead of "one lap per period"; `perSecond <= 0` (or `NaN`) parks at `0`.
     */
   def steppedAtRate(elapsed: FiniteDuration, perSecond: Double, steps: Int): Int =
-    if steps <= 0 || !(perSecond > 0.0) then 0
+    if steps <= 0 || !perSecond.isFinite || perSecond <= 0.0 then 0
     else
       val advanced = math.floor(elapsed.toNanos / 1e9 * perSecond).toLong
       math.floorMod(advanced, steps.toLong).toInt

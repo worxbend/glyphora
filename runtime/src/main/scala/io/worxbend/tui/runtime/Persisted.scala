@@ -140,7 +140,7 @@ object Persisted:
       * has nowhere left to be reported, so it is dropped and the previous file stays intact.
       */
     def flushBlocking(deadlineNanos: Long): Unit =
-      while inFlight.get() && System.nanoTime() < deadlineNanos do LockSupport.parkNanos(Writer.PollNanos)
+      while inFlight.get() && deadlineNanos - System.nanoTime() > 0L do LockSupport.parkNanos(Writer.PollNanos)
       if inFlight.compareAndSet(false, true) then
         try pending.getAndSet(None).foreach(write)
         catch case NonFatal(_) => ()

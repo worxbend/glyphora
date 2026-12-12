@@ -154,7 +154,7 @@ final case class DirectoryTree(
     if !area.isEmpty then
       val visible       = state.visibleEntries()
       val selectedIndex = state.selectedIndex
-      state.offset = TreeRows.render(
+      val nextOffset    = TreeRows.render(
         area,
         buffer,
         visible,
@@ -165,6 +165,7 @@ final case class DirectoryTree(
         style,
         highlightStyle,
       )
+      if nextOffset != state.offset then state.offset = nextOffset
 
   private def rowText(path: Path, isDirectory: Boolean, state: DirectoryTreeState): String =
     val depth  = state.root.relativize(path).getNameCount - 1

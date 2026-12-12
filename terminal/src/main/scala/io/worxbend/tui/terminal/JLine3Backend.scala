@@ -328,11 +328,13 @@ final class JLine3Backend private (
     */
   override def enableKeyEventTypes(): Either[BackendError, Unit] =
     Backend.attempt {
-      if probed.kittyKeyboard.usable then
-        releaseKeyboard()
-        write(AnsiSequences.PushKittyKeyboardEvents)
-        keyboardOwned = true
-        keyEventTypesActive = true
+      screenOwnership.synchronized {
+        if probed.kittyKeyboard.usable then
+          releaseKeyboard()
+          write(AnsiSequences.PushKittyKeyboardEvents)
+          keyboardOwned = true
+          keyEventTypesActive = true
+      }
     }
 
   /** Keyboard flags belong to the currently active screen, never to a screen we just left. */
@@ -347,27 +349,29 @@ final class JLine3Backend private (
       keyboardOwned = false
 
   def disableRawMode(): Either[BackendError, Unit] =
-    cookedAttributes match
-      case None             => Left(BackendError.NotInRawMode)
-      case Some(attributes) =>
-        // Output failure must not prevent restoring the shell's cooked attributes. Attempt every release and retain
-        // the first error; ownership is only cleared when the whole sequence has succeeded.
-        var failure                      = Option.empty[BackendError]
-        def release(step: => Unit): Unit =
-          Backend.attempt(step).left.foreach(error => if failure.isEmpty then failure = Some(error))
-        release(releaseKeyboard())
-        release(write(AnsiSequences.DisableFocusReporting))
-        release(write(AnsiSequences.DisableBracketedPaste))
-        release(write(AnsiSequences.DisableColorSchemeUpdates))
-        release(write(AnsiSequences.DisableUnicodeWidth))
-        release(write(AnsiSequences.DisableInBandResize))
-        release(terminal.setAttributes(attributes))
-        // Last, paired with the save in enableRawMode, so the shell resumes where its prompt started.
-        release(write(AnsiSequences.RestoreCursor))
-        if failure.isEmpty then
-          cookedAttributes = None
-          keyEventTypesActive = false
-        failure.fold[Either[BackendError, Unit]](Right(()))(Left(_))
+    screenOwnership.synchronized {
+      cookedAttributes match
+        case None             => Left(BackendError.NotInRawMode)
+        case Some(attributes) =>
+          // Output failure must not prevent restoring the shell's cooked attributes. Attempt every release and retain
+          // the first error; ownership is only cleared when the whole sequence has succeeded.
+          var failure                      = Option.empty[BackendError]
+          def release(step: => Unit): Unit =
+            Backend.attempt(step).left.foreach(error => if failure.isEmpty then failure = Some(error))
+          release(releaseKeyboard())
+          release(write(AnsiSequences.DisableFocusReporting))
+          release(write(AnsiSequences.DisableBracketedPaste))
+          release(write(AnsiSequences.DisableColorSchemeUpdates))
+          release(write(AnsiSequences.DisableUnicodeWidth))
+          release(write(AnsiSequences.DisableInBandResize))
+          release(terminal.setAttributes(attributes))
+          // Last, paired with the save in enableRawMode, so the shell resumes where its prompt started.
+          release(write(AnsiSequences.RestoreCursor))
+          if failure.isEmpty then
+            cookedAttributes = None
+            keyEventTypesActive = false
+          failure.fold[Either[BackendError, Unit]](Right(()))(Left(_))
+    }
 
   /** Enters the alternate screen, or reports that the terminal has none.
     *

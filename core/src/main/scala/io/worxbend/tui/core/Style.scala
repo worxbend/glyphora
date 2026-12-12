@@ -192,7 +192,7 @@ final class Style private (
       ) ||
       underlineDrawsOnBlank
 
-  private def underlineDrawsOnBlank: Boolean =
+  private[core] def underlineDrawsOnBlank: Boolean =
     underlineStyle match
       case UnderlineStyle.Double | UnderlineStyle.Curly | UnderlineStyle.Dotted | UnderlineStyle.Dashed => true
       case UnderlineStyle.None | UnderlineStyle.Straight                                                => false

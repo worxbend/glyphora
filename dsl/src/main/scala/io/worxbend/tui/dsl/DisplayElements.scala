@@ -368,8 +368,13 @@ final case class StyledTableElement(
 ) extends FlexContainer:
   type Self = StyledTableElement
   override def debugName: String = "styledTable"
-  def widget: Widget             =
-    w.Table(rows, widths, header, footer, columnSpacing, flex, props.style)
+  lazy val widget: Widget        =
+    val headerStyle = StateStyles
+      .stated(props.focusState.theme.style(TableHeaderRole.styleName))
+      .getOrElse(
+        Style.Default.bold
+      )
+    w.Table(rows, widths, header, footer, columnSpacing, flex, props.style, headerStyle = headerStyle)
 
   /** This table rebuilt with the leftover width placed differently — see [[TableElement.withFlex]]. */
   def withFlex(mode: Flex): StyledTableElement = copy(flex = mode)
@@ -698,6 +703,8 @@ final case class MarkdownStreamElement(
 
   private[dsl] def withProps(props: ElementProps): MarkdownStreamElement = copy(props = props)
 
+  private[dsl] override def selectionIsFocusCue: Boolean = follow.isDefined
+
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
     follow.map(scroll =>
       scrollKeys(rows => scroll.scrollUp(rows), rows => scroll.scrollDown(rows))
@@ -909,14 +916,18 @@ final case class InspectElement(
 
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     state.map { s => (event, area) =>
-      val current = inspector
-      val row     = event.position.y - area.y
-      current.visiblePaths(s).lift(row).filter(_ => area.contains(event.position.x, event.position.y)) match
-        case Some(path) if event.kind == MouseEventKind.Down && event.button == MouseButton.Left =>
-          s.select(path)
-          if current.isExpandable(path) then s.toggle(path)
-          true
-        case _                                                                                   => false
+      if event.kind == MouseEventKind.Down && event.button == MouseButton.Left &&
+        area.contains(event.position.x, event.position.y)
+      then
+        val current = inspector
+        val row     = event.position.y - area.y
+        current.visiblePaths(s).lift(row) match
+          case Some(path) =>
+            s.select(path)
+            if current.isExpandable(path) then s.toggle(path)
+            true
+          case None       => false
+      else false
     }
 
 /** The [[PrettyShape]] that builds `tui-widgets`' [[io.worxbend.tui.widgets.PrettyValue PrettyValue]] — the glue
