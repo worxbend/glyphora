@@ -230,17 +230,19 @@ private final class TaskApp[A](
       .daemon()
       .name(s"glyphora-task-$label")
       .unstarted { () =>
-        var result: Try[A] = Failure(IllegalStateException(s"the task '$label' ended without a result"))
-        try result = attempt(work(log, post, () => cancelled.get()))
-        catch
-          // a fatal error still ends the run as this task's failure, then reaches the uncaught handler as well
-          case fatal: Throwable =>
-            result = Failure(fatal)
-            throw fatal
-        finally
-          produced = Some(result)
-          if !cancelled.get() then
-            val _ = loop.execute(complete(Some(result)))
+        Messages.scoped(messages) {
+          var result: Try[A] = Failure(IllegalStateException(s"the task '$label' ended without a result"))
+          try result = attempt(work(log, post, () => cancelled.get()))
+          catch
+            // a fatal error still ends the run as this task's failure, then reaches the uncaught handler as well
+            case fatal: Throwable =>
+              result = Failure(fatal)
+              throw fatal
+          finally
+            produced = Some(result)
+            if !cancelled.get() then
+              val _ = loop.execute(complete(Some(result)))
+        }
       }
     worker = Some(thread)
     thread.start()

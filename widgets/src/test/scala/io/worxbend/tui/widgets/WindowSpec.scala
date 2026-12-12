@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Position, Rect}
+import io.worxbend.tui.core.{Color, Position, Rect, Style}
 import io.worxbend.tui.testsupport.BufferAssertions.{lines, rendered}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -90,3 +90,14 @@ final class WindowSpec extends AnyFunSuite:
 
   test("inner is the area inside the frame"):
     assert(Window("x").inner(Rect(3, 2, 10, 5)) == Rect(4, 3, 8, 3))
+    assert(Window("x").inner(Rect(3, 2, 2, 2)) == Rect(4, 3, 0, 0))
+
+  test("window style clears the interior and layers into border and title styles"):
+    val base        = Style.Default.withBg(Color.Blue).withFg(Color.White)
+    val borderStyle = Style.Default.withFg(Color.Cyan)
+    val titleStyle  = Style.Default.bold
+    val window      = Window("Notes", style = base, borderStyle = borderStyle, titleStyle = titleStyle)
+    val buffer      = rendered(window, WindowStack().window(0, 0, 12, 4), 12, 4)
+    assert(buffer.get(2, 2).style == base)
+    assert(buffer.get(0, 1).style == base.patch(borderStyle))
+    assert(buffer.get(3, 0).style == base.patch(borderStyle).patch(base.patch(titleStyle)))

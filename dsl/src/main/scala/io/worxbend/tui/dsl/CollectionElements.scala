@@ -406,13 +406,13 @@ private[dsl] final case class LazyWindow(from: Int, items: Vector[Element]):
   * Drawn with no host behind it (a construction test rendering `widget` straight into a buffer), the node builds each
   * visible item at render time instead; with no focus pass behind that, focusables in it are inert.
   */
-final case class LazyListElement(
+final case class LazyListElement private[dsl] (
     count: Int,
     itemHeight: Int,
     build: Range => Seq[Element],
     state: w.LazyListState,
-    window: Option[LazyWindow] = None,
-    props: ElementProps = ElementProps(focusable = true),
+    private[dsl] val window: Option[LazyWindow],
+    props: ElementProps,
 ) extends Element:
   type Self = LazyListElement
 
@@ -497,6 +497,17 @@ final case class LazyListElement(
           else false
         case _                                                       => wheel(event, area)
     }
+
+object LazyListElement:
+
+  def apply(
+      count: Int,
+      itemHeight: Int,
+      build: Range => Seq[Element],
+      state: w.LazyListState,
+      props: ElementProps = ElementProps(focusable = true),
+  ): LazyListElement =
+    new LazyListElement(count, itemHeight, build, state, None, props)
 
 /** A tree with columns over a caller-owned [[io.worxbend.tui.widgets.TreeState w.TreeState]]. While focused, Up/Down
   * move the selection through the visible rows, Enter toggles the selected branch, Right expands it and Left collapses

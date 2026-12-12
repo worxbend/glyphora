@@ -16,34 +16,43 @@ import io.worxbend.tui.core.{Buffer, Measured, Rect, Widget}
   */
 final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0) extends Widget with Measured:
 
-  private val gap    = math.max(0, spacing)
-  private val rowGap = math.max(0, rowSpacing)
+  private val gap    = math.max(0, spacing).toLong
+  private val rowGap = math.max(0, rowSpacing).toLong
+
+  private def clampInt(value: Long): Int = math.min(Int.MaxValue.toLong, value).toInt
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
+      val areaRight  = area.x.toLong + area.width
+      val areaBottom = area.y.toLong + area.height
       walkPlacements(area.width) { (item, at) =>
-        val target = Rect(area.x + at.x, area.y + at.y, at.width, at.height).intersection(area)
-        if !target.isEmpty then item.render(target, buffer)
+        val tx = area.x.toLong + at.x
+        val ty = area.y.toLong + at.y
+        if tx < areaRight && ty < areaBottom then
+          val w      = math.min(at.width.toLong, areaRight - tx).toInt
+          val h      = math.min(at.height.toLong, areaBottom - ty).toInt
+          val target = Rect(tx.toInt, ty.toInt, w, h)
+          if !target.isEmpty then item.render(target, buffer)
       }
 
   override def heightAt(width: Int): Option[Int] =
-    var maxBottom = 0
-    walkPlacements(math.max(0, width))((_, at) => maxBottom = math.max(maxBottom, at.bottom))
-    Some(maxBottom)
+    var maxBottom = 0L
+    walkPlacements(math.max(0, width))((_, at) => maxBottom = math.max(maxBottom, at.y.toLong + at.height))
+    Some(clampInt(maxBottom))
 
   override def widthAt(height: Int): Option[Int] =
     val _     = height
     val it    = items.iterator
-    var total = 0
-    var count = 0
+    var total = 0L
+    var count = 0L
     var valid = true
     while valid && it.hasNext do
       LayoutItem.widthOf(it.next(), 1) match
         case Some(w) =>
-          total += w
-          count += 1
+          total += math.max(0, w)
+          count += 1L
         case None    => valid = false
-    if valid then Some(total + gap * math.max(0, count - 1)) else None
+    if valid then Some(clampInt(total + gap.toLong * math.max(0L, count - 1L))) else None
 
   /** Each item with the rectangle it is drawn into, relative to the area's top-left corner, at `width` columns. */
   private[widgets] def placements(width: Int): Seq[(Widget, Rect)] =
@@ -52,23 +61,24 @@ final case class Flow(items: Seq[Widget], spacing: Int = 1, rowSpacing: Int = 0)
     placed.result()
 
   private def walkPlacements(width: Int)(onPlace: (Widget, Rect) => Unit): Unit =
-    var x          = 0
-    var y          = 0
-    var lineHeight = 0
+    val limit      = math.max(0, width)
+    var x          = 0L
+    var y          = 0L
+    var lineHeight = 0L
     items.foreach { item =>
       val natural = LayoutItem.widthOf(item, 1).map(math.max(0, _))
-      val itemW   = natural.fold(width)(math.min(_, width))
-      val ownLine = natural.isEmpty || natural.exists(_ > width)
-      if lineHeight > 0 && (ownLine || x + itemW > width) then
+      val itemW   = natural.fold(limit)(math.min(_, limit))
+      val ownLine = natural.isEmpty || natural.exists(_ > limit)
+      if lineHeight > 0 && (ownLine || x + itemW > limit) then
         y += lineHeight + rowGap
-        x = 0
-        lineHeight = 0
+        x = 0L
+        lineHeight = 0L
       val itemH   = math.max(1, LayoutItem.heightOf(item, itemW).getOrElse(1))
-      onPlace(item, Rect(x, y, itemW, itemH))
+      onPlace(item, Rect(clampInt(x), clampInt(y), itemW, itemH))
       lineHeight = math.max(lineHeight, itemH)
       x += itemW + gap
       if ownLine then
         y += lineHeight + rowGap
-        x = 0
-        lineHeight = 0
+        x = 0L
+        lineHeight = 0L
     }

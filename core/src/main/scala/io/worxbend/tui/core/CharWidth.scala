@@ -255,6 +255,10 @@ object CharWidth:
     private var peekedStart: Int                 = 0
     private var peekedEnd: Int                   = 0
     private var peekedCrossed: Boolean           = false
+    private var clusterSrc: String               = ""
+    private var clusterStart: Int                = 0
+    private var clusterEnd: Int                  = 0
+    private var useBuilder: Boolean              = false
     private val builder: java.lang.StringBuilder = java.lang.StringBuilder()
 
     private def ensureFragment(): Boolean =
@@ -262,6 +266,15 @@ object CharWidth:
         current = parts.next()
         offset = 0
       offset < current.length
+
+    private def recordPeeked(cp: Int, src: String, start: Int, end: Int, crossed: Boolean): Boolean =
+      peekedCp = cp
+      peekedSource = src
+      peekedStart = start
+      peekedEnd = end
+      peekedCrossed = crossed
+      hasPeeked = true
+      true
 
     private def peekCodePoint(): Boolean =
       if hasPeeked then true
@@ -276,82 +289,67 @@ object CharWidth:
           if Character.isLowSurrogate(nextChar) then
             val crossed = current ne src
             offset += 1
-            peekedCp = Character.toCodePoint(first, nextChar)
-            peekedSource = src
-            peekedStart = start
-            peekedEnd = if crossed then start + 1 else offset
-            peekedCrossed = crossed
-            hasPeeked = true
-            true
-          else
-            peekedCp = first.toInt
-            peekedSource = src
-            peekedStart = start
-            peekedEnd = start + 1
-            peekedCrossed = false
-            hasPeeked = true
-            true
-        else
-          peekedCp = first.toInt
-          peekedSource = src
-          peekedStart = start
-          peekedEnd = start + 1
-          peekedCrossed = false
-          hasPeeked = true
-          true
+            recordPeeked(
+              Character.toCodePoint(first, nextChar),
+              src,
+              start,
+              if crossed then start + 1 else offset,
+              crossed,
+            )
+          else recordPeeked(first.toInt, src, start, start + 1, crossed = false)
+        else recordPeeked(first.toInt, src, start, start + 1, crossed = false)
 
     private def takePeeked(): Int =
       hasPeeked = false
       peekedCp
 
+    private def appendTaken(cp: Int, src: String, end: Int, cpCrossed: Boolean): Unit =
+      if !useBuilder && !cpCrossed && (src eq clusterSrc) then clusterEnd = end
+      else
+        if !useBuilder then
+          builder.setLength(0)
+          builder.append(clusterSrc, clusterStart, clusterEnd)
+          useBuilder = true
+        builder.appendCodePoint(cp)
+
+    private def takeAndAppend(): Unit =
+      appendTaken(peekedCp, peekedSource, peekedEnd, peekedCrossed)
+      hasPeeked = false
+
+    private def takeContinuations(first: Int): Unit =
+      var done = false
+      while !done && peekCodePoint() do
+        val cp = peekedCp
+        if cp == ZeroWidthJoiner then
+          takeAndAppend()
+          if peekCodePoint() && zwjJoinsCurrent(first, peekedCp) then takeAndAppend()
+        else if isClusterContinuation(cp) then takeAndAppend()
+        else done = true
+
+    private def zwjJoinsCurrent(first: Int, nextCp: Int): Boolean =
+      if useBuilder then zwjJoins(first, builder, 0, builder.length, nextCp)
+      else zwjJoins(first, clusterSrc, clusterStart, clusterEnd, nextCp)
+
     def hasNext: Boolean = peekCodePoint()
 
     def next(): String =
       if !peekCodePoint() then throw java.util.NoSuchElementException("empty grapheme iterator")
-      val firstSrc   = peekedSource
-      val firstStart = peekedStart
-      var lastEnd    = peekedEnd
-      var useBuilder = peekedCrossed
-      val first      = takePeeked()
+      clusterSrc = peekedSource
+      clusterStart = peekedStart
+      clusterEnd = peekedEnd
+      useBuilder = peekedCrossed
+      val first = takePeeked()
       if useBuilder then
         builder.setLength(0)
         builder.appendCodePoint(first)
 
-      def appendTaken(cp: Int, src: String, end: Int, cpCrossed: Boolean): Unit =
-        if !useBuilder && !cpCrossed && (src eq firstSrc) then lastEnd = end
-        else
-          if !useBuilder then
-            builder.setLength(0)
-            builder.append(firstSrc, firstStart, lastEnd)
-            useBuilder = true
-          builder.appendCodePoint(cp)
-
-      if isRegionalIndicator(first) && peekCodePoint() && isRegionalIndicator(peekedCp) then
-        val src = peekedSource; val end = peekedEnd; val c = peekedCrossed
-        appendTaken(takePeeked(), src, end, c)
-      else
-        var done = false
-        while !done && peekCodePoint() do
-          val cp = peekedCp
-          if cp == ZeroWidthJoiner then
-            val src = peekedSource; val end = peekedEnd; val c = peekedCrossed
-            appendTaken(takePeeked(), src, end, c)
-            if peekCodePoint() then
-              val joins =
-                if useBuilder then zwjJoins(first, builder, 0, builder.length, peekedCp)
-                else zwjJoins(first, firstSrc, firstStart, lastEnd, peekedCp)
-              if joins then
-                val jSrc = peekedSource; val jEnd = peekedEnd; val jC = peekedCrossed
-                appendTaken(takePeeked(), jSrc, jEnd, jC)
-          else if isClusterContinuation(cp) then
-            val src = peekedSource; val end = peekedEnd; val c = peekedCrossed
-            appendTaken(takePeeked(), src, end, c)
-          else done = true
+      if isRegionalIndicator(first) && peekCodePoint() && isRegionalIndicator(peekedCp) then takeAndAppend()
+      else takeContinuations(first)
 
       if useBuilder then builder.toString
-      else if lastEnd - firstStart == 1 && first >= FirstPrintableAscii && first <= LastPrintableAscii then
+      else if clusterEnd - clusterStart == 1 && first >= FirstPrintableAscii && first <= LastPrintableAscii then
         asciiSymbol(first.toChar)
-      else firstSrc.substring(firstStart, lastEnd)
+      else clusterSrc.substring(clusterStart, clusterEnd)
 
   /** [[of]] specialised for a string that is already exactly one grapheme cluster.
     *

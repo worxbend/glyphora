@@ -79,9 +79,11 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
           }
           pending += image
         catch
-          case _: RejectedExecutionException | _: IllegalStateException =>
-            // refused (owner overloaded, or retired with this scope): this frame draws the fallback, and the next one
-            // retries under whatever render owner is current then
+          case _: RejectedExecutionException =>
+            // owner or worker queue overloaded: keep the live scope and draw the fallback for this frame
+            ()
+          case _: IllegalStateException      =>
+            // retired with this scope or owner: next frame retries under whatever render owner is current then
             scope = None
 
   private def store(image: RgbaImage, result: Either[Throwable, GraphicPayload]): Unit =
@@ -101,6 +103,8 @@ private[dsl] final class PictureEncodings(requestFrame: () => Unit):
   private def taskScope: Option[TaskScope] =
     if scope.isEmpty then scope = Async.scopeIfRunning()
     scope
+
+  private[dsl] def activeScope: Option[TaskScope] = scope
 
 private[dsl] object PictureEncodings:
 

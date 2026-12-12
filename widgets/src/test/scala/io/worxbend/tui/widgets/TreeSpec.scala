@@ -95,3 +95,15 @@ final class TreeSpec extends AnyFunSuite:
     state.selectLast(nodes)
     state.selectBy(nodes, -100)
     assert(state.selected == Some(Seq(0)))
+
+  test("steady rendering leaves TreeState.version unchanged on both populated and empty trees"):
+    val state   = TreeState()
+    val _       = rendered(Tree(nodes), state, 20, 4)
+    val settled = state.version
+    val _       = rendered(Tree(nodes), state, 20, 4)
+    assert(state.version == settled)
+
+    val emptyState = TreeState()
+    val emptyVer   = emptyState.version
+    val _          = rendered(Tree(Seq.empty), emptyState, 20, 4)
+    assert(emptyState.version == emptyVer)

@@ -92,9 +92,10 @@ final class TreeState[K] private (keyOf: (Seq[TreeNode], Seq[Int]) => K) extends
   /** One current source identity and expansion generation, owned by the caller rather than the widget description. */
   private[widgets] def view(nodes: Seq[TreeNode]): Tree.View[K] =
     val visible = cachedView(nodes)
-    if visible.rows.isEmpty then
-      selected = None
-      offset = 0
+    if visible.rows.isEmpty && (selectedValue.nonEmpty || offsetValue != 0) then
+      selectedValue = None
+      offsetValue = 0
+      touch()
     visible
 
   private def cachedView(nodes: Seq[TreeNode]): Tree.View[K] =
@@ -110,7 +111,7 @@ final class TreeState[K] private (keyOf: (Seq[TreeNode], Seq[Int]) => K) extends
             rows += Tree.Row(path, key, node)
             if expanded.contains(key) then walk(node.children, chain, path)
           }
-        walk(nodes, Vector.empty, Seq.empty)
+        walk(nodes, Vector.empty, Vector.empty)
         val entries                                                                            = rows.result()
         // the first row carrying a key is the one it resolves to, so a duplicated key cannot make navigation jump
         val indices                                                                            =
@@ -165,7 +166,7 @@ final case class Tree(
   private def paint[K](area: Rect, buffer: Buffer, state: TreeState[K]): Unit =
     val visible       = state.view(nodes)
     val selectedIndex = state.selected.flatMap(visible.indices.get)
-    state.offset = TreeRows.render(
+    val nextOffset    = TreeRows.render(
       area,
       buffer,
       visible.rows,
@@ -176,6 +177,7 @@ final case class Tree(
       style,
       highlightStyle,
     )
+    if nextOffset != state.offset then state.offset = nextOffset
 
   private def rowText[K](row: Tree.Row[K], state: TreeState[K]): String =
     val marker =

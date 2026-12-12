@@ -15,31 +15,43 @@ final case class Image(pixels: Vector[Vector[Color.Rgb]]) extends Widget:
     val sourceHeight = pixels.size
     val sourceWidth  = pixels.headOption.map(_.size).getOrElse(0)
     if !area.isEmpty && sourceHeight > 0 && sourceWidth > 0 then
-      val targetRows = area.height * 2 // two pixels per cell vertically
-      var y          = 0
-      while y < area.height do
-        var x = 0
-        while x < area.width do
-          val upper = sample(x, y * 2, area.width, targetRows, sourceWidth, sourceHeight)
-          val lower = sample(x, y * 2 + 1, area.width, targetRows, sourceWidth, sourceHeight)
-          buffer.set(area.x + x, area.y + y, Cell("▀", Style(fg = Some(upper), bg = Some(lower))))
-          x += 1
-        y += 1
+      val targetRows = area.height.toLong * 2L // two pixels per cell vertically
+      val startX     = math.max(area.x.toLong, buffer.area.x.toLong)
+      val endX       = math.min(
+        math.min(area.x.toLong + area.width, buffer.area.x.toLong + buffer.area.width),
+        Int.MaxValue.toLong + 1L,
+      )
+      val startY     = math.max(area.y.toLong, buffer.area.y.toLong)
+      val endY       = math.min(
+        math.min(area.y.toLong + area.height, buffer.area.y.toLong + buffer.area.height),
+        Int.MaxValue.toLong + 1L,
+      )
+      var y          = startY
+      while y < endY do
+        val row = y - area.y.toLong
+        var x   = startX
+        while x < endX do
+          val col   = x - area.x.toLong
+          val upper = sample(col, row * 2L, area.width, targetRows, sourceWidth, sourceHeight)
+          val lower = sample(col, row * 2L + 1L, area.width, targetRows, sourceWidth, sourceHeight)
+          buffer.set(x.toInt, y.toInt, Cell("▀", Style(fg = Some(upper), bg = Some(lower))))
+          x += 1L
+        y += 1L
 
   private def sample(
-      column: Int,
-      row: Int,
+      column: Long,
+      row: Long,
       targetWidth: Int,
-      targetHeight: Int,
+      targetHeight: Long,
       sourceWidth: Int,
       sourceHeight: Int,
   ): Color.Rgb =
     // the products run in Long: a source a few million pixels long times a few hundred cells is past Int.MaxValue
-    val sourceY   = math.min(sourceHeight - 1L, row.toLong * sourceHeight / targetHeight).toInt
+    val sourceY   = math.min(sourceHeight - 1L, row * sourceHeight / targetHeight).toInt
     val sourceRow = pixels(sourceY)
     // `sourceWidth` comes from the first row only, so a ragged `pixels` would index past a shorter row
     if sourceRow.isEmpty then Color.Rgb(0, 0, 0)
-    else sourceRow(math.min(sourceRow.size - 1L, column.toLong * sourceWidth / targetWidth).toInt)
+    else sourceRow(math.min(sourceRow.size - 1L, column * sourceWidth / targetWidth).toInt)
 
 object Image:
 

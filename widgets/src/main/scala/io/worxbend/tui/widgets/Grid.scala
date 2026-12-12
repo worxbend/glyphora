@@ -25,12 +25,16 @@ final case class Grid(layout: GridLayout, cells: Seq[GridEntry]) extends Widget 
       if !target.isEmpty then cell.widget.render(target, buffer)
     }
 
+  private inline val MaxRefineRounds = 16
+
+  private def clampInt(value: Long): Int = math.min(Int.MaxValue.toLong, value).toInt
+
   /** Refines both axes from provisional tracks, measuring widths at the rows the cells actually span. */
   private def tracks(area: Rect): GridTracks =
     var solved = layout.tracks(area)
     var stable = false
     var rounds = 0
-    while !stable && rounds < 16 do
+    while !stable && rounds < MaxRefineRounds do
       val columns = layout.tracks(area, columnWidth(solved), _ => None).columns
       val next    = layout.tracks(area, columnWidth(solved), rowHeight(columns.map(_.width)))
       stable = next == solved
@@ -48,11 +52,12 @@ final case class Grid(layout: GridLayout, cells: Seq[GridEntry]) extends Widget 
   /** The tallest single-row cell in row `row`, measured at the width its columns span. */
   private def rowHeight(columnWidths: Seq[Int])(row: Int): Option[Int] =
     cells
-      .filter(cell => cell.placement.row == row && cell.placement.rows == 1)
+      .filter(cell => cell.placement.row == row && cell.placement.rows == 1 && cell.placement.col >= 0)
       .flatMap { cell =>
         val end     = math.min(columnWidths.size.toLong, cell.placement.col.toLong + cell.placement.cols).toInt
         val spanned = columnWidths.slice(cell.placement.col, end)
-        val width   = spanned.sum + math.max(0, layout.columnGap) * math.max(0, spanned.size - 1)
+        val gap     = math.max(0L, layout.columnGap.toLong) * math.max(0, spanned.size - 1)
+        val width   = clampInt(spanned.foldLeft(0L)(_ + math.max(0, _)) + gap)
         LayoutItem.heightOf(cell.widget, width)
       }
       .maxOption
@@ -61,13 +66,27 @@ final case class Grid(layout: GridLayout, cells: Seq[GridEntry]) extends Widget 
     * one row is a share of whatever space there is.
     */
   override def heightAt(width: Int): Option[Int] =
-    val seed    = layout.rows.collect { case Constraint.Length(cells) => math.max(0, cells).toLong }.sum
-    val height  = math.min(Int.MaxValue.toLong, math.max(1L, seed)).toInt
-    val columns = tracks(Rect(0, 0, math.max(0, width), height)).columns.map(_.width)
-    val rows    = layout.rows.indices.map { index =>
-      layout.rows(index) match
-        case Constraint.Length(cells) => Some(math.max(0, cells))
-        case Constraint.Auto          => rowHeight(columns)(index)
-        case _                        => None
-    }
-    LayoutItem.allOrNone(rows).map(_.sum + math.max(0, layout.rowGap) * math.max(0, rows.size - 1))
+    val lengthSeed = layout.rows.collect { case Constraint.Length(cells) => math.max(0, cells).toLong }.sum
+    val rowGaps    = math.max(0L, layout.rowGap.toLong) * math.max(0, layout.rows.size - 1)
+    val initial    = clampInt(math.max(1L, lengthSeed + rowGaps))
+
+    def measureAt(areaHeight: Int): Option[Int] =
+      val columns = tracks(Rect(0, 0, math.max(0, width), areaHeight)).columns.map(_.width)
+      val rows    = layout.rows.indices.map { index =>
+        layout.rows(index) match
+          case Constraint.Length(cells) => Some(math.max(0, cells))
+          case Constraint.Auto          => rowHeight(columns)(index)
+          case _                        => None
+      }
+      LayoutItem.allOrNone(rows).map(heights => clampInt(heights.foldLeft(0L)(_ + _) + rowGaps))
+
+    @scala.annotation.tailrec
+    def refine(candidate: Int, seen: Set[Int], rounds: Int): Option[Int] =
+      measureAt(candidate) match
+        case Some(next) if next == candidate                                => Some(next)
+        case Some(next) if !seen.contains(next) && rounds < MaxRefineRounds =>
+          refine(next, seen + next, rounds + 1)
+        case _                                                              => None
+
+    if layout.rows.contains(Constraint.Auto) then refine(initial, Set(initial), 0)
+    else measureAt(initial)

@@ -77,18 +77,25 @@ final case class GroupedBarChart(
     if area.isEmpty || groups.isEmpty || chartHeight <= 0 || barWidth <= 0 then ()
     else
       val ceiling   = scaleCeiling
-      val stride    = ColumnChart.stride(barWidth, barGap)
+      val stride    = math.max(1L, barWidth.toLong + barGap.toLong)
+      val areaLeft  = area.x.toLong
+      val areaRight = math.min(area.x.toLong + area.width, Int.MaxValue.toLong + 1L)
       // A group starts where the one before it ended, so the left edges are accumulated rather than computed from the
       // index: groups may hold different numbers of bars, and multiplying an index by a fixed width would then place
       // every group after the first in the wrong column.
-      var groupLeft = area.x
-      groups.foreach { group =>
+      var groupLeft = areaLeft
+      val it        = groups.iterator
+      while it.hasNext && groupLeft < areaRight do
+        val group      = it.next()
         val groupWidth = widthOf(group, stride)
-        if groupWidth > 0 && groupLeft + groupWidth <= area.right then
-          group.bars.zipWithIndex.foreach { (bar, index) =>
+        if groupWidth > 0L && groupLeft >= areaLeft && groupLeft + groupWidth <= areaRight then
+          var index = 0
+          val bars  = group.bars.iterator
+          while bars.hasNext do
+            val bar = bars.next()
             BlockLadder.fillColumn(
               buffer,
-              x = groupLeft + index * stride,
+              x = (groupLeft + index.toLong * stride).toInt,
               columns = barWidth,
               bottom = area.y + chartHeight - 1,
               top = area.y,
@@ -99,12 +106,12 @@ final case class GroupedBarChart(
               style = barStyle.patch(bar.style),
               set = barSet,
             )
-          }
-          if showLabels then ColumnChart.drawCentredLabel(buffer, area, groupLeft, groupWidth, group.label, labelStyle)
+            index += 1
+          if showLabels then
+            ColumnChart.drawCentredLabel(buffer, area, groupLeft.toInt, groupWidth.toInt, group.label, labelStyle)
         // The gap is added even for a group that was dropped, so dropping one does not shuffle the rest leftwards
         // into columns the reader has already learned to associate with another group.
-        groupLeft += groupWidth + math.max(0, groupGap)
-      }
+        groupLeft += groupWidth + math.max(0L, groupGap.toLong)
 
   /** Columns from a group's left edge to just past its last bar. A group with no bars occupies nothing at all.
     *
@@ -115,8 +122,8 @@ final case class GroupedBarChart(
     * three-column bars a column apart measured four and painted five. It then passed the "does this group fit" test
     * against an area one column too small and drew that column outside it, over whatever the layout put next door.
     */
-  private def widthOf(group: BarGroup, stride: Int): Int =
-    if group.bars.isEmpty then 0 else (group.bars.size - 1) * stride + barWidth
+  private def widthOf(group: BarGroup, stride: Long): Long =
+    if group.bars.isEmpty then 0L else (group.bars.size - 1L) * stride + barWidth.toLong
 
   /** The top of the shared scale, at least one so an all-zero chart cannot divide by zero. */
   private def scaleCeiling: Long =

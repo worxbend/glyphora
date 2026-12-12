@@ -370,7 +370,7 @@ final class AnsiParser:
     spans.clear()
     spans ++= cells.spans
     columns = cells.width
-    tail = Line(spans.toVector).styledGraphemes(Style.Default).foldLeft("")((_, grapheme) => grapheme.cluster)
+    tail = cells.lastCluster
 
   /** Width of flushed text. Callers flush first; tab expansion never rescans the growing line. */
   private def lineWidth: Int = columns
@@ -471,31 +471,40 @@ object AnsiParser:
   * it starts at, and an empty string on each further column a wide cluster covers. Built from the line's spans when an
   * overwrite needs it and turned back into spans straight after, so the append path never pays for it.
   */
-private final class LineCells private (columns: ArrayBuffer[(String, Style)]):
+private final case class CellSlot(cluster: String, style: Style)
+
+/** The line an [[AnsiParser]] is rewriting after a `\r`, one entry per display column: a grapheme cluster on the column
+  * it starts at, and an empty string on each further column a wide cluster covers. Built from the line's spans when an
+  * overwrite needs it and turned back into spans straight after, so the append path never pays for it.
+  */
+private final class LineCells private (columns: ArrayBuffer[CellSlot]):
 
   def width: Int = columns.size
+
+  /** The final grapheme cluster on the line, or empty when the line has no columns. */
+  def lastCluster: String = leadAtOrBefore(width - 1).fold("")(columns(_).cluster)
 
   /** Writes `text` from `column` on, cluster by cluster, and answers the column after the last one written. */
   def write(column: Int, text: String, style: Style): Int =
     var at         = column
     val previous   = leadBefore(column).filter { lead =>
-      val prior = columns(lead)._1
+      val prior = columns(lead).cluster
       CharWidth.graphemeClusters(prior + text).nextOption().exists(_ != prior)
     }
-    val input      = previous.fold(text)(lead => columns(lead)._1 + text)
-    val firstStyle = previous.fold(style)(lead => columns(lead)._2)
+    val input      = previous.fold(text)(lead => columns(lead).cluster + text)
+    val firstStyle = previous.fold(style)(lead => columns(lead).style)
     previous.foreach(lead => at = lead)
     var first      = true
     CharWidth.graphemeClusters(input).foreach { cluster =>
       val w = CharWidth.of(cluster)
       if w == 0 then
         // a zero-width cluster joins the cluster before it, as it would have had the two arrived together
-        leadBefore(at).foreach(lead => columns(lead) = (columns(lead)._1 + cluster, columns(lead)._2))
+        appendToLeadBefore(at, cluster)
       else
         padTo(at)
         (at until math.min(at + w, width)).foreach(clearClusterAt)
         (at until at + w).foreach { index =>
-          val entry = (if index == at then cluster else "", if first then firstStyle else style)
+          val entry = CellSlot(if index == at then cluster else "", if first then firstStyle else style)
           if index < width then columns(index) = entry else columns += entry
         }
         at += w
@@ -513,28 +522,40 @@ private final class LineCells private (columns: ArrayBuffer[(String, Style)]):
   def blank(from: Int, until: Int): Unit =
     (from until math.min(until, width)).foreach { index =>
       clearClusterAt(index)
-      columns(index) = (" ", columns(index)._2)
+      columns(index) = columns(index).copy(cluster = " ")
     }
 
   /** Extends the line with default-style spaces until it is `column` wide. */
   def padTo(column: Int): Unit =
-    while width < column do columns += ((" ", Style.Default))
+    while width < column do columns += CellSlot(" ", Style.Default)
 
   /** The line as spans, adjacent columns of one style merged into one span. */
   def spans: Seq[Span] =
     val out                  = ArrayBuffer.empty[Span]
     val run                  = StringBuilder()
     var style: Option[Style] = None
-    columns.foreach { (cluster, cellStyle) =>
-      if cluster.nonEmpty then
-        if !style.contains(cellStyle) then
+    columns.foreach { slot =>
+      if slot.cluster.nonEmpty then
+        if !style.contains(slot.style) then
           style.foreach(previous => out += Span(run.result(), previous))
           run.clear()
-          style = Some(cellStyle)
-        run.append(cluster)
+          style = Some(slot.style)
+        run.append(slot.cluster)
     }
     style.foreach(previous => out += Span(run.result(), previous))
     out.toSeq
+
+  private def appendGrapheme(cluster: String, graphemeWidth: Int, style: Style): Unit =
+    if graphemeWidth == 0 then appendToLeadBefore(width, cluster)
+    else
+      columns += CellSlot(cluster, style)
+      (1 until graphemeWidth).foreach(_ => columns += CellSlot("", style))
+
+  private def appendToLeadBefore(column: Int, cluster: String): Unit =
+    leadBefore(column).foreach { lead =>
+      val slot = columns(lead)
+      columns(lead) = slot.copy(cluster = slot.cluster + cluster)
+    }
 
   /** Replaces the whole cluster covering `index` with spaces, so writing over part of a wide character never leaves the
     * other part half-drawn.
@@ -542,16 +563,16 @@ private final class LineCells private (columns: ArrayBuffer[(String, Style)]):
   private def clearClusterAt(index: Int): Unit =
     leadAtOrBefore(index).foreach { lead =>
       var column = lead
-      columns(column) = (" ", columns(column)._2)
+      columns(column) = columns(column).copy(cluster = " ")
       column += 1
-      while column < width && columns(column)._1.isEmpty do
-        columns(column) = (" ", columns(column)._2)
+      while column < width && columns(column).cluster.isEmpty do
+        columns(column) = columns(column).copy(cluster = " ")
         column += 1
     }
 
   private def leadAtOrBefore(index: Int): Option[Int] =
     var column = math.min(index, width - 1)
-    while column >= 0 && columns(column)._1.isEmpty do column -= 1
+    while column >= 0 && columns(column).cluster.isEmpty do column -= 1
     Option.when(column >= 0)(column)
 
   private def leadBefore(index: Int): Option[Int] = if index <= 0 then None else leadAtOrBefore(index - 1)
@@ -559,16 +580,8 @@ private final class LineCells private (columns: ArrayBuffer[(String, Style)]):
 private object LineCells:
 
   def of(spans: Iterable[Span]): LineCells =
-    val columns = ArrayBuffer.empty[(String, Style)]
+    val cells = new LineCells(ArrayBuffer.empty)
     Line(spans.toVector).styledGraphemes(Style.Default).foreach { grapheme =>
-      if grapheme.width == 0 then
-        var prev = columns.length - 1
-        while prev >= 0 && columns(prev)._1.isEmpty do prev -= 1
-        if prev >= 0 then
-          val (symbol, style) = columns(prev)
-          columns(prev) = (symbol + grapheme.cluster, style)
-      else
-        columns += ((grapheme.cluster, grapheme.style))
-        (1 until grapheme.width).foreach(_ => columns += (("", grapheme.style)))
+      cells.appendGrapheme(grapheme.cluster, grapheme.width, grapheme.style)
     }
-    new LineCells(columns)
+    cells

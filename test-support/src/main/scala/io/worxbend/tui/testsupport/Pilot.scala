@@ -15,7 +15,7 @@ import io.worxbend.tui.core.{
   Size,
 }
 import io.worxbend.tui.runtime.{A11yAudit, A11yFinding, RenderThread, RunnerError}
-import io.worxbend.tui.terminal.HeadlessBackend
+import io.worxbend.tui.terminal.{BackendError, HeadlessBackend}
 
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
@@ -672,10 +672,23 @@ final class Pilot private (
       case Some(error) => CallSite.fail(s"the tui-pilot-app thread died with $error", error)
       case None        =>
         runFailure.get() match
-          case Some(error) => CallSite.fail(s"the app's runner returned a failure: ${error.message}")
+          case Some(error) =>
+            val message = s"the app's runner returned a failure: ${error.message}"
+            Pilot.causeOf(error) match
+              case Some(cause) => CallSite.fail(message, cause)
+              case None        => CallSite.fail(message)
           case None        => ()
 
 object Pilot:
+
+  /** The underlying throwable carried by `error`, when a runner case or teardown recorded one. */
+  private def causeOf(error: RunnerError): Option[Throwable] =
+    error match
+      case RunnerError.Handler(cause)                     => Some(cause)
+      case RunnerError.QueuedTask(failures)               => Some(failures.first)
+      case RunnerError.Backend(BackendError.Io(cause), _) => Some(cause)
+      case RunnerError.Backend(_, Some(failures))         => Some(failures.first)
+      case _                                              => error.cleanupFailures.headOption
 
   /** The ESC control code that opens every escape sequence sent through [[Pilot.sendEscape]]. */
   private val Esc: Int = 0x1b
@@ -696,12 +709,12 @@ object Pilot:
   /** The pilot's patience, shared by [[Pilot.waitForIdle]], [[Pilot.waitUntil]], [[Pilot.waitForDraws]] and
     * [[Pilot.awaitTermination]] so that one value sets how long a test waits before reporting a hung app.
     *
-    * Ten seconds, not two: every wait returns the moment its condition holds, so the figure only bounds how long a
-    * genuinely hung app takes to fail. Two seconds was crossed by healthy apps — a test class's JVM is forked cold, and
-    * its first frame on a machine running the whole suite (load above 12 on 16 cores) took longer than that, failing
-    * with "did not go idle" at the first `waitForIdle`.
+    * Thirty seconds, not ten: every wait returns the moment its condition holds, so the figure only bounds how long a
+    * genuinely hung app takes to fail. Ten seconds was crossed by healthy apps — a test class's JVM is forked cold, and
+    * its first frame on a heavily loaded machine running the whole suite concurrently (200+ forked JVMs) took longer
+    * than that, failing with "did not go idle" at the first `waitForIdle`.
     */
-  private[testsupport] val DefaultTimeout: FiniteDuration = 10.seconds
+  private[testsupport] val DefaultTimeout: FiniteDuration = 30.seconds
 
   /** Starts `app` — any blocking expression that drives a runner over `backend` — on a daemon thread and hands back the
     * driver. The caller owns its lifetime: prefer [[using]], or always call [[Pilot.close]] in a `finally` around

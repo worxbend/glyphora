@@ -114,6 +114,9 @@ final case class DropdownElement(
 ) extends Element:
   type Self = DropdownElement
 
+  /** Caps how many options the open popup shows at once; a longer list scrolls past it as the highlight moves. */
+  def maxVisibleRows(rows: Int): DropdownElement = copy(maxVisibleRows = rows)
+
   /** This dropdown with a click outside its open list *not* spent on closing it: the list closes and the click goes on
     * to the control under the pointer, as if no list had been showing — for a toolbar of pickers where a click on the
     * next picker should open it at once. Esc, Tab and a click on the row itself still close the list as before.

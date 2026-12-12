@@ -2,7 +2,6 @@ package io.worxbend.tui.dsl
 
 import io.worxbend.tui.widgets.NoticeLevel
 
-import scala.util.DynamicVariable
 import scala.util.matching.Regex
 
 /** Every word and marker the framework draws on its own, in one table an application can translate.
@@ -280,14 +279,18 @@ object Messages:
   /** The table the built-ins on this thread read. A `TuiApp` run binds it around each frame and each event to the app's
     * own [[TuiApp.messages]]; per thread, so two runners in one JVM keep their own.
     */
-  private[dsl] val current: DynamicVariable[Messages] = DynamicVariable(Default)
+  private[dsl] val current: ThreadLocal[Messages] = ThreadLocal.withInitial(() => Default)
 
   /** The table in force on the calling thread: the running app's inside a frame or a handler, the one [[scoped]]
     * installed inside its block, [[io.worxbend.tui.dsl.Messages.Default Default]] otherwise.
     */
-  def active: Messages = current.value
+  def active: Messages = current.get()
 
   /** Runs `body` with `messages` as the table every built-in on this thread reads — for a [[Snapshot]], a
     * `Console.print` or a `Prompt` run outside any `TuiApp`. Restores the previous table afterwards, even on a throw.
     */
-  def scoped[A](messages: Messages)(body: => A): A = current.withValue(messages)(body)
+  def scoped[A](messages: Messages)(body: => A): A =
+    val previous = current.get()
+    current.set(messages)
+    try body
+    finally current.set(previous)

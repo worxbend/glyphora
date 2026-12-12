@@ -1,7 +1,7 @@
 package io.worxbend.tui.testsupport
 
 import io.worxbend.tui.core.{Color, Event, KeyCode, KeyEvent, Size, Style}
-import io.worxbend.tui.runtime.{EventOutcome, Frame, RunnerError, RunnerHandle, TerminalRunner}
+import io.worxbend.tui.runtime.{EventOutcome, Frame, QueuedTaskFailures, RunnerError, RunnerHandle, TerminalRunner}
 import io.worxbend.tui.terminal.{BackendError, HeadlessBackend}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -76,7 +76,49 @@ final class PilotFailureSpec extends AnyFunSuite:
     val pilot   = Pilot.start(backend)(Left(failure))
     val error   = intercept[AssertionError](pilot.awaitTermination())
     assert(error.getMessage.contains("terminal not supported: cannot restore"))
+    assert(Option(error.getCause).isEmpty)
     assert(intercept[AssertionError](pilot.screenLines).getMessage.contains("cannot restore"))
+
+  test("RunnerError.Handler preserves the underlying throwable as getCause"):
+    val backend = HeadlessBackend(Size(10, 3))
+    val cause   = IllegalStateException(Boom)
+    val pilot   = Pilot.start(backend)(Left(RunnerError.Handler(cause)))
+    val error   = intercept[AssertionError](pilot.awaitTermination())
+    assert(error.getMessage.contains(Boom))
+    assert(error.getCause eq cause)
+
+  test("RunnerError.QueuedTask preserves the first queued throwable as getCause"):
+    val backend = HeadlessBackend(Size(10, 3))
+    val cause   = IllegalStateException("queued task boom")
+    val pilot   = Pilot.start(backend)(Left(RunnerError.QueuedTask(QueuedTaskFailures(cause, 2))))
+    val error   = intercept[AssertionError](pilot.awaitTermination())
+    assert(error.getMessage.contains("queued task boom"))
+    assert(error.getCause eq cause)
+
+  test("RunnerError.Backend preserves Io cause, queued-task fallback, and cleanup fallback as getCause"):
+    val backend = HeadlessBackend(Size(10, 3))
+
+    val ioCause = java.io.IOException("stream closed")
+    val ioError = intercept[AssertionError](
+      Pilot.start(backend)(Left(RunnerError.Backend(BackendError.Io(ioCause)))).awaitTermination()
+    )
+    assert(ioError.getCause eq ioCause)
+
+    val taskCause = IllegalStateException("earlier task failed")
+    val taskError = intercept[AssertionError](
+      Pilot
+        .start(backend)(
+          Left(RunnerError.Backend(BackendError.UnsupportedTerminal("no tty"), Some(QueuedTaskFailures(taskCause, 1))))
+        )
+        .awaitTermination()
+    )
+    assert(taskError.getCause eq taskCause)
+
+    val cleanupCause   = IllegalStateException("restore failed")
+    val cleanupFailure = RunnerError.Backend(BackendError.NotInRawMode)
+    cleanupFailure.addCleanupFailure(cleanupCause)
+    val cleanupError   = intercept[AssertionError](Pilot.start(backend)(Left(cleanupFailure)).awaitTermination())
+    assert(cleanupError.getCause eq cleanupCause)
 
   /** The app blocks on a latch rather than on a sleep so the busy app outlives the assertion by microseconds instead of
     * seconds: a test that leaves a live app thread behind hands its cost to whatever runs next, which on a two-core CI

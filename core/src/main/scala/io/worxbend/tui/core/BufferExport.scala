@@ -57,55 +57,67 @@ object BufferExport:
     * every linked run. The picture is `area.width * cellWidth` by `area.height * cellHeight` pixels.
     */
   def svg(buffer: Buffer, options: ExportOptions = ExportOptions()): String =
-    val width      = buffer.area.width * options.cellWidth
-    val height     = buffer.area.height * options.cellHeight
-    val fontSize   = math.max(1, math.round(options.cellHeight * 0.72).toInt)
-    val baseline   = math.round(options.cellHeight * 0.75).toInt
-    val out        = StringBuilder()
+    val width    = buffer.area.width * options.cellWidth
+    val height   = buffer.area.height * options.cellHeight
+    val fontSize = math.max(1, math.round(options.cellHeight * 0.72).toInt)
+    val layout   = SvgLayout(
+      buffer.area,
+      options.cellWidth,
+      options.cellHeight,
+      math.round(options.cellHeight * 0.75).toInt,
+    )
+    val out      = StringBuilder()
     out ++= s"""<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height""""
-    out ++= s""" font-family="${escapeXml(options.font)}" font-size="$fontSize">"""
-    out += '\n'
+    out ++= s""" font-family="${escapeXml(options.font)}" font-size="$fontSize">\n"""
     if options.title.nonEmpty then out ++= s"  <title>${escapeXml(options.title)}</title>\n"
-    out ++= s"""  <rect width="100%" height="100%" fill="${hex(resolveBackground(options))}"/>"""
-    out += '\n'
-    val runs       = segments(buffer)
-    val background = runs.flatMap { run =>
+    out ++= s"""  <rect width="100%" height="100%" fill="${hex(resolveBackground(options))}"/>\n"""
+    val rects    = StringBuilder()
+    val texts    = StringBuilder()
+    segments(buffer).foreach { run =>
       val painted = Painted(run.style, options)
-      painted.background.map { color =>
-        val x = (run.x - buffer.area.x) * options.cellWidth
-        val y = (run.y - buffer.area.y) * options.cellHeight
-        s"""  <rect x="$x" y="$y" width="${run.columns * options.cellWidth}" height="${options.cellHeight}" fill="${hex(
-            color
-          )}"/>"""
-      }
+      appendSvgBackground(rects, run, painted, layout)
+      appendSvgText(texts, run, painted, layout)
     }
-    if background.nonEmpty then
-      out ++= "  <g>\n"
-      background.foreach(rect => out ++= rect ++= "\n")
-      out ++= "  </g>\n"
-    out ++= "  <g>\n"
-    runs.foreach { run =>
-      val painted = Painted(run.style, options)
-      val shown   = if painted.decoration.nonEmpty then padded(run) else run.text
-      if shown.nonEmpty && !painted.hidden then
-        val x          = (run.x - buffer.area.x) * options.cellWidth
-        val y          = (run.y - buffer.area.y) * options.cellHeight + baseline
-        val attributes = StringBuilder()
-        attributes ++= s""" x="$x" y="$y" textLength="${CharWidth.of(
-            shown
-          ) * options.cellWidth}" lengthAdjust="spacingAndGlyphs""""
-        attributes ++= s""" fill="${hex(painted.foreground)}" xml:space="preserve""""
-        if painted.bold then attributes ++= """ font-weight="bold""""
-        if painted.italic then attributes ++= """ font-style="italic""""
-        if painted.dim then attributes ++= """ opacity="0.6""""
-        painted.decoration.foreach(decoration => attributes ++= s""" text-decoration="$decoration"""")
-        val text       = s"<text${attributes.result()}>${escapeXml(shown)}</text>"
-        out ++= "    "
-        out ++= run.style.link.flatMap(webHref).fold(text)(url => s"""<a href="${escapeXml(url)}">$text</a>""")
-        out += '\n'
-    }
-    out ++= "  </g>\n</svg>\n"
+    if rects.nonEmpty then out ++= "  <g>\n" ++= rects ++= "  </g>\n"
+    out ++= "  <g>\n" ++= texts ++= "  </g>\n</svg>\n"
     out.result()
+
+  private final case class SvgLayout(area: Rect, cellWidth: Int, cellHeight: Int, baseline: Int):
+    def xOf(column: Int): Int = (column - area.x) * cellWidth
+    def yOf(row: Int): Int    = (row - area.y) * cellHeight
+
+  private def appendSvgBackground(
+      out: StringBuilder,
+      run: Segment,
+      painted: Painted,
+      layout: SvgLayout,
+  ): Unit =
+    painted.background.foreach { color =>
+      val x     = layout.xOf(run.x)
+      val y     = layout.yOf(run.y)
+      val width = run.columns * layout.cellWidth
+      out ++= s"""  <rect x="$x" y="$y" width="$width" height="${layout.cellHeight}" fill="${hex(color)}"/>\n"""
+    }
+
+  private def appendSvgText(
+      out: StringBuilder,
+      run: Segment,
+      painted: Painted,
+      layout: SvgLayout,
+  ): Unit =
+    val shown = if painted.decoration.nonEmpty then padded(run) else run.text
+    if shown.nonEmpty && !painted.hidden then
+      val x          = layout.xOf(run.x)
+      val y          = layout.yOf(run.y) + layout.baseline
+      val textWidth  = CharWidth.of(shown) * layout.cellWidth
+      val attributes = StringBuilder()
+      attributes ++= s""" x="$x" y="$y" textLength="$textWidth" lengthAdjust="spacingAndGlyphs""""
+      attributes ++= s""" fill="${hex(painted.foreground)}" xml:space="preserve""""
+      appendStyleAttributes(attributes, painted, StyleAttributeFormat.Xml)
+      val text       = s"<text${attributes.result()}>${escapeXml(shown)}</text>"
+      out ++= "    "
+      out ++= wrapWebLink(text, run.style.link, "")
+      out += '\n'
 
   /** An HTML document showing `buffer` in a `<pre>`: one `<span>` per run of same-styled cells carrying inline CSS, an
     * `<a href>` around every linked run, rows separated by newlines. Wide graphemes need no special treatment here —
@@ -132,18 +144,32 @@ object BufferExport:
         val css  = StringBuilder()
         css ++= s"color:${hex(painted.foreground)}"
         painted.background.foreach(color => css ++= s";background:${hex(color)}")
-        if painted.bold then css ++= ";font-weight:bold"
-        if painted.italic then css ++= ";font-style:italic"
-        if painted.dim then css ++= ";opacity:0.6"
+        appendStyleAttributes(css, painted, StyleAttributeFormat.Css)
         if painted.hidden then css ++= ";visibility:hidden"
-        painted.decoration.foreach(decoration => css ++= s";text-decoration:$decoration")
         val span = s"""<span style="${css.result()}">${escapeXml(text)}</span>"""
-        out ++= run.style.link
-          .flatMap(webHref)
-          .fold(span)(url => s"""<a href="${escapeXml(url)}" style="color:inherit">$span</a>""")
+        out ++= wrapWebLink(span, run.style.link, """ style="color:inherit"""")
     }
     out ++= "</pre>\n</body>\n</html>\n"
     out.result()
+
+  private enum StyleAttributeFormat(val prefix: String, val assign: String, val suffix: String):
+    case Xml extends StyleAttributeFormat(" ", "=\"", "\"")
+    case Css extends StyleAttributeFormat(";", ":", "")
+
+  private def appendStyleAttributes(
+      out: StringBuilder,
+      painted: Painted,
+      format: StyleAttributeFormat,
+  ): Unit =
+    def appendAttr(name: String, value: String): Unit =
+      out ++= format.prefix ++= name ++= format.assign ++= value ++= format.suffix
+    if painted.bold then appendAttr("font-weight", "bold")
+    if painted.italic then appendAttr("font-style", "italic")
+    if painted.dim then appendAttr("opacity", "0.6")
+    painted.decoration.foreach(appendAttr("text-decoration", _))
+
+  private def wrapWebLink(content: String, link: Option[String], extraAttrs: String): String =
+    link.flatMap(webHref).fold(content)(url => s"""<a href="${escapeXml(url)}"$extraAttrs>$content</a>""")
 
   /** `buffer` as styled ANSI text, one row per line with every column written — trailing blanks included, so the
     * frame's width survives a round trip through a parser. Each run of same-styled cells is preceded by one absolute
@@ -248,27 +274,37 @@ object BufferExport:
     val runs = Seq.newBuilder[Segment]
     var y    = buffer.area.y
     while y < buffer.area.bottom do
-      var x = buffer.area.x
-      while x < buffer.area.right do
-        val start = x
-        val style = buffer.get(x, y).style
-        val text  = StringBuilder()
-        var open  = true
-        while open && x < buffer.area.right do
-          val cell   = buffer.get(x, y)
-          val isWide = buffer.isContinuation(x + 1, y)
-          if x == start then
-            // a wide grapheme is a run of its own: its one <text> spans both columns and nothing joins it
-            text ++= TerminalText.guardedSymbol(cell.symbol)
-            x += (if isWide then 2 else 1)
-            open = !isWide
-          else if cell.style != style || isWide then open = false
-          else
-            text ++= TerminalText.guardedSymbol(cell.symbol)
-            x += 1
-        runs += Segment(start, y, x - start, trimTrailingBlanks(text.result()), style)
+      appendRowSegments(buffer, y, runs)
       y += 1
     runs.result()
+
+  private def appendRowSegments(
+      buffer: Buffer,
+      y: Int,
+      runs: scala.collection.mutable.Builder[Segment, Seq[Segment]],
+  ): Unit =
+    @scala.annotation.tailrec
+    def extend(col: Int, style: Style, text: StringBuilder): Int =
+      if col >= buffer.area.right then col
+      else
+        val cell = buffer.get(col, y)
+        if cell.style != style || buffer.isContinuation(col + 1, y) then col
+        else
+          text ++= TerminalText.guardedSymbol(cell.symbol)
+          extend(col + 1, style, text)
+
+    var x = buffer.area.x
+    while x < buffer.area.right do
+      val start = x
+      val first = buffer.get(start, y)
+      val text  = StringBuilder()
+      text ++= TerminalText.guardedSymbol(first.symbol)
+      x =
+        if buffer.isContinuation(start + 1, y) then
+          // a wide grapheme is a run of its own: its one <text> spans both columns and nothing joins it
+          start + 2
+        else extend(start + 1, first.style, text)
+      runs += Segment(start, y, x - start, trimTrailingBlanks(text.result()), first.style)
 
   /** The run's text with its trailing blanks restored — by display width, not character count, so a two-column grapheme
     * in a one-cell run gets no blank after it.
@@ -302,12 +338,13 @@ object BufferExport:
       val reversed   = style.modifiers.hasAny(Modifiers.Reverse)
       val foreground = if reversed then bg.getOrElse(resolveBackground(options)) else fg
       val background = if reversed then Some(fg) else bg
-      val lines      = Seq(
-        Option.when(style.modifiers.hasAny(Modifiers.Underline) || style.underlineDrawsOnBlank)(
-          "underline"
-        ),
-        Option.when(style.modifiers.hasAny(Modifiers.CrossedOut))("line-through"),
-      ).flatten
+      val underlined = style.modifiers.hasAny(Modifiers.Underline) || style.underlineDrawsOnBlank
+      val crossedOut = style.modifiers.hasAny(Modifiers.CrossedOut)
+      val decoration = (underlined, crossedOut) match
+        case (true, true)   => Some("underline line-through")
+        case (true, false)  => Some("underline")
+        case (false, true)  => Some("line-through")
+        case (false, false) => None
       Painted(
         foreground,
         background,
@@ -315,7 +352,7 @@ object BufferExport:
         italic = style.modifiers.hasAny(Modifiers.Italic),
         dim = style.modifiers.hasAny(Modifiers.Dim),
         hidden = style.modifiers.hasAny(Modifiers.Hidden),
-        decoration = Option.when(lines.nonEmpty)(lines.mkString(" ")),
+        decoration = decoration,
       )
 
   /** The export's text colour. A `Color.Reset` there means the default foreground, which the palette never sees. */

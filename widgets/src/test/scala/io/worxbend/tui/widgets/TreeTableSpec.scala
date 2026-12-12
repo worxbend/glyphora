@@ -98,3 +98,16 @@ final class TreeTableSpec extends AnyFunSuite:
       if !area.contains(x, y)
     do assert(buffer.get(x, y) == sentinel)
     table.render(Rect(0, 0, 0, 0), buffer, state)
+
+  test("steady rendering and empty-area rendering leave TreeState.version unchanged"):
+    val state   = TreeState.keyed(_.label)
+    val _       = rendered(table, state, 28, 4)
+    val settled = state.version
+    val _       = rendered(table, state, 28, 4)
+    assert(state.version == settled)
+
+    state.offset = 1
+    val beforeEmpty = state.version
+    table.render(Rect(0, 0, 0, 0), Buffer(Rect(0, 0, 28, 4)), state)
+    assert(state.version == beforeEmpty)
+    assert(state.offset == 1)

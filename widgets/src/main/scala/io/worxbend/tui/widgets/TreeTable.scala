@@ -47,26 +47,50 @@ final case class TreeTable[K](
 ) extends StatefulWidget[TreeState[K]]:
 
   def render(area: Rect, buffer: Buffer, state: TreeState[K]): Unit =
-    val visible    = state.view(nodes)
-    val selected   = state.selected.flatMap(visible.indices.get)
-    val bodyHeight = math.max(0, area.height - 1)
-    state.offset = ScrollWindow.offsetFor(state.offset, selected, visible.rows.size, math.max(1, bodyHeight))
     if !area.isEmpty then
+      val visible     = state.view(nodes)
+      val selected    = state.selected.flatMap(visible.indices.get)
+      val bodyHeight  = math.max(0, area.height - 1)
+      val nextOffset  = ScrollWindow.offsetFor(state.offset, selected, visible.rows.size, math.max(1, bodyHeight))
+      if nextOffset != state.offset then state.offset = nextOffset
       val constraints = TableColumns.resolve(widths, Iterator(columns.size), area.width)
-      val segments = Layout(Direction.Horizontal, constraints, columnSpacing, Flex.Start).split(area.copy(height = 1))
-      drawRow(buffer, segments, area.y, columns, headerStyle)
-      visible.rows.slice(state.offset, state.offset + bodyHeight).zipWithIndex.foreach { (row, line) =>
+      val segments    =
+        Layout(Direction.Horizontal, constraints, columnSpacing, Flex.Start).split(area.copy(height = 1))
+      drawCells(buffer, segments, area.y, columns, headerStyle)
+      val end         = math.min(visible.rows.size, state.offset + bodyHeight)
+      var rowIndex    = state.offset
+      var line        = 0
+      while rowIndex < end do
+        val row      = visible.rows(rowIndex)
         val y        = area.y + 1 + line
         val rowArea  = Rect(area.x, y, area.width, 1)
         val rowStyle = if state.selected.contains(row.key) then style.patch(highlightStyle) else style
         buffer.setStyle(rowArea, rowStyle)
-        drawRow(buffer, segments, y, treeCell(row, state) +: cells(row.key), rowStyle)
-      }
+        drawTreeRow(buffer, segments, y, treeCell(row, state), cells(row.key), rowStyle)
+        rowIndex += 1
+        line += 1
 
-  private def drawRow(buffer: Buffer, segments: Seq[Rect], y: Int, texts: Seq[String], rowStyle: Style): Unit =
-    segments.zip(texts).foreach { (segment, text) =>
-      if !segment.isEmpty then buffer.setString(segment.x, y, CharWidth.substringByWidth(text, segment.width), rowStyle)
-    }
+  private def drawCell(buffer: Buffer, segment: Rect, y: Int, text: String, rowStyle: Style): Unit =
+    if !segment.isEmpty then buffer.setString(segment.x, y, CharWidth.substringByWidth(text, segment.width), rowStyle)
+
+  private def drawCells(buffer: Buffer, segments: Seq[Rect], y: Int, texts: Seq[String], rowStyle: Style): Unit =
+    val segIt  = segments.iterator
+    val textIt = texts.iterator
+    while segIt.hasNext && textIt.hasNext do drawCell(buffer, segIt.next(), y, textIt.next(), rowStyle)
+
+  private def drawTreeRow(
+      buffer: Buffer,
+      segments: Seq[Rect],
+      y: Int,
+      first: String,
+      rest: Seq[String],
+      rowStyle: Style,
+  ): Unit =
+    val segIt = segments.iterator
+    if segIt.hasNext then
+      drawCell(buffer, segIt.next(), y, first, rowStyle)
+      val restIt = rest.iterator
+      while segIt.hasNext && restIt.hasNext do drawCell(buffer, segIt.next(), y, restIt.next(), rowStyle)
 
   private def treeCell(row: Tree.Row[K], state: TreeState[K]): String =
     val marker =

@@ -71,8 +71,11 @@ final case class Toolbar(
 ) extends Widget
     with Measured:
 
+  private val safeGap: Int      = math.max(0, gap)
+  private val dividerWidth: Int = divider.fold(0)(CharWidth.of)
+
   /** Columns between two neighbours: the gap, or a gap either side of the divider. */
-  private val between: Int = divider.fold(math.max(0, gap))(glyph => 2 * math.max(0, gap) + CharWidth.of(glyph))
+  private val between: Int = if divider.isDefined then 2 * safeGap + dividerWidth else safeGap
 
   private val beforeWidth: Int = CharWidth.of(overflowBefore)
   private val afterWidth: Int  = CharWidth.of(overflowAfter)
@@ -136,27 +139,31 @@ final case class Toolbar(
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
       val sizes                      = widths
-      val shown                      = windowOf(sizes, area.width)
-      val Toolbar.Window(start, end) = shown
-      if start > 0 then buffer.setString(area.x, area.y, overflowBefore, style.patch(dividerStyle), area.width)
-      val placed                     = placementsOf(area, sizes, shown)
-      placed.foreach { case Toolbar.Placement(index, rect) =>
-        divider.filter(_ => index > start).foreach { glyph =>
-          val dividerX = rect.x - math.max(0, gap) - CharWidth.of(glyph)
-          if dividerX >= area.x && dividerX < area.right then
-            buffer.setString(
-              dividerX,
-              area.y,
-              glyph,
-              style.patch(dividerStyle),
-              area.right - dividerX,
-            )
-        }
-        if !rect.isEmpty then items(index).render(rect, buffer)
-      }
-      if end < items.size then
+      val Toolbar.Window(start, end) = windowOf(sizes, area.width)
+      val dividerAttr                = style.patch(dividerStyle)
+      if start > 0 then buffer.setString(area.x, area.y, overflowBefore, dividerAttr, area.width)
+      val limit                      = area.right - (if end < sizes.size then afterWidth else 0)
+      var x                          = area.x + (if start > 0 then beforeWidth else 0)
+      var index                      = start
+      val it                         = items.iterator.drop(start)
+      while index < end && it.hasNext do
+        val item  = it.next()
+        if index > start then
+          x += between
+          divider match
+            case Some(glyph) =>
+              val dividerX = x - safeGap - dividerWidth
+              if dividerX >= area.x && dividerX < area.right then
+                buffer.setString(dividerX, area.y, glyph, dividerAttr, area.right - dividerX)
+            case None        => ()
+        val size  = sizes(index)
+        val width = math.max(0, math.min(size, limit - x))
+        if width > 0 then item.render(Rect(x, area.y, width, 1), buffer)
+        x += size
+        index += 1
+      if end < sizes.size then
         val markerX = math.max(area.x, area.right - afterWidth)
-        buffer.setString(markerX, area.y, overflowAfter, style.patch(dividerStyle), area.right - markerX)
+        buffer.setString(markerX, area.y, overflowAfter, dividerAttr, area.right - markerX)
 
   /** Columns `sizes` take laid out with the gaps between them. */
   private def span(sizes: Seq[Int]): Int = sizes.sum + between * math.max(0, sizes.size - 1)

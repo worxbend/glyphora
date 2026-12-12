@@ -117,9 +117,10 @@ final class PromptComposerState(
     * caret is at the end of a non-empty draft and nothing else is open.
     */
   def ghost: Option[String] =
-    val typed = CharWidth.graphemeClusters(editor.value).toVector
-    if typed.isEmpty || !editor.isAtEnd || popup.isDefined || reverse.isDefined then None
-    else recall.continuationOf(typed)
+    if editor.value.isEmpty || !editor.isAtEnd || popup.isDefined || reverse.isDefined then None
+    else
+      val typed = CharWidth.graphemeClusters(editor.value).toVector
+      if typed.isEmpty then None else recall.continuationOf(typed)
 
   /** Inserts the [[ghost]] suggestion; answers whether there was one. */
   def acceptGhost(): Boolean =
@@ -214,6 +215,15 @@ private[tui] final case class Popup(
 
 /** Backend-independent composer painting over caller-owned state. Render-thread-only. A host can place the completion
   * list in a portal using [[popupAt]] and [[popupWidget]]; the base render never paints outside its area.
+  *
+  * @param showCursor
+  *   whether to paint the draft's cursor cell when reverse-i-search is closed
+  * @param style
+  *   base style for the prompt glyph, draft text, ghost continuation (dimmed), reverse-search bar, and completion list
+  * @param promptGlyph
+  *   prefix drawn at the start of the first row only; subsequent wrapped rows stay indented past its display width
+  * @param reverseLabel
+  *   label prefixing the bottom reverse-i-search bar while `Ctrl+R` search is active
   */
 final case class PromptComposer(
     showCursor: Boolean = true,
@@ -221,9 +231,15 @@ final case class PromptComposer(
     promptGlyph: String = "",
     reverseLabel: String = "(reverse-i-search)",
 ) extends StatefulWidget[PromptComposerState]:
-  private def glyphWidth: Int                              = CharWidth.of(promptGlyph)
+  private val glyphWidth: Int          = CharWidth.of(promptGlyph)
+  private val headlessEditor: TextArea =
+    TextArea(showCursor = false, style = style, options = TextAreaOptions(wrap = true))
+  private val cursorEditor: TextArea   =
+    if showCursor then TextArea(showCursor = true, style = style, options = TextAreaOptions(wrap = true))
+    else headlessEditor
+
   private def editor(state: PromptComposerState): TextArea =
-    TextArea(showCursor = showCursor && state.reverse.isEmpty, style = style, options = TextAreaOptions(wrap = true))
+    if state.reverse.isEmpty then cursorEditor else headlessEditor
 
   private def textArea(area: Rect, state: PromptComposerState): Rect =
     val inset = math.min(glyphWidth, area.width)
@@ -236,12 +252,13 @@ final case class PromptComposer(
 
   def render(area: Rect, buffer: Buffer, state: PromptComposerState): Unit =
     if !area.isEmpty then
-      val text  = textArea(area, state)
-      val inset = text.x - area.x
+      val text       = textArea(area, state)
+      val inset      = text.x - area.x
       if inset > 0 && text.height > 0 then
         buffer.setString(area.x, area.y, CharWidth.substringByWidth(promptGlyph, inset), style)
-      editor(state).render(text, buffer, state.editor)
-      for cell <- editor(state).caretAt(text, state.editor); rest <- state.ghost do
+      val areaEditor = editor(state)
+      areaEditor.render(text, buffer, state.editor)
+      for cell <- areaEditor.caretAt(text, state.editor); rest <- state.ghost do
         val shown = CharWidth.substringByWidth(rest.takeWhile(_ != '\n'), text.right - cell.x)
         buffer.setString(cell.x, cell.y, shown, style.dim)
         if showCursor && shown.nonEmpty then

@@ -6,6 +6,8 @@ import io.worxbend.tui.testsupport.BufferAssertions.text as bufferText
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import java.util.concurrent.atomic.AtomicReference
+
 /** Every word the framework draws on its own — a dialog's button, the palette's title, the help overlay's heading, the
   * wizard's Back/Next — comes from the [[Messages]] table an app hands in through `TuiApp.messages`, so an app shipped
   * in Spanish does not carry an English "OK" it never wrote.
@@ -70,3 +72,36 @@ final class MessagesSpec extends AnyFunSuite with PilotFixture:
     val labels = Messages.Default.withWizardBack("Atrás").withWizardNext("Siguiente").withWizardFinish("Terminar")
     assert(Messages.Default.wizardBack == "Back" && Messages.Default.wizardNext == "Next")
     assert(labels.wizardBack == "Atrás" && labels.wizardNext == "Siguiente" && labels.wizardFinish == "Terminar")
+
+  test("Messages.scoped does not leak to spawned threads and restores after an exception"):
+    val seen = AtomicReference(Option.empty[Messages])
+    Messages.scoped(Spanish) {
+      val child = Thread.ofPlatform().daemon().start { () =>
+        seen.set(Some(Messages.active))
+      }
+      child.join()
+    }
+    assert(seen.get.contains(Messages.Default))
+
+    val boom = intercept[IllegalStateException] {
+      Messages.scoped(Spanish) {
+        assert(Messages.active == Spanish)
+        throw IllegalStateException("expected")
+      }
+    }
+    assert(boom.getMessage == "expected")
+    assert(Messages.active == Messages.Default)
+
+  test("Prompt.task worker receives the enclosing Messages table explicitly"):
+    val backend = HeadlessBackend(Size(40, 8))
+    val seen    = AtomicReference(Option.empty[Messages])
+    val session = PromptSession.on(backend)
+    val pilot   = startPilot(backend) {
+      val result = Messages.scoped(Spanish) {
+        Prompt.task("Cargando")(_ => Messages.active)(using session)
+      }
+      seen.set(result)
+      Right(())
+    }
+    assert(pilot.awaitTermination())
+    assert(seen.get.contains(Spanish))

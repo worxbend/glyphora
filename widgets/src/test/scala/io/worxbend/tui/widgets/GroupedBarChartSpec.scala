@@ -93,3 +93,22 @@ final class GroupedBarChartSpec extends AnyFunSuite:
     chart.render(io.worxbend.tui.core.Rect(0, 0, 4, 1), buffer)
     val row    = (0 until 8).map(x => buffer.get(x, 0).symbol).mkString
     assert(row.drop(4).forall(_ == ' '), s"the chart painted past its area: '$row'")
+
+  test("groups near Int.MaxValue or with Int.MaxValue gaps/widths do not overflow and paint outside area"):
+    val origin = Int.MaxValue - 10
+    val buffer = Buffer(Rect(origin, 0, 10, 2))
+    val area   = Rect(Int.MaxValue - 5, 0, 4, 2)
+    val groups = Seq(BarGroup.of("", "a" -> 8), BarGroup.of("", "b" -> 8))
+    GroupedBarChart(groups, barWidth = 3, barGap = 0, groupGap = 0, max = Some(8)).render(area, buffer)
+    assert(buffer.get(Int.MaxValue - 5, 0).symbol == "█")
+    assert(buffer.get(Int.MaxValue - 3, 0).symbol == "█")
+    assert(buffer.get(Int.MaxValue - 2, 0).symbol == " ")
+    assert(buffer.get(Int.MaxValue - 1, 0).symbol == " ")
+
+    val hugeGap =
+      rendered(GroupedBarChart(groups, barWidth = 1, barGap = 0, groupGap = Int.MaxValue, max = Some(8)), 5, 1)
+    assert(trimmedLines(hugeGap) == Seq("█"))
+
+    val hugeBar =
+      rendered(GroupedBarChart(Seq(BarGroup.of("", "a" -> 8, "b" -> 8)), barWidth = Int.MaxValue, max = Some(8)), 5, 1)
+    assert(trimmedLines(hugeBar).forall(_.isEmpty))

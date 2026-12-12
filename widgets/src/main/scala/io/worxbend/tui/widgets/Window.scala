@@ -160,7 +160,7 @@ final case class Window(
 ) extends StatefulWidget[WindowState]:
 
   /** The area inside the frame. */
-  def inner(area: Rect): Rect = frame("").inner(area)
+  def inner(area: Rect): Rect = Block(borderType = borderType).inner(area)
 
   def render(area: Rect, buffer: Buffer, state: WindowState): Unit =
     if !area.isEmpty then
@@ -178,7 +178,7 @@ final case class Window(
   private def frame(label: String): Block =
     Block(
       titles = if label.isEmpty then Seq.empty else Seq(BlockTitle.top(Line.raw(label))),
-      style = style,
+      style = Style.Default,
       borderStyle = style.patch(borderStyle),
       borderType = borderType,
       titleStyle = style.patch(titleStyle),

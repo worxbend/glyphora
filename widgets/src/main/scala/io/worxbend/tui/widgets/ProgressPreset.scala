@@ -135,7 +135,7 @@ object ProgressPreset:
   /** ASCII only, with a leading `>` — the `wget`/`pip` look. */
   val Arrow: ProgressPreset = ProgressPreset("arrow", fill = "=", track = "-", head = Some(">"))
 
-  /** Braille, filling a cell from the bottom up in four steps. */
+  /** Braille, filling each column of a cell from the bottom up in four steps (eight steps total). */
   val Dots: ProgressPreset =
     ProgressPreset("dots", fill = "⣿", track = "⢀", partials = Vector("⡀", "⡄", "⡆", "⡇", "⣇", "⣧", "⣷"))
 

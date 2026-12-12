@@ -39,6 +39,13 @@ final class ImageSpec extends AnyFunSuite:
     image.render(buffer.area, buffer)
     assert(buffer.get(0, 299).style.bg.contains(green))
 
+  test("rendering into a clipped rect with height near Int.MaxValue does not overflow targetRows"):
+    val image  = Image(Vector(Vector(red), Vector(blue)))
+    val buffer = Buffer(Rect(0, 0, 1, 2))
+    image.render(Rect(0, 0, 1, Int.MaxValue), buffer)
+    assert(buffer.get(0, 0).style.fg.contains(red))
+    assert(buffer.get(0, 1).style.fg.contains(red))
+
   test("fromFile decodes a generated png"):
     val file  = java.nio.file.Files.createTempFile("glyphora", ".png")
     val awt   = java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB)

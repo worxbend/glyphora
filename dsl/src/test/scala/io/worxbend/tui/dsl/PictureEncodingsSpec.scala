@@ -1,13 +1,16 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.Size
+import io.worxbend.tui.runtime.Async
 import io.worxbend.tui.terminal.{HeadlessBackend, ImageProtocol}
 import io.worxbend.tui.testsupport.Pilot
 
 import org.scalatest.funsuite.AnyFunSuite
 
-import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, TimeUnit}
+import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, RejectedExecutionException, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
+
+import scala.concurrent.duration.DurationInt
 
 /** [[PictureEncodings]] against a running app's render owner: what happens when a submission is refused, and when the
   * protocol changes under an encode that is still running. Each test swaps the encoder seam; one JVM per test class
@@ -85,4 +88,44 @@ final class PictureEncodingsSpec extends AnyFunSuite with PilotFixture:
       pictures.foreach(picture => assert(encodings.payloadFor(picture).isEmpty))
       assert(encodings.hasFailed(pictures.last))
       assert(!encodings.hasFailed(pictures.head), "the oldest failure was evicted and is retried")
+    }
+
+  test("a submission refused due to overload keeps the active TaskScope instead of leaking a new one"):
+    withEncoder((_, _) => "UFJF") {
+      val pilot                     = startApp()
+      val (encodings, initialScope) = pilot.readOnRenderThread {
+        val made    = PictureEncodings(() => ())
+        made.protocol = Some(ImageProtocol.Kitty)
+        val _       = made.payloadFor(first)
+        val initial = made.activeScope
+        assert(initial.isDefined)
+
+        val filler = Async.scope()
+        try
+          var admitting = true
+          while admitting do
+            try filler.after(1.hour)(())
+            catch case _: RejectedExecutionException => admitting = false
+
+          assert(made.payloadFor(second).isEmpty)
+          assert(made.activeScope.exists(_ eq initial.get))
+        finally filler.close()
+
+        (made, initial)
+      }
+
+      pilot.waitUntil("the second picture to encode after overload clears") {
+        pilot.readOnRenderThread(encodings.payloadFor(second)).map(_.data).contains("UFJF")
+      }
+
+      // Closing the scope itself triggers IllegalStateException, which clears it so the next frame refreshes it.
+      initialScope.foreach(_.close())
+      pilot.readOnRenderThread {
+        val third = RgbaImage.tabulate(1, 1)((_, _) => 0xff00ff00)
+        assert(encodings.payloadFor(third).isEmpty)
+        assert(encodings.activeScope.isEmpty)
+        assert(encodings.payloadFor(third).isEmpty)
+        assert(encodings.activeScope.exists(_ ne initialScope.get))
+      }
+      quitApp(pilot)
     }

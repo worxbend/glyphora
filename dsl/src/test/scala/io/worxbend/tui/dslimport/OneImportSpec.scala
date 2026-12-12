@@ -167,3 +167,10 @@ final class OneImportSpec extends AnyFunSuite with PilotFixture:
     assert(grid.props.focusable)
     val byName: DataTableState[String] = DataTableState.keyed[String] // R1-05: the keyed form has a factory
     assert(byName.selected.isEmpty)
+
+  test("LazyListElement does not expose package-private LazyWindow outside dsl"):
+    val list = LazyListElement(3, 1, range => range.map(i => text(s"row $i")), LazyListState())
+    assert(list.count == 3)
+    assertDoesNotCompile("list.window")
+    assertDoesNotCompile("list.copy(count = 4)")
+    assertDoesNotCompile("new LazyListElement(3, 1, _ => Nil, LazyListState(), None)")

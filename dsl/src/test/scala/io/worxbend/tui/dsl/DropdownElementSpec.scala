@@ -370,3 +370,24 @@ final class DropdownElementSpec extends AnyFunSuite with PilotFixture:
     assert(node.claim == SizeClaim.OneRow)
     state.openAt(0)
     assert(node.claim == SizeClaim.OneRow)
+
+  test("maxVisibleRows caps the popup height on the Signal-bound dropdown overload"):
+    val options = Seq("eu-west", "us-east", "ap-south", "sa-east", "ca-central")
+    val chosen  = Signal(0)
+    val state   = DropdownState()
+    val app     = new TuiApp:
+      def view(using ReactiveScope, Theme): Element = dropdown(options, chosen, state).maxVisibleRows(2)
+    val backend = HeadlessBackend(Size(24, 10))
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.pressKey(KeyCode.Enter).waitForIdle()
+    // row 0: closed selector; rows 1..4: top border, 2 visible options, bottom border; row 5+: empty
+    assert(pilot.screenLines(1).trim.startsWith("╭"))
+    assert(pilot.screenLines(4).trim.startsWith("╰"))
+    assert(pilot.screenLines(5).trim.isEmpty)
+    assert(!frame(pilot).contains("ap-south"))
+    pilot.pressKey(KeyCode.Down).waitForIdle()
+    pilot.pressKey(KeyCode.Enter).waitForIdle()
+    assert(chosen.peek == 1)
+    assert(pilot.screenLines.head.trim == "▸ us-east")
+    quitApp(pilot)
