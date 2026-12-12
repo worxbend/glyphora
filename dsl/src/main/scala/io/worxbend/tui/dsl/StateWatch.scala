@@ -32,7 +32,7 @@ private[dsl] object StateWatch:
   /** Each of `states` with the version a poll compares against. */
   def versions(states: Vector[Versioned]): Vector[(Versioned, Long)] = states.map(state => state -> versionOf(state))
 
-  private def versionOf(state: Versioned): Long =
+  def versionOf(state: Versioned): Long =
     state match
       case lazyList: io.worxbend.tui.widgets.LazyListState if lazyList.missedItems => Stale
       // a scroll view that moved its offset after painting owes the frame that shows it

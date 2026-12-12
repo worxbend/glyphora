@@ -147,7 +147,7 @@ object MarkupLiteral:
 
     /** One literal part, then the hole after it unless the tag just opened took that hole as its value. */
     private def readPart(index: Int, text: String): Unit =
-      var at = closePendingTag(text)
+      var at = closePendingTag(text, index == parts.length - 1)
       while error.isEmpty && at < text.length do
         readAt(index, text, at) match
           case Right(next)   => at = next
@@ -157,15 +157,17 @@ object MarkupLiteral:
         lines.last += Piece.Hole(index, steps)
 
     /** A hole standing as a tag value must be followed immediately by the tag's `]`: consumes it, and answers the
-      * offset reading `text` starts at.
+      * offset reading `text` starts at. When the template ends right after the hole (`text.isEmpty && isLastPart`),
+      * leaves `pending` open so `finish()` reports the unclosed tag.
       */
-    private def closePendingTag(text: String): Int =
+    private def closePendingTag(text: String, isLastPart: Boolean): Int =
       pending match
-        case None                            => 0
-        case Some(_) if text.startsWith("]") =>
+        case None                                  => 0
+        case Some(_) if text.startsWith("]")       =>
           pending = None
           1
-        case Some(body)                      =>
+        case Some(_) if text.isEmpty && isLastPart => 0
+        case Some(body)                            =>
           error = Some(s"a tag whose value is an interpolated value must end right after it: [$body$$…]")
           0
 

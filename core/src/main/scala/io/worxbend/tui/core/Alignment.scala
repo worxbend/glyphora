@@ -27,7 +27,10 @@ enum Alignment:
     * @param contentWidth
     *   the display width of what is being placed, in terminal columns (not characters)
     */
-  def originAt(areaX: Int, areaWidth: Int, contentWidth: Int): Int = this match
-    case Left   => areaX
-    case Center => areaX + math.max(0, areaWidth - contentWidth) / 2
-    case Right  => areaX + math.max(0, areaWidth - contentWidth)
+  def originAt(areaX: Int, areaWidth: Int, contentWidth: Int): Int =
+    val gap    = math.max(0L, areaWidth.toLong - contentWidth.toLong)
+    val offset = this match
+      case Left   => 0L
+      case Center => gap / 2L
+      case Right  => gap
+    (areaX.toLong + offset).min(Int.MaxValue.toLong).max(Int.MinValue.toLong).toInt

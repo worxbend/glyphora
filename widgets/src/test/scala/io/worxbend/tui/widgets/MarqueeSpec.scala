@@ -1,5 +1,6 @@
 package io.worxbend.tui.widgets
 
+import io.worxbend.tui.core.{Buffer, Cell, Rect}
 import io.worxbend.tui.testsupport.BufferAssertions.{line, rendered}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -28,3 +29,14 @@ final class MarqueeSpec extends AnyFunSuite:
 
   test("empty content leaves the row blank"):
     assert(line(rendered(Marquee("", 0.millis), 6, 1), 0) == "      ")
+
+  test("oversized rect does not overflow index or spin beyond buffer bounds"):
+    val buffer = Buffer(Rect(0, 0, 10, 1))
+    Marquee("a", 250.millis).render(Rect(0, 0, Int.MaxValue, 1), buffer)
+    assert(line(buffer, 0) == "   a    a ")
+
+  test("wide cluster near Int.MaxValue does not overflow x or loop"):
+    val area   = Rect(Int.MaxValue - 1, 0, 1, 1)
+    val buffer = Buffer(area)
+    Marquee("漢", 0.millis, gap = 0).render(area, buffer)
+    assert(buffer.get(Int.MaxValue - 1, 0) == Cell.Empty)

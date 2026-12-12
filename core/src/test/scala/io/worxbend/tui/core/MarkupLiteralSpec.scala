@@ -134,6 +134,11 @@ final class MarkupLiteralSpec extends AnyFunSuite:
     val tail    = errorsOf("""import io.worxbend.tui.core.markup; val s = "red"; markup"[fg=$s bold]x[/]"""")
     assert(tail.contains("end right after"), tail)
 
+  test("an unclosed tag ending right after an interpolated value reports that ] is missing"):
+    val message =
+      errorsOf("""import io.worxbend.tui.core.{Color, markup}; val c = Color.Red; markup"[fg=$c"""")
+    assert(message.contains("never closed with ]"), message)
+
   test("a closing slash followed by an interpolated key= is rejected as a style error"):
     val message = errorsOf("""import io.worxbend.tui.core.markup; val x = 123; markup"[bold]x[/ fg=$x]"""")
     assert(message.contains("'/' is not a style"), message)

@@ -24,3 +24,14 @@ final class AlignmentSpec extends AnyFunSuite:
 
   test("content exactly as wide as the area starts at the first column whichever way it is placed"):
     Alignment.values.foreach(alignment => assert(alignment.originAt(1, 6, 6) == 1))
+
+  test("right and centre alignment saturate instead of overflowing past Int.MaxValue"):
+    assert(Alignment.Right.originAt(10, Int.MaxValue, 4) == Int.MaxValue)
+    assert(Alignment.Center.originAt(Int.MaxValue - 10, Int.MaxValue, 0) == Int.MaxValue)
+    assert(Alignment.Center.originAt(10, Int.MaxValue, 4) == 10 + (Int.MaxValue - 4) / 2)
+
+  test("degenerate negative area widths do not wrap positive in gap subtraction"):
+    assert(Alignment.Center.originAt(5, Int.MinValue, 1) == 5)
+    assert(Alignment.Right.originAt(5, Int.MinValue, 1) == 5)
+    assert(Alignment.Center.originAt(5, -5, Int.MaxValue) == 5)
+    assert(Alignment.Right.originAt(5, -5, Int.MaxValue) == 5)

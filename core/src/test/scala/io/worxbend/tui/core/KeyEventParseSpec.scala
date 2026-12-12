@@ -150,6 +150,15 @@ final class KeyEventParseSpec extends AnyFunSuite:
     assert(KeyEvent.parse("a+b").isLeft)
     assert(KeyEvent.parse("ab").isLeft)
 
+  test("parse rejects non-space whitespace and ISO control characters"):
+    assert(KeyEvent.parse("\t").isLeft)
+    assert(KeyEvent.parse("\n").isLeft)
+    assert(KeyEvent.parse("\r").isLeft)
+    assert(KeyEvent.parse("ctrl+\r").isLeft)
+    assert(KeyEvent.parse("\u001b").isLeft)
+    assert(KeyEvent.parse("\u007f").isLeft)
+    assert(KeyEvent.parse("ctrl+\u0000").isLeft)
+
   test("a bare modifier key has no spec spelling"):
     // KeyCode.Modifier exists and the input decoder can produce it, but binding one would fire part-way through
     // every chord that starts with that modifier. An application that wants "Ctrl is held" reads the key event.

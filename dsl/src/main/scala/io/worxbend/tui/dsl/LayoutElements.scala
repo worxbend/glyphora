@@ -612,13 +612,7 @@ final case class FilledElement(
   private[dsl] override def layoutOnly: Boolean                                 = true
   def widget: Widget                                                            =
     (area, buffer) =>
-      var y = area.y
-      while y < area.bottom do
-        var x = area.x
-        while x < area.right do
-          buffer.set(x, y, Cell(" ", fill))
-          x += 1
-        y += 1
+      buffer.fill(area, Cell(" ", fill))
       inner.widget.render(area, buffer)
   private[dsl] def withProps(props: ElementProps): FilledElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): FilledElement =

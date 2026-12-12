@@ -45,24 +45,42 @@ object ScrollDirection:
     * Pure — `frame` is not modified and the returned buffer is new.
     */
   private[terminal] def shifted(frame: Buffer, region: RowRange, lines: Int, direction: ScrollDirection): Buffer =
-    val moved = frame.snapshot
-    if lines <= 0 then moved
-    else
-      val area   = frame.area
+    val moved = Buffer(frame.area)
+    shiftInto(moved, frame, region, lines, direction)
+    moved
+
+  /** Writes `source` with the rows of `region` moved `lines` rows in `direction` into `target`, reusing `target`'s
+    * backing arrays instead of allocating a fresh [[Buffer]].
+    *
+    * `target` and `source` must cover the same `area` and be distinct instances (`target ne source`).
+    */
+  private[terminal] def shiftInto(
+      target: Buffer,
+      source: Buffer,
+      region: RowRange,
+      lines: Int,
+      direction: ScrollDirection,
+  ): Unit =
+    require(target ne source, "shiftInto requires distinct target and source buffers")
+    target.copyFrom(source)
+    if lines > 0 then
+      val area   = source.area
       val top    = math.max(area.y, region.top)
       val bottom = math.min(area.y + area.height - 1, region.bottom)
-      if top > bottom then moved
-      else
+      if top <= bottom then
         val height    = bottom - top + 1
         // rows that survive the scroll; the rest of the band is what the terminal blanks
         val surviving = math.max(0, height - lines)
-        moved.fill(Rect(area.x, top, area.width, height), Cell.Empty)
+        val exposed   = height - surviving
+        val blankTop  = direction match
+          case Up   => top + surviving
+          case Down => top
+        target.fill(Rect(area.x, blankTop, area.width, exposed), Cell.Empty)
         if surviving > 0 then
           // `blit` rather than a cell loop: it is the one copy in the library that keeps a two-column grapheme and its
           // continuation column together, so a CJK or emoji row survives a scroll instead of being torn in half
           direction match
             case Up   =>
-              moved.blit(frame, Position(area.x, top), Rect(area.x, top + lines, area.width, surviving))
+              target.blit(source, Position(area.x, top), Rect(area.x, top + lines, area.width, surviving))
             case Down =>
-              moved.blit(frame, Position(area.x, top + lines), Rect(area.x, top, area.width, surviving))
-        moved
+              target.blit(source, Position(area.x, top + lines), Rect(area.x, top, area.width, surviving))

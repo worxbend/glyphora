@@ -1,5 +1,7 @@
 package io.worxbend.tui.widgets
 
+import io.worxbend.tui.core.{Buffer, Cell, Rect, Style}
+
 import org.scalatest.funsuite.AnyFunSuite
 
 /** Pins the measurement and scroll rules [[TextInput]] and [[TextArea]] both delegate to. */
@@ -32,4 +34,29 @@ final class ClusterRowSpec extends AnyFunSuite:
 
   test("an offset left over from wider text or longer content is pulled back") {
     assert(ClusterRow.scrolledTo(Vector("a", "b"), 5, 0, 10) == 0)
+  }
+
+  test("put and draw do not overflow Int near Int.MaxValue") {
+    val area   = Rect(Int.MaxValue - 2, 0, 2, 1)
+    val buffer = Buffer(area)
+
+    val next = ClusterRow.put(buffer, Int.MaxValue - 1, 0, "漢", Style.Default, area.right)
+    assert(next == Int.MaxValue)
+    assert(buffer.get(Int.MaxValue - 1, 0) == Cell.Empty)
+
+    ClusterRow.draw(
+      buffer = buffer,
+      x0 = area.x,
+      y = area.y,
+      right = area.right,
+      clusters = Vector("a", "漢", "b"),
+      scroll = 0,
+      cursorAt = 3,
+      showCursor = false,
+      style = Style.Default,
+      cursorStyle = Style.Default,
+      paintEndCell = true,
+    )
+    assert(buffer.get(Int.MaxValue - 2, 0).symbol == "a")
+    assert(buffer.get(Int.MaxValue - 1, 0) == Cell.Empty)
   }

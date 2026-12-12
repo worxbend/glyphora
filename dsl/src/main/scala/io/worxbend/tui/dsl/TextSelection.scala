@@ -48,7 +48,9 @@ private[dsl] final class TextSelection:
   private var pendingSnap: Boolean                   = false
   private var moved: Boolean                         = false
   private var dragging: Boolean                      = false
-  private var grid: Vector[Vector[String]]           = Vector.empty
+  private var grid: Array[String]                    = Array.empty[String]
+  private var gridWidth: Int                         = 0
+  private var gridHeight: Int                        = 0
   private var copyTo: Option[Clipboard]              = None
   private var paintedThisFrame: Boolean              = false
 
@@ -153,7 +155,9 @@ private[dsl] final class TextSelection:
     dragging = true
     copyTo = None
     // another node's cells: left in place, a content-invalidating node would read them as a change and retire this
-    grid = Vector.empty
+    grid = Array.empty[String]
+    gridWidth = 0
+    gridHeight = 0
 
   /** Moves the head to screen position `to`, clamped into the part of the anchored node on screen. A pointer still on
     * the cell it pressed moves nothing, so the release of a double click keeps the word it selected.
@@ -209,7 +213,9 @@ private[dsl] final class TextSelection:
     regionKey = None
     dragging = false
     copyTo = None
-    grid = Vector.empty
+    grid = Array.empty[String]
+    gridWidth = 0
+    gridHeight = 0
     showing
 
   /** The selected text as of the last paint, `None` when nothing is selected. Only the rows of the node that were on
@@ -219,13 +225,31 @@ private[dsl] final class TextSelection:
     if !isVisible || grid.isEmpty then None
     else
       val (lo, hi) = ordered
-      val rows     = (math.max(lo.y, shown.y) to math.min(hi.y, shown.bottom - 1)).map { y =>
-        val from = if y == lo.y then lo.x else 0
-        val to   = if y == hi.y then hi.x else size.right - 1
-        val row  = grid.lift(y - shown.y).getOrElse(Vector.empty)
-        (from to to).iterator.map(x => row.lift(x - shown.x).getOrElse("")).mkString.stripTrailing()
-      }
-      Some(rows.mkString("\n"))
+      val firstRow = math.max(lo.y, shown.y)
+      val lastRow  = math.min(hi.y, shown.bottom - 1)
+      val sb       = new StringBuilder
+      var y        = firstRow
+      while y <= lastRow do
+        if y > firstRow then sb.append('\n')
+        val rowStart = sb.length
+        val rowIndex = y - shown.y
+        val from     = if y == lo.y then lo.x else 0
+        val to       = if y == hi.y then hi.x else size.right - 1
+        if rowIndex >= 0 && rowIndex < gridHeight then
+          val rowBase  = rowIndex * gridWidth
+          val startCol = math.max(from - shown.x, 0)
+          val endCol   = math.min(to - shown.x, gridWidth - 1)
+          var col      = startCol
+          while col <= endCol do
+            sb.append(grid(rowBase + col))
+            col += 1
+        var trimming = true
+        while trimming && sb.length > rowStart do
+          val cp = Character.codePointBefore(sb, sb.length)
+          if Character.isWhitespace(cp) then sb.setLength(sb.length - Character.charCount(cp))
+          else trimming = false
+        y += 1
+      Some(sb.result())
 
   /** Called by the bounds wrapper of the node identified as `key` right after it painted into `area` of `buffer`: notes
     * where the node now is on screen, snapshots its visible cells, resolves a pending word or row selection, layers
@@ -234,21 +258,34 @@ private[dsl] final class TextSelection:
   def painted(key: String, area: Rect, buffer: Buffer, highlight: Style, invalidateOnChange: Boolean = false): Unit =
     if regionKey.contains(key) then
       paintedThisFrame = true
-      val onFrame  = FrameCoordinates.translate(area)
+      val onFrame    = FrameCoordinates.translate(area)
       origin = onFrame.position
       size = Rect(0, 0, area.width, area.height)
       shown = local(FrameCoordinates.visible(area))
       // a cell of the node at local (x, y) sits at (area.x + x, area.y + y) of the buffer it was painted into
-      val nextGrid = Vector.tabulate(shown.height, shown.width) { (row, column) =>
-        val x = area.x + shown.x + column
-        val y = area.y + shown.y + row
-        if !buffer.area.contains(x, y) || buffer.isContinuation(x, y) then "" else buffer.get(x, y).symbol
-      }
+      val nextWidth  = shown.width
+      val nextHeight = shown.height
+      val total      = nextWidth * nextHeight
+      val nextGrid   = if total <= 0 then Array.empty[String] else new Array[String](total)
+      var row        = 0
+      while row < nextHeight do
+        val by      = area.y + shown.y + row
+        val rowBase = row * nextWidth
+        var col     = 0
+        while col < nextWidth do
+          val bx = area.x + shown.x + col
+          nextGrid(rowBase + col) =
+            if !buffer.area.contains(bx, by) || buffer.isContinuation(bx, by) then "" else buffer.get(bx, by).symbol
+          col += 1
+        row += 1
       // These widgets own internal row offsets/revisions which cannot be mapped from the outer layout rectangle.
       // Retire the selection before replacing its snapshot, never reinterpret old cells as newly scrolled content.
-      if invalidateOnChange && grid.nonEmpty && nextGrid != grid then
+      if invalidateOnChange && grid.nonEmpty && !sameGrid(nextGrid, nextWidth, nextHeight) then
         val _ = clear()
-      else grid = nextGrid
+      else
+        grid = nextGrid
+        gridWidth = nextWidth
+        gridHeight = nextHeight
       if pendingSnap then
         pendingSnap = false
         snapToGranularity()
@@ -290,15 +327,31 @@ private[dsl] final class TextSelection:
 
   private def local(rect: Rect): Rect = Rect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height)
 
+  private def sameGrid(nextGrid: Array[String], nextWidth: Int, nextHeight: Int): Boolean =
+    if gridWidth != nextWidth || gridHeight != nextHeight || grid.length != nextGrid.length then false
+    else
+      var i    = 0
+      var same = true
+      while i < grid.length && same do
+        if grid(i) != nextGrid(i) then same = false
+        i += 1
+      same
+
+  private def isContinuationCell(x: Int, y: Int): Boolean =
+    val row = y - shown.y
+    val col = x - shown.x
+    row >= 0 && row < gridHeight && col >= 0 && col < gridWidth && grid(row * gridWidth + col).isEmpty
+
   /** Anchor and head in reading order, widened to whole graphemes: an end on the trailing half of a wide character
     * takes the character, and so does an end on its leading half.
     */
   private def ordered: (Position, Position) =
-    val (lo, hi)                             =
+    val (lo, hi) =
       if anchor.y < head.y || (anchor.y == head.y && anchor.x <= head.x) then (anchor, head) else (head, anchor)
-    def cell(x: Int, y: Int): Option[String] = grid.lift(y - shown.y).flatMap(_.lift(x - shown.x))
-    val start = Iterator.iterate(lo.x)(_ - 1).find(x => x <= 0 || !cell(x, lo.y).contains("")).getOrElse(lo.x)
-    val end   = Iterator.iterate(hi.x)(_ + 1).find(x => !cell(x + 1, hi.y).contains("")).getOrElse(hi.x)
+    var start    = lo.x
+    while start > 0 && isContinuationCell(start, lo.y) do start -= 1
+    var end      = hi.x
+    while isContinuationCell(end + 1, hi.y) do end += 1
     (Position(start, lo.y), Position(end, hi.y))
 
   private def clamp(to: Position): Position =
@@ -309,13 +362,14 @@ private[dsl] final class TextSelection:
 
   /** Widens anchor..head to the word or the row under the anchor, from the snapshot. */
   private def snapToGranularity(): Unit =
-    val row = grid.lift(anchor.y - shown.y).getOrElse(Vector.empty)
-    if row.nonEmpty then
+    val rowIndex = anchor.y - shown.y
+    if rowIndex >= 0 && rowIndex < gridHeight && gridWidth > 0 then
       granularity match
         case TextSelection.Granularity.Row  =>
           anchor = Position(shown.x, anchor.y)
           head = Position(shown.right - 1, anchor.y)
         case TextSelection.Granularity.Word =>
+          val row = Vector.tabulate(gridWidth)(col => grid(rowIndex * gridWidth + col))
           TextSelection.wordColumns(row, anchor.x - shown.x).foreach { (from, to) =>
             anchor = Position(shown.x + from, anchor.y)
             head = Position(shown.x + to, anchor.y)

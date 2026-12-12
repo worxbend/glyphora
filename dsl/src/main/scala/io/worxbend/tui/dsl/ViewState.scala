@@ -68,6 +68,9 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
     */
   private var generation: Long = 0L
 
+  private var hasActiveScreen: Boolean = false
+  private var activeScreenId: Long     = 0L
+
   /** Work queued during evaluation for after the paint — effect starts and restarts — in the order it was queued. */
   private val paintQueue = mutable.ArrayBuffer.empty[() => Unit]
 
@@ -91,22 +94,73 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
     path = Nil
     ordinal = 0
     eachKey = None
+    hasActiveScreen = false
+    activeScreenId = 0L
 
   /** Drops every slot the generation that just ended did not reach, disposing the hook resources among them. */
   private[dsl] def sweep(): Unit =
-    val stale   = slots.collect { case (id, slot) if slot.generation != generation => id }.toList
-    val retired = stale.flatMap(slots.remove).map(_.value)
-    Cleanup.all(retired.map(value => () => ViewState.dispose(value))*)
+    if slots.nonEmpty then
+      var stale: Option[mutable.ArrayBuffer[String]]                   = None
+      var retired: Option[mutable.ArrayBuffer[ViewState.HookResource]] = None
+      val entries                                                      = slots.iterator
+      while entries.hasNext do
+        val (id, slot) = entries.next()
+        if slot.generation != generation then
+          val keys = stale match
+            case Some(buf) => buf
+            case None      =>
+              val buf = mutable.ArrayBuffer.empty[String]
+              stale = Some(buf)
+              buf
+          keys += id
+          slot.value match
+            case resource: ViewState.HookResource =>
+              val resources = retired match
+                case Some(buf) => buf
+                case None      =>
+                  val buf = mutable.ArrayBuffer.empty[ViewState.HookResource]
+                  retired = Some(buf)
+                  buf
+              resources += resource
+            case _                                => ()
+      stale.foreach { keys =>
+        var i = 0
+        while i < keys.length do
+          slots.remove(keys(i))
+          i += 1
+      }
+      retired.foreach { resources =>
+        val cleanup = new Cleanup
+        var i       = 0
+        while i < resources.length do
+          val resource = resources(i)
+          cleanup.attempt(resource.dispose())
+          i += 1
+        cleanup.rethrow()
+      }
 
   /** Runs once the frame this generation built has been painted and its bounds published: queued effects start, and a
     * `useArea` cell whose node landed somewhere other than what it answered asks for the frame that corrects it.
     */
   private[dsl] def afterPaint(): Unit =
-    val moved  = reachedAreas.exists(cell => cell.key.flatMap(areaOf) != cell.seen)
-    reachedAreas.clear()
-    val queued = paintQueue.toList
-    paintQueue.clear()
-    queued.foreach(run => run())
+    var moved = false
+    if reachedAreas.nonEmpty then
+      var i = 0
+      while i < reachedAreas.length && !moved do
+        val cell = reachedAreas(i)
+        val now  = cell.key match
+          case Some(key) => areaOf(key)
+          case None      => None
+        if now != cell.seen then moved = true
+        i += 1
+      reachedAreas.clear()
+    if paintQueue.nonEmpty then
+      val queued = paintQueue.toArray
+      paintQueue.clear()
+      var i      = 0
+      while i < queued.length do
+        queued(i)()
+        i += 1
     if moved then requestFrame()
 
   /** Disposes every slot — the end of the mount. Caller-owned state reached through `useState` is not closed. */
@@ -132,12 +186,13 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
   /** Keeps ordinary eager state in covered navigation entries without evaluating their builders. Resource hooks and
     * deferred responsive hooks remain unvisited and are swept, matching the disappearance contract.
     */
-  private[dsl] def retainCoveredScreens(ids: Set[Long]): Unit =
-    val keys = ids.map(ViewState.screenSegment)
-    slots.valuesIterator.foreach { slot =>
-      if !slot.deferred && !ViewState.isResource(slot.value) && slot.screen.exists(keys.contains) then
-        slot.generation = generation
-    }
+  private[dsl] def retainCoveredScreens(ids: Array[Long]): Unit =
+    val entries = slots.valuesIterator
+    while entries.hasNext do
+      val slot = entries.next()
+      if !slot.deferred && slot.hasScreen && !ViewState.isResource(slot.value) &&
+        ViewState.containsId(ids, slot.screenId)
+      then slot.generation = generation
 
   /** Refreshes one memo slot. Commit deps before rebuilding: a throwing rebuild retains the previous value. */
   private[dsl] def memo[A](deps: Seq[Any])(build: () => A): A =
@@ -171,7 +226,15 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
       body
     }
 
-  private[dsl] def screen[A](id: Long)(body: => A): A = nested(ViewState.screenSegment(id))(body)
+  private[dsl] def screen[A](id: Long)(body: => A): A =
+    val savedHasScreen = hasActiveScreen
+    val savedScreenId  = activeScreenId
+    hasActiveScreen = true
+    activeScreenId = id
+    try nested(ViewState.screenSegment(id))(body)
+    finally
+      hasActiveScreen = savedHasScreen
+      activeScreenId = savedScreenId
 
   private def nested[A](key: String)(body: => A): A =
     val savedPath    = path
@@ -231,7 +294,8 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
           ViewState.Slot(
             created,
             generation,
-            path.find(_.startsWith(ViewState.ScreenSegment)),
+            hasActiveScreen,
+            activeScreenId,
             path.exists(_.startsWith(ViewState.DeferredSegment)),
           ),
         )
@@ -267,15 +331,20 @@ object ViewState:
     */
   private def identify(path: List[String], ordinal: Int): String =
     val id = StringBuilder()
-    path.reverse.foreach { key =>
-      id ++= key.length.toString
-      id += ':'
-      id ++= key
-      id += '/'
-    }
-    id += '#'
-    id ++= ordinal.toString
+    appendPath(id, path)
+    id.append('#')
+    id.append(ordinal)
     id.result()
+
+  private def appendPath(id: StringBuilder, path: List[String]): Unit =
+    path match
+      case Nil          => ()
+      case head :: tail =>
+        appendPath(id, tail)
+        id.append(head.length)
+        id.append(':')
+        id.append(head)
+        id.append('/')
 
   /** A slot value that holds something to release — a running effect, a task scope — when its call site goes away. */
   private[dsl] trait HookResource:
@@ -293,6 +362,16 @@ object ViewState:
       case (a: Double, b: Double) => java.lang.Double.compare(a, b) == 0
       case (a: Float, b: Float)   => java.lang.Float.compare(a, b) == 0
       case _                      => previous == current
+
+  private[dsl] val BaseScreenIds: Array[Long] = Array(0L)
+
+  private def containsId(ids: Array[Long], target: Long): Boolean =
+    var i     = 0
+    var found = false
+    while i < ids.length && !found do
+      if ids(i) == target then found = true
+      i += 1
+    found
 
   private def isResource(value: Any): Boolean =
     value match
@@ -312,13 +391,14 @@ object ViewState:
   private final class Slot(
       val value: Any,
       var generation: Long,
-      val screen: Option[String],
+      val hasScreen: Boolean,
+      val screenId: Long,
       val deferred: Boolean,
   )
 
   private object Slot:
-    def apply(value: Any, generation: Long, screen: Option[String], deferred: Boolean): Slot =
-      new Slot(value, generation, screen, deferred)
+    def apply(value: Any, generation: Long, hasScreen: Boolean, screenId: Long, deferred: Boolean): Slot =
+      new Slot(value, generation, hasScreen, screenId, deferred)
 
   /** The store the view currently being evaluated belongs to.
     *

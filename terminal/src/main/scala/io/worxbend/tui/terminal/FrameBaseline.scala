@@ -14,7 +14,10 @@ import io.worxbend.tui.core.{Buffer, Rect}
   */
 private[terminal] final class FrameBaseline:
 
-  private var buffer: Buffer = Buffer(Rect(0, 0, 0, 0))
+  private var buffer: Buffer  = Buffer(Rect(0, 0, 0, 0))
+  // lazily grown on the first hardware scroll so callers that never scroll pay nothing, and swapped in place with
+  // `buffer` on each scroll so repeated scrolls allocate no fresh `Buffer`
+  private var scratch: Buffer = Buffer(Rect(0, 0, 0, 0))
 
   // whether `buffer` describes what is on screen. False before the first frame, and again whenever a frame was
   // composed but could not be written: a baseline that describes a frame the terminal never received would make the
@@ -23,6 +26,10 @@ private[terminal] final class FrameBaseline:
 
   /** The area of the last flushed frame, or `None` when nothing has been flushed. */
   def area: Option[Rect] = Option.when(valid)(buffer.area)
+
+  /** Whether drawing `next` narrows the last flushed frame, without boxing [[area]] on every frame. */
+  def clearsOnShrink(next: Rect): Boolean =
+    valid && ScreenReset.clearsOnShrink(buffer.area, next)
 
   /** How the frame about to be drawn for `next` has to be written: as a diff, or as a full repaint.
     *
@@ -38,6 +45,7 @@ private[terminal] final class FrameBaseline:
   def prepareFor(next: Rect, blank: Boolean): FrameSource =
     if buffer.area != next then
       buffer = Buffer(next)
+      if !scratch.area.isEmpty then scratch = Buffer(Rect(0, 0, 0, 0))
       valid = false
     else if blank then
       buffer.reset()
@@ -59,7 +67,12 @@ private[terminal] final class FrameBaseline:
     * exists to avoid. A no-op while the baseline is invalid: before the first frame it describes nothing.
     */
   def shift(region: RowRange, lines: Int, direction: ScrollDirection): Unit =
-    if valid then buffer.copyFrom(ScrollDirection.shifted(buffer, region, lines, direction))
+    if valid && lines > 0 then
+      if scratch.area != buffer.area then scratch = Buffer(buffer.area)
+      ScrollDirection.shiftInto(scratch, buffer, region, lines, direction)
+      val previous = buffer
+      buffer = scratch
+      scratch = previous
 
 /** What the next frame may be written as, answered by [[FrameBaseline.prepareFor]].
   *

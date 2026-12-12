@@ -301,13 +301,17 @@ trait TuiApp:
     */
   private def merged(top: Option[Screen]): KeyBindings =
     top.fold(bindings) { screen =>
-      val claimed  = screen.bindings.bindings.flatMap(_.triggers).toSet
-      // `triggers.nonEmpty &&` matters: `forall` on an empty sequence answers true, so a command with no keys at all
-      // — a palette-only entry, reached by name through Ctrl+P and by nothing else — read as "the screen claimed
-      // every one of its keys" and was dropped for as long as any screen was on the stack. A binding with no trigger
-      // cannot be shadowed by anything, because there is nothing to shadow.
-      val shadowed = (app: KeyBinding) => app.triggers.nonEmpty && app.triggers.forall(claimed.contains)
-      screen.bindings.concat(bindings.filter(!shadowed(_)))
+      val screenBindings = screen.bindings
+      if screenBindings.bindings.isEmpty then
+        if screenBindings.modes.isEmpty then bindings else screenBindings.concat(bindings)
+      else
+        val claimed  = screenBindings.bindings.flatMap(_.triggers).toSet
+        // `triggers.nonEmpty &&` matters: `forall` on an empty sequence answers true, so a command with no keys at all
+        // — a palette-only entry, reached by name through Ctrl+P and by nothing else — read as "the screen claimed
+        // every one of its keys" and was dropped for as long as any screen was on the stack. A binding with no trigger
+        // cannot be shadowed by anything, because there is nothing to shadow.
+        val shadowed = (app: KeyBinding) => app.triggers.nonEmpty && app.triggers.forall(claimed.contains)
+        screenBindings.concat(bindings.filter(!shadowed(_)))
     }
 
   /** An intro screen shown before the first `view` render — see [[SplashScreen]]. Any key skips it. */
@@ -903,11 +907,10 @@ trait TuiApp:
     * frame depend on the navigation signal whether or not the view looked at it.
     */
   private def syncFocusLayers(run: RunState): Unit =
-    val ids = screenStack.entriesNow.map((id, _) => LayerIdentity.Screen(id)) ++
-      palette.activationNow.map(LayerIdentity.Palette(_))
-    val now = LayerSnapshot(ids)
-    now.reconcile(run.layers, run.tracker)
-    run.layers = now
+    val now = screenStack.layerSnapshotNow(palette.isOpenNow, palette.activationIdNow)
+    if !(now eq run.layers) then
+      now.reconcile(run.layers, run.tracker)
+      run.layers = now
 
   /** The runner's single event entry point: dispatches one event and answers whether the frame must be redrawn.
     *
@@ -1174,10 +1177,17 @@ trait TuiApp:
     given Theme      = resolved
     val entries      = screenStack.entries
     val firstVisible = entries.lastIndexWhere(_._2.presentation == Presentation.Full)
-    if firstVisible >= 0 then
+    if firstVisible == 0 then ViewState.current.retainCoveredScreens(ViewState.BaseScreenIds)
+    else if firstVisible > 0 then
       // Only the last full page and the modals above it can paint. Preserve eager hook slots below it without
       // evaluating their builders; responsive hooks in discarded trees still follow the ordinary sweep contract.
-      ViewState.current.retainCoveredScreens(entries.take(firstVisible).iterator.map(_._1).toSet + 0L)
+      val covered = new Array[Long](firstVisible + 1)
+      covered(0) = 0L
+      var i       = 0
+      while i < firstVisible do
+        covered(i + 1) = entries(i)._1
+        i += 1
+      ViewState.current.retainCoveredScreens(covered)
     val base         =
       if firstVisible < 0 then ViewState.current.screen(0L)(view)
       else Element.text("")

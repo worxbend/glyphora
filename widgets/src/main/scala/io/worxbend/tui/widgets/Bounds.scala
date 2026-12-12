@@ -21,7 +21,7 @@ final case class Bounds(min: Double, max: Double):
   def span: Double = max - min
 
   /** Whether `value` lies inside the range, endpoints included. Non-finite values are outside every range. */
-  def contains(value: Double): Boolean = value >= min && value <= max
+  def contains(value: Double): Boolean = value.isFinite && value >= min && value <= max
 
 object Bounds:
 

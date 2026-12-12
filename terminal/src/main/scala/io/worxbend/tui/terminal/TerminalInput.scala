@@ -21,6 +21,7 @@ private[terminal] object TerminalInput:
   private val PollSliceMillis: Long = 5L
   private val NanosPerMilli: Long   = 1_000_000L
   private val StdinFd: Int          = 0
+  private val NoPeeked: Int         = -1
 
   // Never close this shared descriptor; one wrapper for the process, not one retained FileDescriptor parent per run.
   private lazy val stdin = FileInputStream(FileDescriptor.in)
@@ -37,11 +38,11 @@ private[terminal] object TerminalInput:
       case _                          => terminal.reader()
 
   private final class PolledStdin extends NonBlockingInputStream:
-    private var peeked = Option.empty[Int]
+    private var peeked: Int = NoPeeked
 
     override def read(timeout: Long, peek: Boolean): Int =
-      val next = peeked.getOrElse(poll(timeout))
-      peeked = if peek && next >= 0 then Some(next) else None
+      val next = if peeked >= 0 then peeked else poll(timeout)
+      peeked = if peek && next >= 0 then next else NoPeeked
       next
 
     private def poll(timeout: Long): Int =

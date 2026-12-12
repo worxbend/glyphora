@@ -49,8 +49,9 @@ private[widgets] object ClusterRow:
     */
   def put(buffer: Buffer, x: Int, y: Int, cluster: String, style: Style, right: Int): Int =
     val width = renderedWidth(cluster)
-    if x + width <= right then buffer.set(x, y, Cell(drawnSymbol(cluster), style))
-    x + width
+    val next  = x.toLong + width
+    if next <= right.toLong then buffer.set(x, y, Cell(drawnSymbol(cluster), style))
+    next.min(Int.MaxValue.toLong).toInt
 
   /** The columns clusters `[from, until)` occupy together. */
   def visibleWidth(clusters: IndexedSeq[String], from: Int, until: Int): Int =
@@ -162,7 +163,7 @@ private[widgets] object ClusterRow:
       // the blank past the end is skipped rather than painted when the caller wants whatever is behind it to show
       x =
         if !atEnd || isCursor || paintEndCell then put(buffer, x, y, symbol, cellStyle, right)
-        else x + renderedWidth(symbol)
+        else (x.toLong + renderedWidth(symbol)).min(Int.MaxValue.toLong).toInt
       index += 1
 
   /** Clusters `[from, until)` of a row painted with `style` patched over — a selection or a search match. Later

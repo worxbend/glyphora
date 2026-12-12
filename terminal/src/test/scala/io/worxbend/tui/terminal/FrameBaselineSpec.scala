@@ -34,6 +34,16 @@ final class FrameBaselineSpec extends AnyFunSuite:
     flush(baseline, Rect(0, 0, 4, 2), "a")
     assert(baseline.area.contains(Rect(0, 0, 4, 2)))
 
+  test("clearsOnShrink mirrors the baseline's valid state and width-narrowing rule"):
+    val baseline = FrameBaseline()
+    assert(!baseline.clearsOnShrink(Rect(0, 0, 4, 2)))
+    flush(baseline, Rect(0, 0, 10, 4), "a")
+    assert(baseline.clearsOnShrink(Rect(0, 0, 9, 4)))
+    assert(!baseline.clearsOnShrink(Rect(0, 0, 10, 2)))
+    assert(!baseline.clearsOnShrink(Rect(0, 0, 12, 4)))
+    val _        = baseline.prepareFor(Rect(0, 0, 10, 4), blank = true)
+    assert(!baseline.clearsOnShrink(Rect(0, 0, 4, 4)))
+
   test("a resize invalidates the baseline, so the next frame is a full repaint"):
     // The bug this pins: a *widening* asks for no screen erase, and the frame was then diffed against the freshly
     // allocated, all-blank grid. A cell that is blank in the new frame differs from blankness in nothing, so it was
@@ -57,6 +67,29 @@ final class FrameBaselineSpec extends AnyFunSuite:
     val baseline = FrameBaseline()
     baseline.shift(RowRange(0, 1), 1, ScrollDirection.Up)
     assert(baseline.area.isEmpty)
+
+  test("consecutive hardware scrolls update the retained baseline accurately across buffer swaps"):
+    val baseline = FrameBaseline()
+    val area     = Rect(0, 0, 3, 4)
+    val frame    = Buffer(area)
+    (0 until 4).foreach(y => frame.setString(0, y, y.toString * 3, Style.Default))
+    val _        = baseline.prepareFor(area, blank = false)
+    baseline.commit(frame)
+
+    baseline.shift(RowRange(0, 3), 1, ScrollDirection.Up)
+    baseline.shift(RowRange(0, 3), 1, ScrollDirection.Up)
+    val afterTwoUps = gridOf(baseline.prepareFor(area, blank = false))
+    assert(afterTwoUps.get(0, 0).symbol == "2")
+    assert(afterTwoUps.get(0, 1).symbol == "3")
+    assert(afterTwoUps.get(0, 2).symbol == " ")
+    assert(afterTwoUps.get(0, 3).symbol == " ")
+
+    baseline.shift(RowRange(0, 3), 1, ScrollDirection.Down)
+    val afterDown = gridOf(baseline.prepareFor(area, blank = false))
+    assert(afterDown.get(0, 0).symbol == " ")
+    assert(afterDown.get(0, 1).symbol == "2")
+    assert(afterDown.get(0, 2).symbol == "3")
+    assert(afterDown.get(0, 3).symbol == " ")
 
   test("a frame drawn after a widening repaints the columns the old frame had drawn into"):
     // The two halves of the fix, composed exactly as `JLine3Backend.draw` composes them.

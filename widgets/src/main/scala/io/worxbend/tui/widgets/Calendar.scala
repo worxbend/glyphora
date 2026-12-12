@@ -105,10 +105,13 @@ final case class Calendar(
     val column  = x - area.x
     val dayLeft = x - column                                  % SlotStride
     val onDay   = column >= 0 && column < GridWidth && column % SlotStride < DayColumnWidth
-    if area.isEmpty || !onDay || row < 0 || y >= area.bottom || dayLeft + DayColumnWidth > area.right then None
+    if area.isEmpty || !onDay || row < 0 || y >= area.bottom || dayLeft.toLong + DayColumnWidth > area.right.toLong then
+      None
     else
-      val slot = row * DaysPerWeek + column / SlotStride
-      gridLayout(clampedMonth).slotDate(slot).map((date, _) => date)
+      val grid     = gridLayout(clampedMonth)
+      val slotLong = row.toLong * DaysPerWeek + column / SlotStride
+      if slotLong >= 0L && slotLong < grid.visibleSlots.toLong then grid.slotDate(slotLong.toInt).map((date, _) => date)
+      else None
 
   private final case class GridLayout(first: LocalDate, firstColumn: Int, monthSlots: Int, totalSlots: Int):
     def visibleSlots: Int = if showSurroundingDays then totalSlots else monthSlots

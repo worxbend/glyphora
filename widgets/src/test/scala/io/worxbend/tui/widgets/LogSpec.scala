@@ -129,3 +129,16 @@ final class LogSpec extends AnyFunSuite:
     state.scrollDown(2)
     assert(state.follow)
     assert(state.offset == 7)
+
+  test("reveal does not overflow Int or produce a negative offset on huge viewports"):
+    val state = filled(20)
+    state.follow = false
+    state.offset = 1
+    state.lastViewportHeight = Int.MaxValue
+    state.reveal(10)
+    assert(state.offset == 1)
+
+    state.offset = -5
+    state.lastViewportHeight = 10
+    state.reveal(8)
+    assert(state.offset == 0)

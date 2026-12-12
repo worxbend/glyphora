@@ -187,3 +187,7 @@ final class CalendarSpec extends AnyFunSuite:
   test("a calendar with both headers off measures only its week rows"):
     val bare = Calendar(2021, 2, options = CalendarOptions(showTitle = false, showWeekdays = false))
     assert(bare.heightAt(20).contains(4))
+
+  test("dateAt does not overflow Int on tall valid rects"):
+    val tall = Rect(0, 0, 2, 1_000_000_000)
+    assert(Calendar(2026, 7).dateAt(tall, 0, 613_566_759).isEmpty)

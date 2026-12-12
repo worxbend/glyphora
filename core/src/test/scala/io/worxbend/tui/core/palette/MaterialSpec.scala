@@ -10,39 +10,39 @@ import org.scalatest.funsuite.AnyFunSuite
   */
 final class MaterialSpec extends AnyFunSuite:
 
-  /** Every ramp in the palette, accented ones flattened to their tonal half. Enumerated once here so the invariants
-    * below cover a new ramp the moment it is added to this list.
+  /** Every accented ramp in the palette, enumerated once here so both the accent and tonal invariants cover every
+    * accented hue.
     */
-  private val Tonals: Seq[(String, Tonal)] =
-    Seq(
-      "Red"        -> Material.Red.tonal,
-      "Pink"       -> Material.Pink.tonal,
-      "Purple"     -> Material.Purple.tonal,
-      "DeepPurple" -> Material.DeepPurple.tonal,
-      "Indigo"     -> Material.Indigo.tonal,
-      "Blue"       -> Material.Blue.tonal,
-      "LightBlue"  -> Material.LightBlue.tonal,
-      "Cyan"       -> Material.Cyan.tonal,
-      "Teal"       -> Material.Teal.tonal,
-      "Green"      -> Material.Green.tonal,
-      "LightGreen" -> Material.LightGreen.tonal,
-      "Lime"       -> Material.Lime.tonal,
-      "Yellow"     -> Material.Yellow.tonal,
-      "Amber"      -> Material.Amber.tonal,
-      "Orange"     -> Material.Orange.tonal,
-      "DeepOrange" -> Material.DeepOrange.tonal,
-      "Brown"      -> Material.Brown,
-      "Gray"       -> Material.Gray,
-      "BlueGray"   -> Material.BlueGray,
-    )
-
   private val Accents: Seq[(String, Accented)] =
     Seq(
       "Red"        -> Material.Red,
+      "Pink"       -> Material.Pink,
+      "Purple"     -> Material.Purple,
+      "DeepPurple" -> Material.DeepPurple,
+      "Indigo"     -> Material.Indigo,
       "Blue"       -> Material.Blue,
+      "LightBlue"  -> Material.LightBlue,
+      "Cyan"       -> Material.Cyan,
+      "Teal"       -> Material.Teal,
       "Green"      -> Material.Green,
+      "LightGreen" -> Material.LightGreen,
+      "Lime"       -> Material.Lime,
+      "Yellow"     -> Material.Yellow,
+      "Amber"      -> Material.Amber,
+      "Orange"     -> Material.Orange,
       "DeepOrange" -> Material.DeepOrange,
     )
+
+  /** Every ramp in the palette, accented ones flattened to their tonal half. Derived from [[Accents]] plus the three
+    * unaccented ramps so the invariants below cover every ramp from a single list.
+    */
+  private val Tonals: Seq[(String, Tonal)] =
+    Accents.map((name, ramp) => name -> ramp.tonal) ++
+      Seq(
+        "Brown"    -> Material.Brown,
+        "Gray"     -> Material.Gray,
+        "BlueGray" -> Material.BlueGray,
+      )
 
   test("spot-checked shades match the published values"):
     assert(Material.Red.c500 == Color.Rgb(0xf4, 0x43, 0x36))

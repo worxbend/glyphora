@@ -73,3 +73,20 @@ final class BlitDestinationCropSpec extends AnyFunSuite:
     assert(target.get(0, 0) == Cell(" ", red))
     assert(target.get(1, 0) == Cell("b", red))
   }
+
+  test("blitting into a target ending at Int.MaxValue copies the visible prefix instead of dropping on overflow") {
+    val source = Buffer(Rect(0, 0, 4, 1))
+    source.setString(0, 0, "abcd", Style.Default)
+    val target = Buffer(Rect(Int.MaxValue - 2, 0, 2, 1))
+    target.blit(source, Position(Int.MaxValue - 2, 0))
+    assert(target.get(Int.MaxValue - 2, 0).symbol == "a")
+    assert(target.get(Int.MaxValue - 1, 0).symbol == "b")
+  }
+
+  test("blitting offscreen past Int.MaxValue with a cropped region does not wrap into a negative-origin target") {
+    val source = Buffer(Rect(0, 0, 4, 1))
+    source.setString(0, 0, "abcd", Style.Default)
+    val target = Buffer.filled(Rect(Int.MinValue, 0, 10, 1), Cell("#", Style.Default))
+    target.blit(source, Position(Int.MaxValue - 1, 0), Rect(-5, 0, 10, 1))
+    assert((0 until 10).forall(dx => target.get(Int.MinValue + dx, 0).symbol == "#"))
+  }

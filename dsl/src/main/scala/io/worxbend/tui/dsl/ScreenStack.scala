@@ -31,6 +31,25 @@ private[dsl] final class ScreenStack:
 
   def entriesNow: Vector[(Long, Screen)] = stack.peek.reverseIterator.map(e => (e.id, e.screen)).toVector
 
+  def layerSnapshotNow(paletteOpen: Boolean, paletteActivation: Long): LayerSnapshot =
+    val entries = stack.peek
+    if entries.isEmpty && !paletteOpen then LayerSnapshot.Empty
+    else
+      val builder = Vector.newBuilder[LayerIdentity]
+      appendScreenLayers(builder, entries)
+      if paletteOpen then builder += LayerIdentity.Palette(paletteActivation)
+      LayerSnapshot(builder.result())
+
+  private def appendScreenLayers(
+      builder: scala.collection.mutable.Builder[LayerIdentity, Vector[LayerIdentity]],
+      entries: List[Entry],
+  ): Unit =
+    entries match
+      case Nil          => ()
+      case head :: tail =>
+        appendScreenLayers(builder, tail)
+        builder += LayerIdentity.Screen(head.id)
+
   def entries(using scope: ReactiveScope): Vector[(Long, Screen)] =
     stack.get(using scope).reverseIterator.map(e => (e.id, e.screen)).toVector
 

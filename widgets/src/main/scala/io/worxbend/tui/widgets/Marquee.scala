@@ -19,11 +19,19 @@ final case class Marquee(
 ) extends Widget:
 
   def render(area: Rect, buffer: Buffer): Unit =
-    if !area.isEmpty && content.nonEmpty then
-      val clusters = CharWidth.graphemeClusters(content).toVector ++ Vector.fill(gap)(" ")
-      val offset   = Animation.stepAtRate(elapsed, cellsPerSecond, clusters.size)
-      var x        = area.x
-      var index    = offset
-      while x < area.right do
-        x = ClusterRow.put(buffer, x, area.y, clusters(index % clusters.size), style, area.right)
-        index += 1
+    val inBufferRow = area.y.toLong >= buffer.area.y.toLong && area.y.toLong < buffer.area.y.toLong + buffer.area.height
+    if !area.isEmpty && content.nonEmpty && inBufferRow then
+      val clusters  = CharWidth.graphemeClusters(content).toVector ++ Vector.fill(gap)(" ")
+      val offset    = Animation.stepAtRate(elapsed, cellsPerSecond, clusters.size)
+      val areaRight = area.x.toLong + area.width
+      val endX      = math.min(areaRight, buffer.area.x.toLong + buffer.area.width)
+      val putRight  = math.min(areaRight, Int.MaxValue.toLong).toInt
+      var x         = area.x.toLong
+      var index     = math.floorMod(offset, clusters.size)
+      while x < endX do
+        val cluster = clusters(index)
+        val width   = ClusterRow.renderedWidth(cluster)
+        if x + width <= areaRight && x <= Int.MaxValue.toLong then
+          val _ = ClusterRow.put(buffer, x.toInt, area.y, cluster, style, putRight)
+        x += width
+        index = if index + 1 >= clusters.size then 0 else index + 1

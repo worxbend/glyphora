@@ -44,3 +44,8 @@ final class ScreenResetSpec extends AnyFunSuite:
   test("the area's origin is irrelevant — only its width decides"):
     assert(ScreenReset.clearsOnShrink(Some(Rect(5, 5, 80, 24)), Rect(0, 0, 40, 24)))
     assert(!ScreenReset.clearsOnShrink(Some(Rect(0, 0, 40, 24)), Rect(5, 5, 40, 24)))
+
+  test("unboxed overload agrees with the Option overload across shrink, same-width, and widen"):
+    assert(ScreenReset.clearsOnShrink(Rect(0, 0, 80, 24), Rect(0, 0, 79, 24)))
+    assert(!ScreenReset.clearsOnShrink(Rect(0, 0, 80, 24), Rect(0, 0, 80, 24)))
+    assert(!ScreenReset.clearsOnShrink(Rect(0, 0, 40, 24), Rect(0, 0, 80, 24)))

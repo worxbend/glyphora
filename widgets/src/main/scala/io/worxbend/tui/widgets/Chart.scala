@@ -218,27 +218,43 @@ final case class Chart(
     */
   private def drawXLabels(buffer: Buffer, plotLeft: Int, plotRight: Int, row: Int): Unit =
     val width = plotRight - plotLeft
-    if width > 0 then
+    val count = options.xLabels.size
+    if width > 0 && count > 0 then
       // the first column no label has claimed yet, so a label starting before it would overlap its neighbour
-      var takenTo = plotLeft
-      options.xLabels.zipWithIndex.foreach { (label, index) =>
-        val span = CharWidth.of(label)
-        // Whole or not at all. This used to cut the label down to the plot's width and draw what was left, which is
-        // exactly the failure the widget documents it does not cause: "2026-09-01T12:00" drawn as "2026-09-01T12" is
-        // not a shortened label, it is a different timestamp, and a reader has no way to tell that anything was lost.
-        if span > 0 && span <= width then
-          val start =
-            if index == 0 then plotLeft
-            else if index == options.xLabels.size - 1 then plotRight - span
-            else
-              // this label's own share of the columns, with the label centred inside that share
-              val share = width.toDouble / options.xLabels.size
-              plotLeft + math.round(share * index + (share - span) / 2).toInt
-          if start >= takenTo && start + span <= plotRight then
-            buffer.setString(start, row, label, options.axisStyle)
-            // plus one, so two labels always have a blank column between them
-            takenTo = start + span + 1
-      }
+      var takenTo   = plotLeft
+      val first     = options.xLabels.head
+      val firstSpan = CharWidth.of(first)
+      if firstSpan > 0 && firstSpan <= width then
+        buffer.setString(plotLeft, row, first, options.axisStyle)
+        // plus one, so two labels always have a blank column between them
+        takenTo = plotLeft + firstSpan + 1
+
+      // Reserve and draw the right-end label before any middle labels so an inner label never crowds out the end.
+      val maxEnd =
+        if count < 2 then plotRight
+        else
+          val last      = options.xLabels.last
+          val lastSpan  = CharWidth.of(last)
+          val lastStart = plotRight - lastSpan
+          if lastSpan > 0 && lastSpan <= width && lastStart >= takenTo then
+            buffer.setString(lastStart, row, last, options.axisStyle)
+            lastStart - 1
+          else plotRight
+
+      if count > 2 then
+        val share = width.toDouble / count
+        options.xLabels.iterator.zipWithIndex.slice(1, count - 1).foreach { (label, index) =>
+          val span = CharWidth.of(label)
+          // Whole or not at all. This used to cut the label down to the plot's width and draw what was left, which is
+          // exactly the failure the widget documents it does not cause: "2026-09-01T12:00" drawn as "2026-09-01T12" is
+          // not a shortened label, it is a different timestamp, and a reader has no way to tell that anything was lost.
+          if span > 0 && span <= width then
+            // this label's own share of the columns, with the label centred inside that share
+            val start = plotLeft + math.round(share * index + (share - span) / 2).toInt
+            if start >= takenTo && start + span <= maxEnd then
+              buffer.setString(start, row, label, options.axisStyle)
+              takenTo = start + span + 1
+        }
 
   private enum YAxisLabels:
     case Empty

@@ -637,3 +637,14 @@ final class BufferSpec extends AnyFunSuite:
     buf.setString(0, 0, "漢", red)
     buf.set(0, 0, Cell("a", red))
     assert(buf.get(1, 0) == Cell(" ", red))
+
+  test("filled with a wide glyph on an odd-width rect ending at Int.MaxValue terminates and blanks the last column"):
+    val single = Buffer.filled(Rect(Int.MaxValue - 1, 0, 1, 1), Cell("漢", Style.Default))
+    assert(single.get(Int.MaxValue - 1, 0) == Cell(" ", Style.Default))
+    assert(!single.isContinuation(Int.MaxValue - 1, 0))
+
+    val triple = Buffer.filled(Rect(Int.MaxValue - 3, 0, 3, 1), Cell("漢", Style.Default))
+    assert(triple.get(Int.MaxValue - 3, 0) == Cell("漢", Style.Default))
+    assert(triple.isContinuation(Int.MaxValue - 2, 0))
+    assert(triple.get(Int.MaxValue - 1, 0) == Cell(" ", Style.Default))
+    assert(!triple.isContinuation(Int.MaxValue - 1, 0))

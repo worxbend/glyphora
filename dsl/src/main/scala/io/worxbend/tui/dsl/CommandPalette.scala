@@ -21,6 +21,8 @@ private[dsl] final class CommandPalette(declared: () => KeyBindings):
 
   def activationNow: Option[Long] = Option.when(isOpenNow)(activation)
 
+  def activationIdNow: Long = activation
+
   /** Whether the palette is showing, as a tracked read — the view that asks re-evaluates when it opens or closes. */
   def isOpen(using ReactiveScope): Boolean = opened.get
 

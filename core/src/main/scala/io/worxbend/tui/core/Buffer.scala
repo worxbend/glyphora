@@ -325,16 +325,17 @@ final class Buffer(val area: Rect):
     val clipped = region.intersection(area)
     // a zero-width symbol (a lone combining mark, say) claims no column, and stepping by zero would never terminate
     val step    = math.max(1, CharWidth.ofCluster(cell.symbol))
+    val right   = clipped.right.toLong
     var y       = clipped.y
     while y < clipped.bottom do
-      var x = clipped.x
-      while x < clipped.right do
+      var x = clipped.x.toLong
+      while x < right do
         // A two-column grapheme starting in the last column of an odd-width region would paint its second half
         // *outside* the region: `setMeasured` only refuses to leave the buffer, and the column past the region is
         // usually still inside it. Blank that column in the fill's own style instead, the same way `blit` blanks a
         // grapheme the window edge cuts in half. The region keeps its background and the neighbour keeps its glyph.
-        if x + step > clipped.right then setMeasured(x, y, Cell(" ", cell.style), 1)
-        else setMeasured(x, y, cell, step)
+        if x + step > right then setMeasured(x.toInt, y, Cell(" ", cell.style), 1)
+        else setMeasured(x.toInt, y, cell, step)
         x += step
       y += 1
 
@@ -413,34 +414,39 @@ final class Buffer(val area: Rect):
     if source eq this then blit(source.snapshot, at, region)
     else
       val sourceWindow = region.intersection(source.area)
-      val landingX     = at.x + (sourceWindow.x - region.x)
-      val landingY     = at.y + (sourceWindow.y - region.y)
-      val destination  = Rect(landingX, landingY, sourceWindow.width, sourceWindow.height).intersection(area)
-      // Treat destination clipping as a source window too. Its first visible continuation has no copied owner and
-      // must be blanked by the same seam rules as an explicitly cropped source region.
-      val clipped      = Rect(
-        sourceWindow.x + (destination.x - landingX),
-        sourceWindow.y + (destination.y - landingY),
-        destination.width,
-        destination.height,
-      )
-      val originX      = destination.x
-      val originY      = destination.y
-      var dy           = 0
-      while dy < clipped.height do
-        // `clipped` lies inside `source.area` and lands inside `area`, so both planes are read and written by index
-        val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
-        var dx        = 0
-        while dx < clipped.width do
-          val sourceIndex = sourceRow + dx
-          if !ownedByPreviousColumn(source, dx, sourceIndex) then
-            copyCell(originX + dx, originY + dy, source, clipped, dx, sourceIndex)
-          // the directive travels with the cell: a sub-buffer that reserved columns for an image protocol must keep
-          // that reservation once it is composited into the frame, or the frame flushes over the picture
-          directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
-          dx += 1
-        dy += 1
-      blitPlacements(source, clipped, originX - clipped.x, originY - clipped.y)
+      if !sourceWindow.isEmpty && !area.isEmpty then
+        val landingX   = at.x.toLong + (sourceWindow.x.toLong - region.x.toLong)
+        val landingY   = at.y.toLong + (sourceWindow.y.toLong - region.y.toLong)
+        val destLeft   = math.max(landingX, area.x.toLong)
+        val destTop    = math.max(landingY, area.y.toLong)
+        val destRight  = math.min(landingX + sourceWindow.width.toLong, area.x.toLong + area.width.toLong)
+        val destBottom = math.min(landingY + sourceWindow.height.toLong, area.y.toLong + area.height.toLong)
+        if destRight > destLeft && destBottom > destTop then
+          val originX = destLeft.toInt
+          val originY = destTop.toInt
+          // Treat destination clipping as a source window too. Its first visible continuation has no copied owner and
+          // must be blanked by the same seam rules as an explicitly cropped source region.
+          val clipped = Rect(
+            (sourceWindow.x.toLong + (destLeft - landingX)).toInt,
+            (sourceWindow.y.toLong + (destTop - landingY)).toInt,
+            (destRight - destLeft).toInt,
+            (destBottom - destTop).toInt,
+          )
+          var dy      = 0
+          while dy < clipped.height do
+            // `clipped` lies inside `source.area` and lands inside `area`, so both planes are read and written by index
+            val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
+            var dx        = 0
+            while dx < clipped.width do
+              val sourceIndex = sourceRow + dx
+              if !ownedByPreviousColumn(source, dx, sourceIndex) then
+                copyCell(originX + dx, originY + dy, source, clipped, dx, sourceIndex)
+              // the directive travels with the cell: a sub-buffer that reserved columns for an image protocol must keep
+              // that reservation once it is composited into the frame, or the frame flushes over the picture
+              directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
+              dx += 1
+            dy += 1
+          blitPlacements(source, clipped, originX.toLong - clipped.x.toLong, originY.toLong - clipped.y.toLong)
 
   /** Carries `source`'s placements inside the copied window `clipped` into this buffer, moved by `(dx, dy)`.
     *
@@ -450,14 +456,16 @@ final class Buffer(val area: Rect):
     * [[GraphicPlacement.crop]]), whose cells stay reserved as they were copied: a backend draws just that slice of the
     * picture, rather than squeezing the whole of it into the part of the box that is still on screen.
     */
-  private def blitPlacements(source: Buffer, clipped: Rect, dx: Int, dy: Int): Unit =
+  private def blitPlacements(source: Buffer, clipped: Rect, dx: Long, dy: Long): Unit =
     if source.placements.nonEmpty || placements.nonEmpty then
-      val landed       = clipped.offset(dx, dy)
+      val landed       =
+        Rect((clipped.x.toLong + dx).toInt, (clipped.y.toLong + dy).toInt, clipped.width, clipped.height)
       val survivors    = placements.filterNot(p => p.area.intersection(landed) == p.area)
       val (whole, cut) = source.placements.filter(_.area.intersects(clipped)).partition { placement =>
         placement.area.intersection(clipped) == placement.area
       }
-      placements = survivors ++ whole.map(_.moved(dx, dy)) ++ cut.map(_.croppedTo(clipped).moved(dx, dy))
+      placements =
+        survivors ++ whole.map(_.moved(dx.toInt, dy.toInt)) ++ cut.map(_.croppedTo(clipped).moved(dx.toInt, dy.toInt))
 
   /** Whether the source column is reserved for the wide grapheme in the column before it, which the previous iteration
     * of [[blit]] already copied — writing it reserved the destination column in the same breath. Such a column needs no

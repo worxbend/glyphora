@@ -257,3 +257,8 @@ final class ChartSpec extends AnyFunSuite:
   test("an area too short to give the labels a row draws nothing"):
     val chart = Chart(Seq.empty, Bounds(0.0, 1.0), Bounds(0.0, 1.0), ChartOptions(xLabels = Seq("0", "1")))
     assert(trimmedLines(rendered(chart, 6, 3)).forall(_.isEmpty))
+
+  test("a middle x label never crowds out the right-end label"):
+    val chart  = Chart(Seq.empty, Bounds(0.0, 1.0), Bounds(0.0, 1.0), ChartOptions(xLabels = Seq("00", "50", "100")))
+    val buffer = rendered(chart, 10, 4)
+    assert(trimmedLines(buffer)(3) == " 00    100")

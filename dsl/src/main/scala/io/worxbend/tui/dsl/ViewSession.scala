@@ -18,7 +18,8 @@ private[dsl] final class ViewSession(areaOf: String => Option[Rect] = _ => None)
   private val changes = Signal(0L)
 
   /** Every versioned state the last painted tree held, with the version it had once the paint finished. */
-  private var painted: Vector[(Versioned, Long)] = Vector.empty
+  private var paintedStates: Vector[Versioned] = Vector.empty
+  private var paintedVersions: Array[Long]     = Array.empty[Long]
 
   state.requestFrame = () => changes.update(_ + 1)
   state.areaOf = areaOf
@@ -35,7 +36,16 @@ private[dsl] final class ViewSession(areaOf: String => Option[Rect] = _ => None)
     * because a widget's render may itself adjust its state's scroll offset — then run the hooks' after-paint work.
     */
   def afterPaint(frame: ResolvedFrame): Unit =
-    painted = StateWatch.versions(frame.analysis.states)
+    val states = frame.analysis.states
+    paintedStates = states
+    if states.isEmpty then paintedVersions = Array.empty[Long]
+    else
+      val versions = new Array[Long](states.length)
+      var i        = 0
+      while i < states.length do
+        versions(i) = StateWatch.versionOf(states(i))
+        i += 1
+      paintedVersions = versions
     state.sweep()
     state.afterPaint()
 
@@ -43,9 +53,14 @@ private[dsl] final class ViewSession(areaOf: String => Option[Rect] = _ => None)
     * through `changes` so the frame that shows the mutation is scheduled.
     */
   def pollStates(): Boolean =
-    val moved = painted.exists((subject, seen) => subject.version != seen)
+    var moved = false
+    var i     = 0
+    while i < paintedStates.length && !moved do
+      if paintedStates(i).version != paintedVersions(i) then moved = true
+      i += 1
     if moved then
-      painted = Vector.empty
+      paintedStates = Vector.empty
+      paintedVersions = Array.empty[Long]
       changes.update(_ + 1)
     moved
 

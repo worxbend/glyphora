@@ -99,14 +99,15 @@ final class LogState(maxLines: Int = 1000) extends VersionedState:
     * search brings its current match on screen. Uses the viewport of the last render, like [[scrollDown]].
     */
   def reveal(row: Int): Unit =
-    val height = math.max(1, lastViewportHeight)
-    val top    = if follow then math.max(0, ring.size - height) else offset
-    if row < top then
+    val height  = math.max(1, lastViewportHeight).toLong
+    val top     = if follow then math.max(0L, ring.size.toLong - height) else offset.toLong
+    val rowLong = row.toLong
+    if rowLong < top then
       follow = false
       offset = math.max(0, row)
-    else if row >= top + height then
+    else if rowLong >= top + height then
       follow = false
-      offset = row - height + 1
+      offset = math.max(0L, math.min(Int.MaxValue.toLong, rowLong - height + 1L)).toInt
 
   /** The content row the window starts at, as the next render will draw it. */
   private[widgets] def windowTop(height: Int): Int =

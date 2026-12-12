@@ -111,18 +111,21 @@ object KeyEvent:
   private def backTabAlias(keyName: String, modifiers: KeyModifiers): Option[KeyEvent] =
     Option.when(keyName.equalsIgnoreCase("backtab"))(KeyEvent(KeyCode.Tab, modifiers | KeyModifiers.Shift))
 
-  /** Strips a spec's leading whitespace padding — but never all of it, because a value that is *only* whitespace is the
-    * space key rather than padding. Leading padding comes off before the modifier scan so `"ctrl+ "` keeps its trailing
-    * space for the key name.
+  /** Strips a spec's leading whitespace padding — but never all of it, because a value that is *only* `' '` spaces is
+    * the space key rather than padding. Leading padding comes off before the modifier scan so `"ctrl+ "` keeps its
+    * trailing space for the key name.
     */
   private def dropLeadingPadding(text: String): String =
-    if text.isBlank then text else text.dropWhile(_.isWhitespace)
+    if isSpaceKey(text) then text else text.dropWhile(_.isWhitespace)
 
   /** Trims a key name's padding on both sides, with the same caveat [[dropLeadingPadding]] has: a name that is *only*
-    * whitespace is the space key rather than padding.
+    * `' '` spaces is the space key rather than padding.
     */
   private def dropSurroundingPadding(text: String): String =
-    if text.isBlank then text else text.trim
+    if isSpaceKey(text) then text else text.trim
+
+  private def isSpaceKey(text: String): Boolean =
+    text.nonEmpty && text.forall(_ == ' ')
 
   /** Ctrl+letter arrives as a control code, which carries no case, so the decoder reports it lower-case. Folding here
     * keeps `"ctrl+S"` from declaring a binding that can never fire.
@@ -164,7 +167,10 @@ object KeyEvent:
         // `KeyCode.Modifier` exists and the decoder can produce it. A binding on a bare modifier would fire while the
         // user was part-way through typing every chord that starts with it, which is never what the author meant. An
         // application that genuinely wants "Ctrl is being held" reads `KeyCode.Modifier` from its own key handler.
-        else if name.codePointCount(0, name.length) == 1 then Right(KeyCode.Char(name.codePointAt(0)))
+        else if name.codePointCount(0, name.length) == 1 then
+          val codePoint = name.codePointAt(0)
+          if !Character.isISOControl(codePoint) then Right(KeyCode.Char(codePoint))
+          else Left(s"unknown key '$name'")
         else Left(s"unknown key '$name'")
 
   /** The named keys a spec can spell, keyed by lowercase name; aliases (`esc`/`escape`, `del`/`delete`, `pgup`,

@@ -205,7 +205,7 @@ final class JLine3Backend private (
     val forced  = fullRedrawRequested.claim()
     // a terminal that narrowed has already reflowed what was on screen, and the wrapped remnants sit outside the new,
     // smaller area where no amount of repainting reaches them — erase only the screen/strip this backend owns
-    val erasing = ScreenReset.clearsOnShrink(baseline.area, buffer.area)
+    val erasing = baseline.clearsOnShrink(buffer.area)
     val result  = Backend.attempt {
       screenOwnership.synchronized {
         // handed back to the shell by SIGTSTP: a frame now would land on its primary screen. SIGCONT repaints in full.

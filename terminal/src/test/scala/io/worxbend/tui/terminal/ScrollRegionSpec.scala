@@ -142,6 +142,32 @@ final class ScrollRegionSpec extends AnyFunSuite:
     assert(moved.get(0, 0).symbol == "👨‍👩‍👧")
     assert(moved.get(2, 0).symbol == "é")
 
+  test("shiftInto reuses the target buffer and clears stale wide graphemes across surviving rows"):
+    val source = Buffer(Rect(0, 0, 5, 4))
+    source.setString(0, 0, "漢abc", Style.Default)
+    source.setString(0, 1, "x文yz", Style.Default)
+    source.setString(0, 2, "01234", Style.Default)
+    source.setString(0, 3, "56789", Style.Default)
+    val target = Buffer(source.area)
+    target.setString(0, 0, "zzzzz", Style.Default)
+
+    ScrollDirection.shiftInto(target, source, RowRange(0, 2), 1, ScrollDirection.Up)
+    assert(target.get(0, 0).symbol == "x")
+    assert(target.get(1, 0).symbol == "文")
+    assert(target.isContinuation(2, 0))
+    assert(target.get(3, 0).symbol == "y")
+    assert(rowText(target, 1) == "01234")
+    assert(rowText(target, 2) == "     ")
+    assert(rowText(target, 3) == "56789")
+    // second shift into the same target in the opposite direction
+    ScrollDirection.shiftInto(target, source, RowRange(0, 2), 1, ScrollDirection.Down)
+    assert(rowText(target, 0) == "     ")
+    assert(target.get(0, 1).symbol == "漢")
+    assert(target.isContinuation(1, 1))
+    assert(rowText(target, 2) == "x文 yz")
+    assert(target.get(1, 2).symbol == "文")
+    assert(rowText(target, 3) == "56789")
+
   // ---------------------------------------------------------------- the backend surface
 
   test("the default reports the capability as missing rather than succeeding silently"):

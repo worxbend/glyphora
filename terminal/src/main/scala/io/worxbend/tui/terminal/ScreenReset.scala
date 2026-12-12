@@ -27,4 +27,10 @@ private[terminal] object ScreenReset:
     * erase would destroy whatever the user was looking at.
     */
   def clearsOnShrink(previous: Option[Rect], next: Rect): Boolean =
-    previous.exists(before => next.width < before.width)
+    previous match
+      case Some(before) => clearsOnShrink(before, next)
+      case None         => false
+
+  /** Unboxed counterpart of [[clearsOnShrink]] when a previous frame is known to exist. */
+  def clearsOnShrink(previous: Rect, next: Rect): Boolean =
+    next.width < previous.width
