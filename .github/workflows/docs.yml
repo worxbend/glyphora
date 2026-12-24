@@ -54,7 +54,7 @@ jobs:
         with:
           dependency-cache: read-write
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         timeout-minutes: 5
         with:
           node-version: "24"
@@ -101,7 +101,7 @@ jobs:
         timeout-minutes: 5
         run: node scripts/style-scaladoc.mjs website/build/api
 
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         timeout-minutes: 5
         with:
           path: website/build
