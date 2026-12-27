@@ -59,7 +59,9 @@ private[terminal] object CapabilityReplies:
     * control string. The text is the terminal's own, free-form, and only ever shown, never parsed for features.
     */
   def terminalVersion(payload: String): Option[String] =
-    Option.when(payload.startsWith(">|"))(payload.drop(2).trim).filter(_.nonEmpty)
+    Option
+      .when(payload.startsWith(">|"))(io.worxbend.tui.core.TerminalText.stripOscControls(payload.drop(2)).trim)
+      .filter(_.nonEmpty)
 
   /** `capabilities` updated with whatever a completed OSC, DCS or APC reply said: the kitty graphics query's answer, or
     * whatever [[foldOsc]] reads (the XTVERSION name, the OSC 11 background colour). They cannot be confused — a kitty

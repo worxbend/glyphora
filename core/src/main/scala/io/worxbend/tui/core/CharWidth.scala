@@ -219,7 +219,7 @@ object CharWidth:
       val start = index
       val first = take()
       if isRegionalIndicator(first) && hasNext && isRegionalIndicator(peek) then take(): Unit
-      else takeContinuations(start, first)
+      else takeContinuations(first)
       text.substring(start, index)
 
     private def peek: Int = text.codePointAt(index)
@@ -229,15 +229,20 @@ object CharWidth:
       index += Character.charCount(cp)
       cp
 
-    // the continuation rules of the fragment overload's `next`, with the cluster so far being `text(start until index)`
-    private def takeContinuations(start: Int, first: Int): Unit =
-      var done = false
+    // the continuation rules of the fragment overload's `next`; tracking VS16 avoids rescanning the cluster per ZWJ
+    private def takeContinuations(first: Int): Unit =
+      var done             = false
+      var sawEmojiSelector = false
       while !done && hasNext do
         val cp = peek
         if cp == ZeroWidthJoiner then
           take(): Unit
-          if hasNext && zwjJoins(first, text, start, index, peek) then take(): Unit
-        else if isClusterContinuation(cp) then take(): Unit
+          if hasNext && zwjJoins(first, sawEmojiSelector, peek) then
+            val joined = take()
+            if joined == EmojiPresentationSelector then sawEmojiSelector = true
+        else if isClusterContinuation(cp) then
+          val taken = take()
+          if taken == EmojiPresentationSelector then sawEmojiSelector = true
         else done = true
 
   /** The same segmentation over fragments, with bounded lookahead across even split UTF-16 pairs. A viewport need not
@@ -317,18 +322,19 @@ object CharWidth:
       hasPeeked = false
 
     private def takeContinuations(first: Int): Unit =
-      var done = false
+      var done             = false
+      var sawEmojiSelector = false
       while !done && peekCodePoint() do
         val cp = peekedCp
         if cp == ZeroWidthJoiner then
           takeAndAppend()
-          if peekCodePoint() && zwjJoinsCurrent(first, peekedCp) then takeAndAppend()
-        else if isClusterContinuation(cp) then takeAndAppend()
+          if peekCodePoint() && zwjJoins(first, sawEmojiSelector, peekedCp) then
+            if peekedCp == EmojiPresentationSelector then sawEmojiSelector = true
+            takeAndAppend()
+        else if isClusterContinuation(cp) then
+          if cp == EmojiPresentationSelector then sawEmojiSelector = true
+          takeAndAppend()
         else done = true
-
-    private def zwjJoinsCurrent(first: Int, nextCp: Int): Boolean =
-      if useBuilder then zwjJoins(first, builder, 0, builder.length, nextCp)
-      else zwjJoins(first, clusterSrc, clusterStart, clusterEnd, nextCp)
 
     def hasNext: Boolean = peekCodePoint()
 
@@ -448,12 +454,12 @@ object CharWidth:
     * one of those, and the emoji after the joiner keeps the columns it actually occupies. The cluster so far is
     * `text(from until until)`, a span rather than a copy so the single-string walk needs no builder.
     */
-  private def zwjJoins(base: Int, text: CharSequence, from: Int, until: Int, next: Int): Boolean =
-    isZwjBase(base, text, from, until) && isEmojiCapable(next)
+  private def zwjJoins(base: Int, sawEmojiSelector: Boolean, next: Int): Boolean =
+    isZwjBase(base, sawEmojiSelector) && isEmojiCapable(next)
 
-  private def isZwjBase(base: Int, text: CharSequence, from: Int, until: Int): Boolean =
+  private def isZwjBase(base: Int, sawEmojiSelector: Boolean): Boolean =
     (base >= 0x1f000 && base <= 0x1faff) || Character.isExtendedPictographic(base) ||
-      (isKeycapBase(base) && containsCodePoint(text, from, until, EmojiPresentationSelector))
+      (isKeycapBase(base) && sawEmojiSelector)
 
   private def secondCodePointIsRegionalIndicator(cluster: String, base: Int): Boolean =
     val next = Character.charCount(base)

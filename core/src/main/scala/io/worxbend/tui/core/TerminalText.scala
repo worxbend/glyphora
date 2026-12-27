@@ -54,9 +54,10 @@ private[tui] object TerminalText:
     else if containsUnsafeChar(symbol) then " "
     else symbol
 
-  private def isSafeText(c: Char): Boolean = c == '\t' || isSafeOscText(c)
+  private def isSafeText(c: Char): Boolean = c == '\t' || (!isControl(c) && !isBidiControl(c.toInt))
 
-  private def isSafeOscText(c: Char): Boolean = !isControl(c) && !isBidiControl(c.toInt)
+  private def isSafeOscText(c: Char): Boolean =
+    !isControl(c) && !isBidiControl(c.toInt) && c != '\u2028' && c != '\u2029'
 
   /** A plain `charAt` loop rather than `codePoints().anyMatch(...)`: this runs for every non-ASCII cell of every frame,
     * and the stream that view allocates per call is a real cost on the render hot path.

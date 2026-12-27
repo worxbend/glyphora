@@ -85,7 +85,9 @@ object KittyGraphics:
       out.result()
 
   /** Deletes image `id` and every placement of it, freeing its data (`d=I`), without a reply. */
-  def delete(id: Int): String = s"${Esc}_Ga=d,d=I,i=$id,q=2$Esc\\"
+  def delete(id: Int): String =
+    require(id >= 0, "Kitty graphics image id must be non-negative")
+    s"${Esc}_Ga=d,d=I,i=$id,q=2$Esc\\"
 
   /** What a kitty graphics reply says about support, or `None` when `payload` is not a reply to [[Query]].
     *

@@ -861,7 +861,8 @@ final class Buffer(val area: Rect):
       out ++= "  \""
       var x = area.x
       while x < area.right do
-        out ++= cells(indexOf(x, y)).symbol
+        val cell = cells(indexOf(x, y))
+        out ++= (if cell.style.modifiers.hasAny(Modifiers.Hidden) then " " else TerminalText.guardedSymbol(cell.symbol))
         x += 1
       out ++= "\",\n"
       y += 1

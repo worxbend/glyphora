@@ -171,8 +171,10 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     val clampedWidth  = math.max(0, math.min(width, container.width))
     val clampedHeight = math.max(0, math.min(height, container.height))
     // the outer `max` is what pins an oversized or empty container's result to its origin instead of left of it
-    val clampedX      = math.max(container.x, math.min(x, container.right - clampedWidth))
-    val clampedY      = math.max(container.y, math.min(y, container.bottom - clampedHeight))
+    val maxX          = container.x.toLong + container.width.toLong - clampedWidth.toLong
+    val maxY          = container.y.toLong + container.height.toLong - clampedHeight.toLong
+    val clampedX      = math.max(container.x.toLong, math.min(x.toLong, maxX)).toInt
+    val clampedY      = math.max(container.y.toLong, math.min(y.toLong, maxY)).toInt
     Rect(clampedX, clampedY, clampedWidth, clampedHeight)
 
   /** True when the two rectangles share at least one cell.

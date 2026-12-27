@@ -349,9 +349,14 @@ private[terminal] final class InputDecoder(
     */
   private def resumeControlString(skip: ControlStringSkip): Option[Event] =
     var active                = skip
+    var budget                = MaxControlStringLength
     var result: Option[Event] = None
     try
-      while controlString.contains(active) && (active.afterEsc || active.consumed < MaxControlStringLength) do
+      while budget > 0 && controlString.contains(
+          active
+        ) && (active.afterEsc || active.consumed < MaxControlStringLength)
+      do
+        budget -= 1
         if active.afterEsc then
           val terminator = nextInSequence()
           controlString = None
@@ -871,8 +876,10 @@ private[terminal] final class InputDecoder(
     * as a plain `q` fires the quit binding.
     */
   private def modifiersFromCode(code: Int): Option[KeyModifiers] =
-    val bits = code - 1
-    if (bits & UnrepresentableModifiers) != 0 then None else Some(modifiersFromBits(bits))
+    if code < 1 || code > 256 then None
+    else
+      val bits = code - 1
+      if (bits & UnrepresentableModifiers) != 0 then None else Some(modifiersFromBits(bits))
 
   private def key(code: KeyCode, modifiers: KeyModifiers = KeyModifiers.None): Option[Event] =
     Some(Event.Key(KeyEvent(code, modifiers)))

@@ -173,7 +173,8 @@ object KeyEvent:
         // application that genuinely wants "Ctrl is being held" reads `KeyCode.Modifier` from its own key handler.
         else if name.codePointCount(0, name.length) == 1 then
           val codePoint = name.codePointAt(0)
-          if !Character.isISOControl(codePoint) then Right(KeyCode.Char(codePoint))
+          if !Character.isISOControl(codePoint) && !(codePoint >= 0xd800 && codePoint <= 0xdfff) then
+            Right(KeyCode.Char(codePoint))
           else Left(s"unknown key '$name'")
         else Left(s"unknown key '$name'")
 

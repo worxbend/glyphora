@@ -234,7 +234,7 @@ final class Style private (
       bg.map(color => s"bg=$color"),
       Option.when(!modifiers.isEmpty)(s"modifiers=${modifiers.show}"),
       Option.when(!clearedModifiers.isEmpty)(s"cleared=${clearedModifiers.show}"),
-      link.map(url => s"link=$url"),
+      link.map(url => s"link=${TerminalText.stripOscControls(url)}"),
       underlineColor.map(color => s"underlineColor=$color"),
       Option.when(underlineStyle != UnderlineStyle.None)(s"underlineStyle=$underlineStyle"),
     ).flatten

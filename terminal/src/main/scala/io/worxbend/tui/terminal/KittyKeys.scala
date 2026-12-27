@@ -100,7 +100,8 @@ private[terminal] object KittyKeys:
     * prevent.
     */
   private def isTextCodePoint(codePoint: Int): Boolean =
-    Character.isValidCodePoint(codePoint) && !(codePoint >= SurrogateLow && codePoint <= SurrogateHigh)
+    Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint) &&
+      !(codePoint >= SurrogateLow && codePoint <= SurrogateHigh)
 
   // the functional-key block, by the names the kitty keyboard-protocol spec gives these code points
   private val FunctionalKeyLow     = 57344

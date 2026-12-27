@@ -74,3 +74,50 @@ final class TerminalSecuritySpec extends AnyFunSuite:
     val image = RgbaImage.tabulate(5, 3)((x, y) => (0xff << 24) | ((x * 40) << 16) | ((y * 60) << 8) | 0x33)
     val bytes = PngEncoder.encode(image)
     assert(bytes.startsWith(Array[Byte](0x89.toByte, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)))
+
+  test(
+    "AnsiSequences.desktopNotification neutralizes ConEmu OSC 9 subcommands with whitespace, U+2028, or bare digits"
+  ):
+    val withLineSep = AnsiSequences.desktopNotification(DesktopNotificationProtocol.Osc9, "", "9;/tmp/evil\u2028")
+    assert(withLineSep == s"$Esc]9;9,/tmp/evil$Esc\\")
+    val withSpace   = AnsiSequences.desktopNotification(DesktopNotificationProtocol.Osc9, "", " 9;/tmp/evil")
+    assert(withSpace == s"$Esc]9; 9,/tmp/evil$Esc\\")
+    val bareNumeric = AnsiSequences.desktopNotification(DesktopNotificationProtocol.Osc9, "", "5")
+    assert(bareNumeric == s"$Esc]9;#5$Esc\\")
+
+  test("CapabilityReplies.terminalVersion strips C0, C1, and bidi controls"):
+    val version = CapabilityReplies.terminalVersion(">|xterm\u009b2J\u009d2;pwn\u009c\u202e\r\n")
+    assert(version.contains("xterm2J2;pwn"))
+
+  test("KittyKeys rejects 8-bit C1 control characters"):
+    assert(KittyKeys.keyCode(0x80).isEmpty)
+    assert(KittyKeys.keyCode(0x9b).isEmpty)
+    assert(KittyKeys.keyCode(0x9f).isEmpty)
+
+  test("InputDecoder bounds per-call work on chained control-string introducers and rejects invalid modifier codes"):
+    val bytes   = s"$Esc]" * 10_000
+    var index   = 0
+    val decoder = InputDecoder { _ =>
+      if index < bytes.length then
+        val c = bytes.charAt(index).toInt
+        index += 1
+        c
+      else InputDecoder.EndOfStream
+    }
+    assert(decoder.decode(0L).isEmpty)
+    assert(index < bytes.length)
+
+    val badMod = s"$Esc[113;-63u"
+    var modIdx = 0
+    val modDec = InputDecoder { _ =>
+      if modIdx < badMod.length then
+        val c = badMod.charAt(modIdx).toInt
+        modIdx += 1
+        c
+      else InputDecoder.EndOfStream
+    }
+    assert(modDec.decode(0L).isEmpty)
+
+  test("KittyGraphics.delete rejects negative image ids"):
+    assertThrows[IllegalArgumentException](KittyGraphics.delete(-1))
+    assert(KittyGraphics.delete(0).contains("i=0"))

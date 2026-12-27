@@ -214,7 +214,7 @@ final class AnsiParser:
       val afterCode = payload.drop(2)
       val separator = afterCode.indexOf(';')
       if separator >= 0 then
-        val uri = afterCode.drop(separator + 1)
+        val uri = TerminalText.stripOscControls(afterCode.drop(separator + 1))
         link = if uri.isEmpty then None else Some(uri)
         restyle()
 
@@ -378,7 +378,7 @@ final class AnsiParser:
           columns -= CharWidth.of(tail)
           CharWidth.graphemeClusters(Iterator(tail, text)).foreach { cluster =>
             columns += CharWidth.ofCluster(cluster)
-            tail = if cluster.length <= MaxClusterLength then cluster else cluster.take(MaxClusterLength)
+            tail = AnsiParser.truncateCluster(cluster, MaxClusterLength)
           }
       else
         val active = ensureLineCells()
@@ -432,9 +432,7 @@ final class AnsiParser:
       selected match
         case 0 => active.truncate(column)
         case 1 => active.blank(0, math.min(column.toLong + 1L, active.width.toLong).toInt)
-        case 2 =>
-          active.truncate(0)
-          active.padTo(math.min(column, MaxLineColumns))
+        case 2 => active.eraseAllTo(math.min(column, MaxLineColumns))
         case _ => ()
       columns = active.width
       cursor = if column >= active.width then -1 else column
@@ -483,6 +481,13 @@ object AnsiParser:
   /** Maximum UTF-16 code units kept in a single grapheme cluster across SGR or overwrite joins. */
   private[core] val MaxClusterLength = 64
 
+  private[core] def truncateCluster(cluster: String, maxLength: Int): String =
+    if cluster.length <= maxLength then cluster
+    else
+      val end =
+        if maxLength > 0 && Character.isHighSurrogate(cluster.charAt(maxLength - 1)) then maxLength - 1 else maxLength
+      cluster.take(end)
+
   private val Esc: Char = '\u001b'
   private val Bel: Char = '\u0007'
 
@@ -520,6 +525,12 @@ private final case class CellSlot(cluster: String, style: Style)
   */
 private final class LineCells private (columns: ArrayBuffer[CellSlot]):
 
+  // Track non-default and non-blank ranges so repeated ESC[2K / ESC[1K on wide lines are amortized O(written cells).
+  private var firstNonDefault = Int.MaxValue
+  private var nonDefaultUntil = 0
+  private var firstNonBlank   = Int.MaxValue
+  private var nonBlankUntil   = 0
+
   def width: Int = columns.size
 
   /** The final grapheme cluster on the line, or empty when the line has no columns. */
@@ -530,6 +541,7 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
     var at         = column
     val previous   = leadBefore(column).filter { lead =>
       val prior = columns(lead).cluster
+      prior.length < AnsiParser.MaxClusterLength &&
       CharWidth.graphemeClusters(prior + text).nextOption().exists(_ != prior)
     }
     val input      = previous.fold(text)(lead => columns(lead).cluster + text)
@@ -537,17 +549,18 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
     previous.foreach(lead => at = lead)
     var first      = true
     CharWidth.graphemeClusters(input).foreach { cluster =>
-      val w = CharWidth.of(cluster)
+      val boundedCluster = AnsiParser.truncateCluster(cluster, AnsiParser.MaxClusterLength)
+      val w              = CharWidth.of(boundedCluster)
       if w == 0 then
         // a zero-width cluster joins the cluster before it, as it would have had the two arrived together
-        appendToLeadBefore(at, cluster)
+        appendToLeadBefore(at, boundedCluster)
       else if at < AnsiParser.MaxLineColumns then
         val boundedW = math.min(w, AnsiParser.MaxLineColumns - at)
         padTo(at)
         (at until math.min(at + boundedW, width)).foreach(clearClusterAt)
         (at until at + boundedW).foreach { index =>
-          val entry = CellSlot(if index == at then cluster else "", if first then firstStyle else style)
-          if index < width then columns(index) = entry else columns += entry
+          val entry = CellSlot(if index == at then boundedCluster else "", if first then firstStyle else style)
+          setSlot(index, entry)
         }
         at += boundedW
       first = false
@@ -559,18 +572,44 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
     if column < width then
       if column > 0 then clearClusterAt(column)
       columns.dropRightInPlace(width - column)
+      clampTrackedBounds()
 
   /** Blanks the columns `from until until` (and any wide cluster they cut through) to spaces in their own style. */
   def blank(from: Int, until: Int): Unit =
-    (from until math.min(until, width)).foreach { index =>
-      clearClusterAt(index)
-      columns(index) = columns(index).copy(cluster = " ")
-    }
+    val limit = math.min(until, width)
+    if limit > from && firstNonBlank < limit && nonBlankUntil > from then
+      val start = math.max(from, firstNonBlank)
+      val stop  = math.min(limit, nonBlankUntil)
+      var index = start
+      while index < stop do
+        if columns(index).cluster != " " then clearClusterAt(index)
+        index += 1
+      if from <= firstNonBlank then firstNonBlank = math.max(firstNonBlank, limit)
+      if limit >= nonBlankUntil then nonBlankUntil = math.min(nonBlankUntil, from)
+      if firstNonBlank >= nonBlankUntil then
+        firstNonBlank = Int.MaxValue
+        nonBlankUntil = 0
+
+  /** Clears the whole line to default-style spaces and resizes it to `column` (capped at `MaxLineColumns`). */
+  def eraseAllTo(column: Int): Unit =
+    val target = math.min(column, AnsiParser.MaxLineColumns)
+    if target < width then columns.dropRightInPlace(width - target)
+    else if target > width then padTo(target)
+    if firstNonDefault < nonDefaultUntil then
+      var index = firstNonDefault
+      val stop  = math.min(nonDefaultUntil, width)
+      while index < stop do
+        columns(index) = LineCells.DefaultBlank
+        index += 1
+    firstNonDefault = Int.MaxValue
+    nonDefaultUntil = 0
+    firstNonBlank = Int.MaxValue
+    nonBlankUntil = 0
 
   /** Extends the line with default-style spaces until it is `column` wide (capped at [[AnsiParser.MaxLineColumns]]). */
   def padTo(column: Int): Unit =
     val target = math.min(column, AnsiParser.MaxLineColumns)
-    while width < target do columns += CellSlot(" ", Style.Default)
+    while width < target do columns += LineCells.DefaultBlank
 
   /** The line as spans, adjacent columns of one style merged into one span. */
   def spans: Seq[Span] =
@@ -589,18 +628,41 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
     out.toSeq
 
   private def appendGrapheme(cluster: String, graphemeWidth: Int, style: Style): Unit =
-    if graphemeWidth == 0 then appendToLeadBefore(width, cluster)
+    val boundedCluster = AnsiParser.truncateCluster(cluster, AnsiParser.MaxClusterLength)
+    if graphemeWidth == 0 then appendToLeadBefore(width, boundedCluster)
     else if width < AnsiParser.MaxLineColumns then
       val boundedW = math.min(graphemeWidth, AnsiParser.MaxLineColumns - width)
-      columns += CellSlot(cluster, style)
-      (1 until boundedW).foreach(_ => columns += CellSlot("", style))
+      setSlot(width, CellSlot(boundedCluster, style))
+      var step     = 1
+      while step < boundedW do
+        setSlot(width, CellSlot("", style))
+        step += 1
 
   private def appendToLeadBefore(column: Int, cluster: String): Unit =
     leadBefore(column).foreach { lead =>
       val slot = columns(lead)
       if slot.cluster.length + cluster.length <= AnsiParser.MaxClusterLength then
-        columns(lead) = slot.copy(cluster = slot.cluster + cluster)
+        setSlot(lead, slot.copy(cluster = slot.cluster + cluster))
     }
+
+  private def setSlot(index: Int, entry: CellSlot): Unit =
+    if index < width then columns(index) = entry else columns += entry
+    if entry.cluster != " " then
+      if index < firstNonBlank then firstNonBlank = index
+      if index + 1 > nonBlankUntil then nonBlankUntil = index + 1
+    if entry != LineCells.DefaultBlank then
+      if index < firstNonDefault then firstNonDefault = index
+      if index + 1 > nonDefaultUntil then nonDefaultUntil = index + 1
+
+  private def clampTrackedBounds(): Unit =
+    if nonDefaultUntil > width then nonDefaultUntil = width
+    if firstNonDefault >= nonDefaultUntil then
+      firstNonDefault = Int.MaxValue
+      nonDefaultUntil = 0
+    if nonBlankUntil > width then nonBlankUntil = width
+    if firstNonBlank >= nonBlankUntil then
+      firstNonBlank = Int.MaxValue
+      nonBlankUntil = 0
 
   /** Replaces the whole cluster covering `index` with spaces, so writing over part of a wide character never leaves the
     * other part half-drawn.
@@ -623,6 +685,8 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
   private def leadBefore(index: Int): Option[Int] = if index <= 0 then None else leadAtOrBefore(index - 1)
 
 private object LineCells:
+
+  private val DefaultBlank = CellSlot(" ", Style.Default)
 
   def of(spans: Iterable[Span]): LineCells =
     val cells = new LineCells(ArrayBuffer.empty)

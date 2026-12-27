@@ -356,10 +356,14 @@ private[terminal] object AnsiSequences:
         // `d=1` closes it, and `p=body` names the second chunk as the body rather than a second title
         s"$Esc]99;i=1:d=0;$safeTitle$Esc\\$Esc]99;i=1:d=1:p=body;$safeBody$Esc\\"
 
-  private val ConEmuSubcommand = "\\d+;.*".r
-
   private def withoutConEmuSubcommand(text: String): String =
-    if ConEmuSubcommand.matches(text) then text.replaceFirst(";", ",") else text
+    var index      = 0
+    while index < text.length && text.charAt(index).isWhitespace do index += 1
+    val digitStart = index
+    while index < text.length && text.charAt(index) >= '0' && text.charAt(index) <= '9' do index += 1
+    if index > digitStart && index < text.length && text.charAt(index) == ';' then text.updated(index, ',')
+    else if index > digitStart && text.drop(index).forall(_.isWhitespace) then s"#$text"
+    else text
 
   /** OSC 9;4 — the ConEmu progress indicator Windows Terminal, Ghostty, WezTerm and others show on the tab or taskbar.
     *
