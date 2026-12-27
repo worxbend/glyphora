@@ -4,6 +4,21 @@ All seven `com.worxbend::tui-*` artifacts share one version. Before 1.0, a minor
 source compatibility; every break is listed under **Breaking** with a pointer to its migration
 note in [Versioning & releases](website/docs/versioning.md).
 
+## 0.21.2
+
+### Security
+
+- Reject non-Base64 payloads and negative geometry parameters in Kitty Graphics and iTerm2 inline image encoders, and strip Unicode bidirectional overrides/isolates and OSC control characters across terminal text, OSC 8 hyperlinks, titles, and desktop notifications.
+- Prevent CSS font injection and illegal XML 1.0 control characters in `BufferExport.svg`; blank `Modifiers.Hidden` cells in `FrameEncoder.plainLines` and `TextArea`, and disable/clear undo history on secret inputs.
+- Eliminate unbounded recursion in `InputDecoder` control-string resumption, guard SGR/URXVT mouse decoding against `Int.MinValue` underflow, stream `PngEncoder` scanlines to avoid 32-bit overflow, and cap ANSI parser, directory walk, image decode (`32 MiB`), persistence load (`16 MiB`), print-above batch, codec nesting (`128`), and UI accumulator bounds.
+- Restrict Markdown and `Link` OSC 8 hyperlinks to `http`, `https`, and `mailto`, enforce linear-time Markdown inline scanning and GFM table column shrinking, and normalize `ExternalEditor` paths and positive line numbers against argument injection.
+- Confine `test-support` golden fixture, report, cast, and screenshot paths to single segments within their base directories, use private temporary directories for JAR fallbacks, and bound `Tape` regex waits against catastrophic backtracking.
+- Bound HTTP response bodies and validate URLs/redacted diagnostics across examples (`airsensor`, `weather`, `loadtest`), resolve `ps` and `kill` from trusted absolute paths, and harden CI/CD release isolation, SHA-256 tool pinning, askpass host/redirect checks, and website dependencies (`websocket-driver` 0.8.3, `parse5` 8.1.1, and in-range updates).
+
+### Security notes
+
+- The website build retains two upstream-blocked `domutils <=4.0.2` high-severity advisories (`GHSA-42h4-gpjh-8xhf`, `GHSA-67qx-9g9r-35qr`) because `domutils` 4.x removes `isTag` required by `css-select` 4.x/5.x; see [dependency security](website/DEPENDENCY_SECURITY.md). Zero critical advisories remain, and both CI and Pages enforce `website/audit-check.mjs`.
+
 ## 0.21.1
 
 ### Fixed

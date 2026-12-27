@@ -19,22 +19,22 @@ All publishable modules in this checkout share one synchronized version under `c
 
 ```scala
 // Mill
-def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.21.1")
+def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.21.2")
 ```
 
 ```scala
 // sbt
-libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.21.1"
+libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.21.2"
 ```
 
 Applications normally need only `tui-dsl`. Lower-tier artifacts are `tui-core`,
 `tui-terminal`, `tui-widgets`, `tui-runtime`, and `tui-macros`; `tui-test` carries the
 headless test harness and belongs in the test configuration only.
 
-Version `0.21.1` is released from the `v0.21.1` tag. Its Publish workflow validates the
+Version `0.21.2` is released from the `v0.21.2` tag. Its Publish workflow validates the
 exact tag commit before uploading to Maven Central under `com.worxbend` (see
 [Release process](#release-process)); check that workflow before expecting a newly
-pushed tag to resolve. Central keeps earlier releases, so builds pinned to `0.20.0`
+pushed tag to resolve. Central keeps earlier releases, so builds pinned to `0.21.1`
 keep resolving.
 Downloads require no credentials, and Mill and sbt use Central by default. GitHub
 Packages also hosts the libraries; its resolver requires a classic PAT with
@@ -43,6 +43,21 @@ See [Getting started](./getting-started#1-add-glyphora) for both options.
 
 GitHub Packages releases through `v0.18.1` used `io.worxbend`. Update dependency
 coordinates to `com.worxbend` when moving to `0.18.3`; Scala imports use `io.worxbend.tui`.
+
+## Upgrading to 0.21.2
+
+0.21.2 is a security-hardening patch release that preserves the public APIs of 0.21.0
+and 0.21.1. No source migration is required; recompile downstream applications as
+described in the compatibility policy below.
+
+It hardens terminal escape/image encoders, ANSI/input/mouse/PNG parsers, SVG/plain
+exports, secret text-entry redaction, Markdown hyperlink scheme filtering and
+linear-time layout, `ExternalEditor` argument handling, codec/file/directory bounds,
+`test-support` fixture path containment, example I/O boundaries, and CI/CD release
+isolation. The website resolves all critical npm advisories with verified scoped
+overrides (`websocket-driver` 0.8.3, `parse5` 8.1.1) and documents two upstream-blocked
+`domutils` high advisories in
+[dependency security](https://github.com/worxbend/glyphora/blob/main/website/DEPENDENCY_SECURITY.md).
 
 ## Upgrading to 0.21.1
 
@@ -1345,7 +1360,7 @@ dependencies fail the release workflow.
 To publish the current main commit manually:
 
 ```sh
-gh workflow run publish-packages.yml --ref main -f version=0.21.1
+gh workflow run publish-packages.yml --ref main -f version=0.21.2
 ```
 
 Treat released versions as immutable. Increment the shared `publishVersion`
