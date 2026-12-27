@@ -428,6 +428,10 @@ class GitAskpassTests(unittest.TestCase):
             "Password for 'http://x-access-token@github.com':",
             "Password for 'https://github.com.evil.example':",
             "Password for 'https://evil.example':",
+            "Password for 'https://github.com:x@evil.example':",
+            "Password for 'https://github.com:8443/repo':",
+            "Password for 'https://github.com@evil.example':",
+            "Password for 'https://github.com/repo' extra",
         ):
             with self.subTest(prompt=prompt):
                 result = subprocess.run(["bash", str(ROOT / "scripts/git-askpass.sh"), prompt],
@@ -448,12 +452,19 @@ class GitAskpassTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), {"ok": 0, "badHigh": 1, "badCrit": 1})
 
     def test_export_wiki_refuses_protected_output_directories(self):
-        for target in (".", "/", ".."):
+        for target in (".", "/", "..", ".git", "core", "website/docs"):
             with self.subTest(target=target):
                 result = subprocess.run(["node", str(ROOT / "scripts/export-wiki.mjs"), "--output", target],
                                         cwd=ROOT, text=True, capture_output=True, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("protected directory", result.stderr)
+
+    def test_mill_wrapper_rejects_traversal_mill_version(self):
+        env = {"PATH": os.environ["PATH"], "MILL_VERSION": "../evil"}
+        result = subprocess.run(["sh", str(ROOT / "mill"), "--help"],
+                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid MILL_VERSION", result.stderr)
 
 
 if __name__ == "__main__":

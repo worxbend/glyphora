@@ -64,6 +64,16 @@ invalid
                 width.main()
             self.assertEqual(destination.read_text(), width.emit([(0x41, 0x41)], [], "unknown"))
 
+    def test_security_bounds_for_codepoints_and_version_headers(self):
+        with self.assertRaises(ValueError):
+            width.parse_ranges("110000; W\n")
+        with self.assertRaises(ValueError):
+            width.parse_ranges("0042..0041; W\n")
+        emitted = width.emit([(0x41, 0x41)], [], "EastAsianWidth /* evil */ \u202e 16.0.txt")
+        self.assertNotIn("/*", emitted.splitlines()[4])
+        self.assertNotIn("*/", emitted.splitlines()[4])
+        self.assertNotIn("\u202e", emitted)
+
 
 class WorldGeneratorTests(unittest.TestCase):
     def test_read_points_ignores_blanks_comments_and_preserves_order(self):

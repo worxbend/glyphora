@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
 import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
-import {dirname, relative, resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {dirname, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {docsNavigation} from '../website/docs-navigation.mjs';
@@ -14,11 +15,24 @@ if (!rawOutput || rawOutput.startsWith('--')) {
   throw new Error('--output requires a destination directory path');
 }
 const outputDir = resolve(root, rawOutput);
+const tmpRoot = resolve(tmpdir());
 const relToRoot = relative(outputDir, root);
+const fromRoot = relative(root, outputDir);
+const fromTmp = relative(tmpRoot, outputDir);
+const protectedTopDirs = new Set([
+  '.git', '.github', 'core', 'terminal', 'widgets', 'runtime', 'dsl',
+  'macros', 'test-support', 'examples', 'scripts', 'tools', 'website', 'docs',
+]);
+const insideRoot = fromRoot !== '' && !fromRoot.startsWith('..') && fromRoot !== '.';
+const insideTmp = fromTmp !== '' && !fromTmp.startsWith('..') && fromTmp !== '.';
+const topSegment = insideRoot ? fromRoot.split(sep)[0] : '';
 if (
   outputDir === dirname(outputDir) ||
   outputDir === root ||
-  (relToRoot !== '' && !relToRoot.startsWith('..'))
+  outputDir === tmpRoot ||
+  (relToRoot !== '' && !relToRoot.startsWith('..')) ||
+  (insideRoot && protectedTopDirs.has(topSegment)) ||
+  (!insideRoot && !insideTmp)
 ) {
   throw new Error(`Refusing destructive export into protected directory: ${outputDir}`);
 }

@@ -48,6 +48,13 @@ fi
 
 if [ -z "${MILL_VERSION}" ] ; then MILL_VERSION="${DEFAULT_MILL_VERSION}"; fi
 
+case "${MILL_VERSION}" in
+  "" | *[!0-9A-Za-z._-]* | *..* | -* | .*)
+    echo "Invalid MILL_VERSION: ${MILL_VERSION}" 1>&2
+    exit 1
+    ;;
+esac
+
 MILL_USER_CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/mill"
 
 if [ -z "${MILL_FINAL_DOWNLOAD_FOLDER}" ] ; then MILL_FINAL_DOWNLOAD_FOLDER="${MILL_USER_CACHE_DIR}/download"; fi
@@ -119,6 +126,24 @@ esac
 
 MILL="${MILL_FINAL_DOWNLOAD_FOLDER}/$MILL_VERSION$ARTIFACT_SUFFIX"
 
+verify_mill_sha256() {
+  target_file="$1"
+  case "${MILL_VERSION}${ARTIFACT_SUFFIX}" in
+    "1.1.9-native-linux-amd64")
+      EXPECTED_MILL_SHA256="9712a25ebc340f5e41aa9ce97bd486309fa616850e6c874ce1ae77328b4f6bad"
+      if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${target_file}" | sha256sum --check --strict >/dev/null
+      elif command -v shasum >/dev/null 2>&1; then
+        printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${target_file}" | shasum -a 256 -c >/dev/null
+      else
+        echo "Cannot verify Mill launcher SHA-256: neither sha256sum nor shasum is installed" 1>&2
+        exit 1
+      fi
+      unset EXPECTED_MILL_SHA256
+      ;;
+  esac
+}
+
 # If not already downloaded, download it
 if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
   case $MILL_VERSION in
@@ -152,6 +177,7 @@ if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
 
   mkdir -p "${MILL_OUTPUT_DIR:-out}"
   MILL_TEMP_DOWNLOAD_FILE="$(mktemp "${MILL_OUTPUT_DIR:-out}/mill-temp-download.XXXXXX")"
+  trap 'rm -f "${MILL_TEMP_DOWNLOAD_FILE:-}"' EXIT
 
   if [ "$MILL_DOWNLOAD_FROM_MAVEN" = "1" ] ; then
     MILL_DOWNLOAD_URL="https://repo1.maven.org/maven2/com/lihaoyi/mill-dist${ARTIFACT_SUFFIX}/${MILL_VERSION}/mill-dist${ARTIFACT_SUFFIX}-${MILL_VERSION}.${MILL_DOWNLOAD_EXT}"
@@ -172,30 +198,22 @@ if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
   echo "Downloading mill ${MILL_VERSION} from ${MILL_DOWNLOAD_URL} ..." 1>&2
   curl --proto '=https' --tlsv1.2 --max-time 120 -f -L -o "${MILL_TEMP_DOWNLOAD_FILE}" "${MILL_DOWNLOAD_URL}"
 
+  verify_mill_sha256 "${MILL_TEMP_DOWNLOAD_FILE}"
   chmod +x "${MILL_TEMP_DOWNLOAD_FILE}"
 
   mkdir -p "${MILL_FINAL_DOWNLOAD_FOLDER}"
   mv "${MILL_TEMP_DOWNLOAD_FILE}" "${MILL}"
 
   unset MILL_TEMP_DOWNLOAD_FILE
+  trap - EXIT
   unset MILL_DOWNLOAD_SUFFIX
 fi
 
 # Verify pinned SHA-256 on every execution (including cached binaries) to block cache poisoning.
-case "${MILL_VERSION}${ARTIFACT_SUFFIX}" in
-  "1.1.9-native-linux-amd64")
-    EXPECTED_MILL_SHA256="9712a25ebc340f5e41aa9ce97bd486309fa616850e6c874ce1ae77328b4f6bad"
-    if command -v sha256sum >/dev/null 2>&1; then
-      printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${MILL}" | sha256sum --check --strict >/dev/null
-    elif command -v shasum >/dev/null 2>&1; then
-      printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${MILL}" | shasum -a 256 -c >/dev/null
-    fi
-    unset EXPECTED_MILL_SHA256
-    ;;
-esac
+verify_mill_sha256 "${MILL}"
 
 MILL_FIRST_ARG=""
-if [ "$1" = "--bsp" ] || [ "${1#"-i"}" != "$1" ] || [ "$1" = "--interactive" ] || [ "$1" = "--no-server" ] || [ "$1" = "--no-daemon" ] || [ "$1" = "--help" ] ; then
+if [ "$1" = "--bsp" ] || [ "$1" = "-i" ] || [ "$1" = "--interactive" ] || [ "$1" = "--no-server" ] || [ "$1" = "--no-daemon" ] || [ "$1" = "--help" ] ; then
   # Need to preserve the first position of those listed options
   MILL_FIRST_ARG=$1
   shift
@@ -208,6 +226,8 @@ unset MILL_VERSION
 unset MILL_REPO_URL
 
 # -D mill.main.cli is for compatibility with Mill 0.10.9 - 0.13.0-M2
-# We don't quote MILL_FIRST_ARG on purpose, so we can expand the empty value without quotes
-# shellcheck disable=SC2086
-exec "${MILL}" $MILL_FIRST_ARG -D "mill.main.cli=${MILL_MAIN_CLI}" "$@"
+if [ -n "${MILL_FIRST_ARG}" ] ; then
+  exec "${MILL}" "${MILL_FIRST_ARG}" -D "mill.main.cli=${MILL_MAIN_CLI}" "$@"
+else
+  exec "${MILL}" -D "mill.main.cli=${MILL_MAIN_CLI}" "$@"
+fi

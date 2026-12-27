@@ -15,18 +15,32 @@ Usage: python3 tools/generate-width-table.py
 """
 
 import re
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 UCD_URL = "https://unicode.org/Public/UCD/latest/ucd/EastAsianWidth.txt"
+MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024
 OUTPUT = Path(__file__).resolve().parent.parent / "core/src/main/scala/io/worxbend/tui/core/WidthTable.scala"
 
 LINE_RE = re.compile(r"^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*(\w+)")
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme.lower() != "https":
+            raise ValueError(f"refusing non-HTTPS redirect: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch() -> str:
-    with urllib.request.urlopen(UCD_URL, timeout=30) as response:
-        return response.read().decode("utf-8")
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    with opener.open(UCD_URL, timeout=30) as response:
+        data = response.read(MAX_DOWNLOAD_BYTES + 1)
+        if len(data) > MAX_DOWNLOAD_BYTES:
+            raise ValueError(f"UCD download exceeded {MAX_DOWNLOAD_BYTES} bytes")
+        return data.decode("utf-8")
 
 
 def merge(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -55,6 +69,8 @@ def parse_ranges(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]
             continue
         start = int(match.group(1), 16)
         end = int(match.group(2), 16) if match.group(2) else start
+        if not (0 <= start <= end <= 0x10FFFF):
+            raise ValueError(f"invalid Unicode codepoint range: {start:#x}..{end:#x}")
         width = match.group(3)
         if width in ("W", "F"):
             wide.append((start, end))
@@ -68,8 +84,8 @@ def format_pairs(ranges: list[tuple[int, int]]) -> str:
 
 
 def emit(wide: list[tuple[int, int]], ambiguous: list[tuple[int, int]], version: str) -> str:
-    # Neutralize Scaladoc comment breakout or control characters from remote UCD headers.
-    safe_version = re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", version).replace("*/", "* /").strip() or "unknown"
+    # Allowlist version header characters to block nested `/*` / `*/` comments, controls, and bidi overrides.
+    safe_version = re.sub(r"[^A-Za-z0-9._ -]+", "", version).strip() or "unknown"
     wide_pairs = format_pairs(wide)
     ambiguous_pairs = format_pairs(ambiguous)
     return f"""package io.worxbend.tui.core

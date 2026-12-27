@@ -93,6 +93,12 @@ def validate(workflows: dict[str, dict], actions: dict[str, dict]) -> None:
     docs_mill = next((s for s in workflows["docs.yml"]["jobs"]["build"]["steps"] if s.get("uses") == "./.github/actions/mill"), {})
     require(docs_mill.get("with", {}).get("dependency-cache") == "read",
             "docs: website-building job must not write Mill dependency cache")
+    require(workflows["docs.yml"]["jobs"]["build"].get("if") == "github.ref == 'refs/heads/main'",
+            "docs: workflow_dispatch must be restricted to refs/heads/main")
+    require(workflows["docs.yml"]["jobs"]["deploy"].get("if") == "github.ref == 'refs/heads/main'",
+            "docs: deploy job must be restricted to refs/heads/main")
+    require(workflows["wiki.yml"]["jobs"]["publish"].get("if") == "github.ref == 'refs/heads/main'",
+            "wiki: workflow_dispatch must be restricted to refs/heads/main")
 
     require("docs/assets/**" in workflows["docs.yml"].get("on", {}).get("push", {}).get("paths", []),
             "docs: static assets must trigger Pages")

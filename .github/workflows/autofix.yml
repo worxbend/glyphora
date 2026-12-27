@@ -50,7 +50,29 @@ jobs:
           printf '%s  %s\n' "$expected_sha" "$RUNNER_TEMP/scalafmt-native" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/scalafmt-native"
           mapfile -d '' -t packages < <(git ls-files -z '*package.mill')
-          "$RUNNER_TEMP/scalafmt-native" build.mill "${packages[@]}"
+          safe_packages=()
+          for pkg in "${packages[@]}"; do
+            safe_packages+=("./${pkg#./}")
+          done
+          "$RUNNER_TEMP/scalafmt-native" ./build.mill "${safe_packages[@]}"
+
+      - name: Check formatting changes
+        id: check
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- '*.scala' '*.mill'; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test the fixed tree
+        if: steps.check.outputs.changed == 'true'
+        timeout-minutes: 45
+        # Exercise the fixed sources before capturing and uploading the patch. This is not full CI:
+        # maintainers must approve the token-generated CI run on the resulting commit before merge.
+        run: ./mill __.test
 
       - name: Capture formatting patch
         id: diff
@@ -63,13 +85,6 @@ jobs:
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Test the fixed tree
-        if: steps.diff.outputs.changed == 'true'
-        timeout-minutes: 45
-        # Exercise the fixed sources before uploading the patch. This is not full CI: maintainers
-        # must approve the token-generated CI run on the resulting commit before merge.
-        run: ./mill __.test
 
       - name: Upload formatting patch
         if: steps.diff.outputs.changed == 'true'
@@ -116,15 +131,75 @@ jobs:
             echo "::notice::PR head moved since formatting ran; skipping stale patch"
             exit 0
           fi
-          git apply --check "$RUNNER_TEMP/autofix.patch"
-          git apply "$RUNNER_TEMP/autofix.patch"
-          while IFS= read -r file; do
-            case "$file" in
-              *.scala|*.mill) ;;
-              *) echo "::error::refusing to commit non-source file: $file" >&2; exit 1 ;;
-            esac
-          done < <(git diff --name-only)
-          if git diff --quiet; then
+          patch_file="$RUNNER_TEMP/autofix.patch"
+          if [ ! -f "$patch_file" ] || [ -L "$patch_file" ]; then
+            echo "::error::autofix patch must be a regular non-symlink file" >&2
+            exit 1
+          fi
+          python3 - "$patch_file" <<'PY'
+          import re, sys
+          from pathlib import PurePosixPath
+
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          diff_re = re.compile(r"^diff --git a/(.+) b/(.+)$")
+          forbidden_prefixes = (
+              "GIT binary patch",
+              "Binary files ",
+              "new file mode ",
+              "deleted file mode ",
+              "old mode ",
+              "new mode ",
+              "rename from ",
+              "rename to ",
+              "copy from ",
+              "copy to ",
+          )
+          saw_diff = False
+          in_header = False
+          for line in lines:
+              if line.startswith("diff --git "):
+                  m = diff_re.match(line)
+                  if not m or m.group(1) != m.group(2):
+                      raise SystemExit(f"refusing non-in-place diff header: {line}")
+                  path = PurePosixPath(m.group(1))
+                  if path.is_absolute() or ".." in path.parts or not (m.group(1).endswith(".scala") or m.group(1).endswith(".mill")):
+                      raise SystemExit(f"refusing non-source diff path: {m.group(1)}")
+                  saw_diff = True
+                  in_header = True
+              elif in_header:
+                  if line.startswith("@@ "):
+                      in_header = False
+                  elif any(line.startswith(prefix) for prefix in forbidden_prefixes) or "120000" in line:
+                      raise SystemExit(f"refusing disallowed patch metadata: {line}")
+                  elif line.startswith("--- ") or line.startswith("+++ "):
+                      if line in ("--- /dev/null", "+++ /dev/null"):
+                          raise SystemExit(f"refusing file creation or deletion: {line}")
+          if not saw_diff:
+              raise SystemExit("autofix patch contained no valid diff headers")
+          PY
+          git -c core.symlinks=false apply --index --check "$patch_file"
+          git -c core.symlinks=false apply --index "$patch_file"
+          python3 - <<'PY'
+          import subprocess, sys
+
+          raw = subprocess.check_output(["git", "diff", "--cached", "--raw", "-z"])
+          entries = [e for e in raw.split(b"\0") if e]
+          if len(entries) % 2 != 0 or not entries:
+              raise SystemExit("unexpected staged diff format")
+          for i in range(0, len(entries), 2):
+              meta = entries[i].decode("utf-8")
+              path = entries[i + 1].decode("utf-8")
+              parts = meta.lstrip(":").split()
+              if len(parts) < 5 or parts[0] != "100644" or parts[1] != "100644" or parts[4] != "M":
+                  raise SystemExit(f"refusing non-regular modification: {meta} {path}")
+              if not (path.endswith(".scala") or path.endswith(".mill")):
+                  raise SystemExit(f"refusing to commit non-source file: {path}")
+          status = subprocess.check_output(["git", "status", "--porcelain=v1", "-z"])
+          for rec in status.split(b"\0"):
+              if rec.startswith(b"?? "):
+                  raise SystemExit(f"refusing untracked file created by patch: {rec.decode('utf-8', 'replace')}")
+          PY
+          if git diff --cached --quiet; then
             echo "already clean"
             exit 0
           fi
@@ -133,9 +208,9 @@ jobs:
           #!/usr/bin/env bash
           set -euo pipefail
           prompt="${1:-}"
-          if [[ "$prompt" =~ ^Username\ for\ \'?https://(x-access-token@)?github\.com([/:\']|$) ]]; then
+          if [[ "$prompt" =~ ^Username\ for\ (\'https://(x-access-token@)?github\.com(:443)?(/[^\'@]*)?\'|https://(x-access-token@)?github\.com(:443)?(/[^[:space:]\'@]*)?):?[[:space:]]*$ ]]; then
             printf '%s\n' x-access-token
-          elif [[ "$prompt" =~ ^Password\ for\ \'?https://(x-access-token@)?github\.com([/:\']|$) ]]; then
+          elif [[ "$prompt" =~ ^Password\ for\ (\'https://(x-access-token@)?github\.com(:443)?(/[^\'@]*)?\'|https://(x-access-token@)?github\.com(:443)?(/[^[:space:]\'@]*)?):?[[:space:]]*$ ]]; then
             printf '%s\n' "${GLYPHORA_GIT_TOKEN:?Git token is not configured}"
           else
             exit 1
@@ -145,7 +220,6 @@ jobs:
           export GIT_ASKPASS="$askpass"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -c core.hooksPath=/dev/null add -- '*.scala' '*.mill'
           git -c core.hooksPath=/dev/null commit -m "style: apply scalafmt and scalafix"
           git -c core.hooksPath=/dev/null -c http.followRedirects=false push
           echo "::notice::pushed a formatting commit — pull it locally and approve the full CI run for its SHA before merging"
