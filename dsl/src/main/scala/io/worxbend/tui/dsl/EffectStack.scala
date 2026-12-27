@@ -27,15 +27,20 @@ private[dsl] final class EffectStack(now: () => Long):
 
   /** Starts `effect` over the whole frame, timed from this moment. */
   def start(effect: Effect): Unit =
-    running = EffectStack.Running(effect, now(), None) :: running
+    running = bounded(EffectStack.Running(effect, now(), None) :: running)
 
   /** Starts `effect` over the whole frame under `key`, replacing whatever effect is already running under it. */
   def start(key: String, effect: Effect): Unit =
-    running = EffectStack.Running(effect, now(), Some(key)) :: running.filterNot(_.key.contains(key))
+    running = bounded(EffectStack.Running(effect, now(), Some(key)) :: running.filterNot(_.key.contains(key)))
 
   /** Starts `effect` under `key`, replacing whatever is running under it, confined to the node keyed `scope`. */
   def start(key: String, effect: Effect, scope: String): Unit =
-    running = EffectStack.Running(effect, now(), Some(key), Some(scope)) :: running.filterNot(_.key.contains(key))
+    running = bounded(
+      EffectStack.Running(effect, now(), Some(key), Some(scope)) :: running.filterNot(_.key.contains(key))
+    )
+
+  private def bounded(next: List[EffectStack.Running]): List[EffectStack.Running] =
+    if next.sizeIs > EffectStack.MaxActiveEffects then next.take(EffectStack.MaxActiveEffects) else next
 
   /** Whether a running effect is scoped to an element — the host must record bounds for it to resolve. */
   def hasScoped: Boolean = running.exists(_.scope.isDefined)
@@ -73,6 +78,8 @@ private[dsl] final class EffectStack(now: () => Long):
       done.nonEmpty
 
 private[dsl] object EffectStack:
+
+  val MaxActiveEffects: Int = 128
 
   /** One started effect: what it is, when it started on the stack's clock, the key it replaces under, if any, and the
     * element key it is confined to, if any.

@@ -122,6 +122,11 @@ abstract class EditBuffer(initial: String, mode: EditBufferMode, killRing: KillR
   /** Closes the current undo group, so the next keystroke starts a step of its own. */
   def breakUndoGroup(): Unit = history.breakGroup()
 
+  /** Drops recorded undo/redo history without modifying text; used by secret/masked DSL inputs so plaintext cannot be
+    * recovered via undo or retained in heap history.
+    */
+  private[tui] def clearUndoHistory(): Unit = history.clear()
+
   /** Empties the text and forgets the undo history; the kill ring is kept. */
   def clear(): Unit =
     val previousLines = lines.size

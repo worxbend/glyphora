@@ -137,21 +137,25 @@ final class DirectoryTreeState(val root: Path) extends VersionedState:
       visible
 
   private def snapshotWalk(): View =
-    val visible                                           = Vector.newBuilder[(Path, Boolean)]
-    val missing                                           = Vector.newBuilder[Path]
-    def walk(directory: Path, ancestors: Set[Path]): Unit =
+    val visible = Vector.newBuilder[(Path, Boolean)]
+    val missing = Vector.newBuilder[Path]
+    val stack   = scala.collection.mutable.ArrayDeque[(Path, Set[Path], Int)]()
+    stack.prepend((root, Set.empty, 0))
+    while stack.nonEmpty do
+      val (directory, ancestors, index) = stack.removeHead()
       listings.get(directory) match
-        case None          => if loadState(directory) == DirectoryLoadState.Unloaded then missing += directory
+        case None          =>
+          if index == 0 && loadState(directory) == DirectoryLoadState.Unloaded then missing += directory
         case Some(listing) =>
-          val chain = ancestors + listing.identity
-          listing.entries.foreach { entry =>
+          if index < listing.entries.size then
+            stack.prepend((directory, ancestors, index + 1))
+            val entry = listing.entries(index)
             visible += ((entry.path, entry.isDirectory))
+            val chain = ancestors + listing.identity
             if entry.isDirectory && expanded.contains(entry.path) && !chain.contains(entry.identity) then
-              walk(entry.path, chain)
-          }
-    walk(root, Set.empty)
-    val entries                                           = visible.result()
-    val paths                                             = entries.map(_._1)
+              stack.prepend((entry.path, chain, 0))
+    val entries = visible.result()
+    val paths   = entries.map(_._1)
     View(entries, paths, paths.iterator.zipWithIndex.toMap, missing.result())
 
   private def moveSelection(delta: Int): Unit =

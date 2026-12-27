@@ -24,17 +24,27 @@ private[runtime] final class PrintAboveBatch(
   private final case class CapturedLine(text: String, stderr: Boolean)
 
   private var pending: Vector[CapturedLine] = Vector.empty // guarded by lock
+  private var pendingChars: Long            = 0L           // guarded by lock
   private var flushScheduled: Boolean       = false        // guarded by lock
 
-  /** Adds one completed line to the batch, scheduling the batch's flush when it is the first line of it. */
+  /** Adds one completed line to the batch, scheduling the batch's flush when it is the first line of it. When the
+    * pending batch reaches its line or character cap, the incoming line spills directly to `fallback` so high-volume
+    * output cannot grow memory without bound while the render thread is busy.
+    */
   def offer(line: String, stderr: Boolean = false): Unit =
-    val schedule = lock.synchronized {
-      pending = pending :+ CapturedLine(line, stderr)
-      val first = !flushScheduled
-      flushScheduled = true
-      first
+    val (acceptedInBatch, schedule) = lock.synchronized {
+      val lineChars = line.length.toLong
+      if pending.size >= PrintAboveBatch.MaxPendingLines || pendingChars + lineChars > PrintAboveBatch.MaxPendingChars
+      then (false, false)
+      else
+        pending = pending :+ CapturedLine(line, stderr)
+        pendingChars += lineChars
+        val first = !flushScheduled
+        flushScheduled = true
+        (true, first)
     }
-    if schedule then
+    if !acceptedInBatch then fallback(line, stderr)
+    else if schedule then
       val accepted =
         try loop.later(() => flush())
         catch case _: RejectedExecutionException => false
@@ -52,6 +62,11 @@ private[runtime] final class PrintAboveBatch(
     lock.synchronized {
       val lines = pending
       pending = Vector.empty
+      pendingChars = 0L
       flushScheduled = false
       lines
     }
+
+private[runtime] object PrintAboveBatch:
+  val MaxPendingLines: Int  = 1024
+  val MaxPendingChars: Long = 4L * 1024L * 1024L

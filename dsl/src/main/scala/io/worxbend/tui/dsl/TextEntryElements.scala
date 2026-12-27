@@ -82,6 +82,7 @@ private def editingChords(state: w.EditBuffer, insertPaste: String => Unit, secr
   def killSecret(backward: Boolean): Unit =
     if state.selection.isEmpty then if backward then state.moveHome(select = true) else state.moveEnd(select = true)
     if state.selection.isDefined then state.delete()
+    state.clearUndoHistory()
   def kill(backward: Boolean, word: Boolean): Unit =
     if secret then killSecret(backward)
     else if word then if backward then state.deleteWordBackward() else state.deleteWordForward()
@@ -109,8 +110,8 @@ private def editingChords(state: w.EditBuffer, insertPaste: String => Unit, secr
         case 'u'           => did(kill(backward = true, word = false))
         case 'w'           => did(kill(backward = true, word = true))
         case 'y'           => did(state.yank())
-        case 'z' if select => did(state.redo())
-        case 'z'           => did(state.undo())
+        case 'z' if select => did(if !secret then state.redo())
+        case 'z'           => did(if !secret then state.undo())
         case _             => false
     case KeyCode.Char(c) if alt && !ctrl =>
       Character.toLowerCase(c) match
@@ -141,34 +142,41 @@ final case class InputElement(
   def masked(glyph: String = "•"): InputElement = copy(mask = Some(glyph))
 
   /** The caller-owned state this node paints, watched for writes made between frames. */
-  override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
-  override def debugName: String                                             = "input"
-  private[dsl] override def editsText: Boolean                               = true
-  private[dsl] override def componentRole: Option[ComponentRole]             = Some(InputRole)
-  override def pointerShape: Option[PointerShape]                            = textPointer(props)
-  def widget: Widget                                                         =
+  override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
+  override def debugName: String                                         = "input"
+  private[dsl] override def editsText: Boolean                           = true
+  private[dsl] override def componentRole: Option[ComponentRole]         = Some(InputRole)
+  override def pointerShape: Option[PointerShape]                        = textPointer(props)
+  def widget: Widget                                                     =
     val input = focusedInput(props, placeholder, mask)
     (area, buffer) =>
       input.render(area, buffer, state)
       reportCaret(props, input.caretAt(area, state))
-  private[dsl] def withProps(props: ElementProps): InputElement              = copy(props = props)
-  private[dsl] override def claim: SizeClaim                                 = SizeClaim.OneRow
-  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     = Some(handleKey)
+  private[dsl] def withProps(props: ElementProps): InputElement          = copy(props = props)
+  private[dsl] override def claim: SizeClaim                             = SizeClaim.OneRow
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] = Some(handleKey)
+  private def isSecret: Boolean                                          =
+    mask.isDefined || componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
+
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = Some { text =>
     if props.focused then
       state.insert(singleLineText(text))
+      if isSecret then state.clearUndoHistory()
       true
     else false
   }
 
   private def handleKey(event: KeyEvent): Boolean =
+    val secret = isSecret
     event.code match
       case KeyCode.Char(c) if isPlainTyping(event) =>
         state.insert(Character.toString(c))
+        if secret then state.clearUndoHistory()
         true
       case _                                       =>
-        val secret = mask.isDefined || componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
-        editingChords(state, pasteSingleLine(state), secret)(event) || cursorKeys(state)(event)
+        val handled = editingChords(state, pasteSingleLine(state), secret)(event) || cursorKeys(state)(event)
+        if handled && secret then state.clearUndoHistory()
+        handled
 
 /** The query input of a search: a one-row text field over the caller-owned [[io.worxbend.tui.widgets.SearchState]]'s
   * own [[io.worxbend.tui.widgets.SearchState.input]], so every keystroke changes the query the searched view
@@ -497,12 +505,16 @@ final case class TextAreaElement(
     */
   def searchable(state: w.SearchState): TextAreaElement = copy(search = Some(state))
 
+  private def isSecret: Boolean =
+    componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
+
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = Some { text =>
     if props.focused && state.search.isDefined then
       state.updateSearch(state.search.getOrElse("") + w.PasteText.firstLine(text))
       true
     else if props.focused && editable then
       state.insert(w.PasteText.multiline(text))
+      if isSecret then state.clearUndoHistory()
       true
     else false
   }
@@ -587,22 +599,26 @@ final case class TextAreaElement(
   private def editKey(event: KeyEvent): Boolean =
     if !editable && !isNonEditing(event) then false
     else
-      editingChords(state, text => state.insert(w.PasteText.multiline(text)))(event) || (event match
-        case KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
-          state.insert(Character.toString(c))
-          true
-        case _                                                    =>
-          unmodified(keys {
-            case KeyEvent(KeyCode.Enter, _)     => state.newline()
-            case KeyEvent(KeyCode.Backspace, _) => state.backspace()
-            case KeyEvent(KeyCode.Delete, _)    => state.delete()
-            case KeyEvent(KeyCode.Left, _)      => state.moveLeft()
-            case KeyEvent(KeyCode.Right, _)     => state.moveRight()
-            case KeyEvent(KeyCode.Up, _)        => state.moveUp()
-            case KeyEvent(KeyCode.Down, _)      => state.moveDown()
-            case KeyEvent(KeyCode.Home, _)      => state.moveHome()
-            case KeyEvent(KeyCode.End, _)       => state.moveEnd()
-          })(event))
+      val secret  = isSecret
+      val handled =
+        editingChords(state, text => state.insert(w.PasteText.multiline(text)), secret)(event) || (event match
+          case KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
+            state.insert(Character.toString(c))
+            true
+          case _                                                    =>
+            unmodified(keys {
+              case KeyEvent(KeyCode.Enter, _)     => state.newline()
+              case KeyEvent(KeyCode.Backspace, _) => state.backspace()
+              case KeyEvent(KeyCode.Delete, _)    => state.delete()
+              case KeyEvent(KeyCode.Left, _)      => state.moveLeft()
+              case KeyEvent(KeyCode.Right, _)     => state.moveRight()
+              case KeyEvent(KeyCode.Up, _)        => state.moveUp()
+              case KeyEvent(KeyCode.Down, _)      => state.moveDown()
+              case KeyEvent(KeyCode.Home, _)      => state.moveHome()
+              case KeyEvent(KeyCode.End, _)       => state.moveEnd()
+            })(event))
+      if handled && secret then state.clearUndoHistory()
+      handled
 
 /** A tag (chip) field over a caller-owned [[io.worxbend.tui.widgets.TagInputState]]: committed tags draw as chips that
   * wrap onto further rows through [[io.worxbend.tui.widgets.Flow Flow]], followed by the text being typed. While

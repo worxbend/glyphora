@@ -433,8 +433,15 @@ final case class TextArea(
   /** How a searched render paints its matches: the match styles and which match is current. */
   private final case class Highlighting(matchStyle: Style, currentStyle: Style, current: Option[TextAreaState.Match])
 
+  private def concealed: Boolean = style.modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
+
   private def draw(area: Rect, buffer: Buffer, state: TextAreaState, searched: Option[Highlighting]): Unit =
-    if !area.isEmpty then
+    if !area.isEmpty && concealed then
+      var row = area.y
+      while row < area.bottom do
+        buffer.setString(area.x, row, " " * area.width, style)
+        row += 1
+    else if !area.isEmpty then
       val layout  = layoutFor(area, state)
       state.wrapWidth = Option.when(options.wrap)(layout.text.width)
       state.scrollRow = layout.scrollRow
@@ -472,7 +479,7 @@ final case class TextArea(
     * either. Independent of `showCursor`, for the reason given on `TextInput.caretAt`.
     */
   def caretAt(area: Rect, state: TextAreaState): Option[Position] =
-    if area.isEmpty then None
+    if area.isEmpty || concealed then None
     else
       val layout = layoutFor(area, state)
       (layout.prompt, state.search) match

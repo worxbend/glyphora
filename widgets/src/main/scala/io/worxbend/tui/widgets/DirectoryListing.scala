@@ -17,6 +17,9 @@ final case class DirectoryEntry(path: Path, isDirectory: Boolean, identity: Path
 final case class DirectoryListing(directory: Path, identity: Path, entries: Vector[DirectoryEntry])
 
 object DirectoryListing:
+  /** Maximum entries materialized per directory listing so huge directories cannot exhaust JVM memory. */
+  private[widgets] val MaxEntries: Int = 50_000
+
   /** Blocking acquisition only; touches no widget state. Failure is distinguishable from an empty directory. */
   def load(directory: Path): Either[Throwable, DirectoryListing] =
     loadWith(directory, Files.list)
@@ -31,6 +34,7 @@ object DirectoryListing:
         val entries = stream
           .iterator()
           .asScala
+          .take(MaxEntries)
           .map(entryOf(_, _.toRealPath()))
           .toVector
           .sortBy(entry => (!entry.isDirectory, entry.path.getFileName.toString.toLowerCase(Locale.ROOT)))

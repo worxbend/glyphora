@@ -30,10 +30,11 @@ object MarkdownSanitizer:
 
   /** Scans from `from` the way the parser does; the first marker it cannot close is the one being written. */
   private def closeInline(line: String): String =
+    val cursor = MarkdownParser.InlineCursor(line)
     var index  = 0
     var result = Option.empty[String]
     while result.isEmpty && index < line.length do
-      MarkdownParser.runLengthAt(line, index) match
+      MarkdownParser.runLengthAt(line, index, cursor) match
         case Some(consumed) => index += consumed
         case None           =>
           val opened =
@@ -42,7 +43,7 @@ object MarkdownSanitizer:
               line.charAt(index) match
                 case '*'                            => delimiter(line, index, "*")
                 case '`'                            => delimiter(line, index, "`")
-                case '[' if atBoundary(line, index) => link(line, index)
+                case '[' if atBoundary(line, index) => link(line, index, cursor)
                 case _                              => None
           opened match
             case Some(closed) => result = Some(closed)
@@ -69,15 +70,15 @@ object MarkdownSanitizer:
       case _ => false
 
   /** `[label](partial` shows the label; `[label` (or `[label]` at the very end) drops the brackets. */
-  private def link(line: String, index: Int): Option[String] =
-    val closeBracket = line.indexOf(']', index + 1)
-    val middle       = line.indexOf("](", index + 1)
+  private def link(line: String, index: Int, cursor: MarkdownParser.InlineCursor): Option[String] =
+    val closeBracket = cursor.closeBracket.from(index + 1)
+    val middle       = cursor.linkMiddle.from(index + 1)
     if middle >= 0 && closeBracket != middle then None
     else
       val label = if middle < 0 then line.drop(index + 1) else line.slice(index + 1, middle)
       if middle >= 0 then Option.when(label.nonEmpty)(line.take(index) + label)
-      else if !label.contains(']') then Some(line.take(index) + label)
+      else if closeBracket < 0 then Some(line.take(index) + label)
       else
-        Option.when(label.endsWith("]") && label.indexOf(']') == label.length - 1)(
+        Option.when(closeBracket == line.length - 1)(
           line.take(index) + label.dropRight(1)
         )

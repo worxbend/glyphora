@@ -28,9 +28,12 @@ private[dsl] final class ToastStack(now: () => Long):
 
   private val queued: Signal[Vector[ActiveToast]] = Signal(Vector.empty)
 
-  /** Queues a toast that expires `duration` from now. */
+  /** Queues a toast that expires `duration` from now, retaining at most [[MaxQueuedToasts]] newest entries. */
   def push(message: String, level: NoticeLevel, duration: FiniteDuration): Unit =
-    queued.update(_ :+ ActiveToast(message, level, now() + duration.toNanos))
+    queued.update { current =>
+      val next = current :+ ActiveToast(message, level, now() + duration.toNanos)
+      if next.size > MaxQueuedToasts then next.takeRight(MaxQueuedToasts) else next
+    }
 
   /** Whether anything is queued, read without subscribing — so `TuiApp` can ask "does this run still owe ticks?"
     * without the question itself becoming a reason to repaint.
@@ -80,6 +83,7 @@ private[dsl] final class ToastStack(now: () => Long):
   * share a duration they tend to expire before a slot frees up, so a burst past this many can drop its oldest unseen.
   */
 private val MaxVisibleToasts = 5
+private val MaxQueuedToasts  = 64
 
 /** How far in from the right edge the toast stack sits, and which row it starts on. Row 0 is normally an app's own
   * chrome, so toasts begin one row below it.

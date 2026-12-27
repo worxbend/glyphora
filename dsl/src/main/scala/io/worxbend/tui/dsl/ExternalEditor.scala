@@ -72,7 +72,7 @@ private[dsl] object ExternalEditor:
   def edit(command: Seq[String], initial: String, suffix: String, suspend: (=> Unit) => Unit): Option[String] =
     var tempFile = Option.empty[Path]
     try
-      val file = Files.createTempFile("glyphora-edit-", suffix)
+      val file = Files.createTempFile("glyphora-edit-", suffix).toAbsolutePath.normalize
       tempFile = Some(file)
       Files.writeString(file, initial)
       launch(command :+ file.toString, suspend).flatMap {
@@ -96,10 +96,16 @@ private[dsl] object ExternalEditor:
             log.log(Level.WARNING, s"could not delete temporary editor file $file", error)
       }
 
-  /** Opens `path` in the editor, at `line` when given (`+N`, which vi, vim, nano and emacs all accept). */
+  /** Opens `path` in the editor, at `line` when given (`+N`, which vi, vim, nano and emacs all accept).
+    *
+    * Normalizes `path` to an absolute path so a relative filename starting with `-` or `+` cannot be interpreted by
+    * `vi`/`vim`/`nano`/`emacs` as a CLI flag or Ex command. Non-positive line numbers are ignored.
+    */
   def open(command: Seq[String], path: Path, line: Option[Int], suspend: (=> Unit) => Unit): Unit =
     try
-      launch(command ++ line.map(n => s"+$n") :+ path.toString, suspend)
+      val safePath = path.toAbsolutePath.normalize.toString
+      val lineArg  = line.filter(_ > 0).map(n => s"+$n")
+      launch(command ++ lineArg :+ safePath, suspend)
         .filter(_ != 0)
         .foreach(code => log.log(Level.INFO, s"editor exited with $code on $path"))
     catch case NonFatal(error) => log.log(Level.WARNING, s"could not open $path with ${command.mkString(" ")}", error)

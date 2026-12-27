@@ -18,29 +18,40 @@ import scala.util.control.NonFatal
   */
 object ImageIoLoader:
 
+  /** Maximum encoded image payload read into memory (32 MiB), matching [[ImageLoader]]'s PNG ceiling. */
+  private[widgets] val MaxInputBytes: Int = 32 * 1024 * 1024
+
   /** Decodes the first image in a file using JVM ImageIO. */
   def fromFile(path: Path): Either[String, RgbaImage] =
-    try Using.resource(Files.newInputStream(path))(decode(_, path.toString))
+    try
+      Using.resource(Files.newInputStream(path)) { input =>
+        val bytes = input.readNBytes(MaxInputBytes + 1)
+        if bytes.length > MaxInputBytes then Left(s"image exceeds the ${MaxInputBytes / (1024 * 1024)} MiB input limit")
+        else decode(ByteArrayInputStream(bytes), path.toString)
+      }
     catch
       case NonFatal(error)     => Left(s"failed to read $path: ${describe(error)}")
       case error: LinkageError => Left(s"ImageIO is unavailable: ${describe(error)}")
 
   /** Decodes the first image in encoded bytes using JVM ImageIO. */
-  def fromBytes(bytes: Array[Byte]): Either[String, RgbaImage] = decode(ByteArrayInputStream(bytes), "the given bytes")
+  def fromBytes(bytes: Array[Byte]): Either[String, RgbaImage] =
+    if bytes.length > MaxInputBytes then Left(s"image exceeds the ${MaxInputBytes / (1024 * 1024)} MiB input limit")
+    else decode(ByteArrayInputStream(bytes), "the given bytes")
 
   /** The half-block [[Image]] loader formerly exposed as `Image.fromFile`. All ImageIO formats remain available. */
   def imageFromFile(path: Path): Either[String, Image] = fromFile(path).map(Image.fromRgba)
 
   private def decode(input: InputStream, source: String): Either[String, RgbaImage] =
     try
-      // Explicit memory stream: no process-global disk cache, and inspect dimensions before decoding the raster.
+      // Explicit memory stream: no process-global disk cache, ignoreMetadata = true to skip ancillary decompression
+      // bombs (e.g. PNG iCCP/zTXt), and inspect dimensions before decoding the raster.
       Using.resource(new javax.imageio.stream.MemoryCacheImageInputStream(input)) { stream =>
         val readers = ImageIO.getImageReaders(stream)
         if !readers.hasNext then Left(s"unsupported image format: $source")
         else
           val reader = readers.next()
           try
-            reader.setInput(stream)
+            reader.setInput(stream, true, true)
             val width  = reader.getWidth(0)
             val height = reader.getHeight(0)
             if width <= 0 || height <= 0 || width.toLong * height > 4L * 1024 * 1024 then

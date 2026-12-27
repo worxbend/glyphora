@@ -58,7 +58,6 @@ object Persisted:
       case None       => initial
     val value  = Signal(loaded)
     val writer = new Writer(path)
-    PendingWrites.register(writer)
     value.subscribe(new Subscriber:
       // `encode` is caller code; a throw here would escape `set` and silence every later subscriber
       def markStale(): Unit =
@@ -69,14 +68,17 @@ object Persisted:
   /** The most the exit hook waits for every persisted signal's writes together: 2 seconds. */
   private val ExitFlushBudgetNanos: Long = 2_000_000_000L
 
+  /** Maximum persisted file size loaded into memory (16 MiB) so a corrupted/oversized file cannot OOM startup. */
+  private[runtime] val MaxFileBytes: Int = 16 * 1024 * 1024
+
   /** Waits until `deadlineNanos` (a `System.nanoTime` instant) for every in-flight write, then writes each pending
     * value on the calling thread. What the exit hook runs; callable directly so a test can see the effect without
     * exiting.
     */
   private[runtime] def flushPendingWrites(deadlineNanos: Long): Unit = PendingWrites.flushAll(deadlineNanos)
 
-  /** Every writer created in this process, and the one shutdown hook that flushes them, installed with the first. A
-    * writer stays registered for the life of the process — it holds only a path and two small atomics.
+  /** Writers that currently have a pending or in-flight write, plus the one shutdown hook that flushes them. Writers
+    * are tracked only while active and removed once idle so ephemeral persisted signals never leak for the JVM's life.
     */
   private object PendingWrites:
     private val writers = ConcurrentHashMap.newKeySet[Writer]()
@@ -86,9 +88,12 @@ object Persisted:
         Thread(() => flushAll(System.nanoTime() + ExitFlushBudgetNanos), "glyphora-persisted-flush")
       )
 
-    def register(writer: Writer): Unit =
+    def track(writer: Writer): Unit =
       hook
       val _ = writers.add(writer)
+
+    def untrack(writer: Writer): Unit =
+      val _ = writers.remove(writer)
 
     def flushAll(deadlineNanos: Long): Unit = writers.forEach(_.flushBlocking(deadlineNanos))
 
@@ -104,7 +109,14 @@ object Persisted:
     catch case NonFatal(_) => ()
 
   private def load(path: Path): Option[String] =
-    try if Files.isRegularFile(path) then Some(Files.readString(path, StandardCharsets.UTF_8)) else None
+    try
+      if !Files.isRegularFile(path) then None
+      else
+        val stream = Files.newInputStream(path)
+        try
+          val bytes = stream.readNBytes(MaxFileBytes + 1)
+          Option.when(bytes.length <= MaxFileBytes)(String(bytes, StandardCharsets.UTF_8))
+        finally stream.close()
     catch case NonFatal(_) => None
 
   /** Single-flight, latest-wins file writer. `pending` holds the newest text not yet on disk; `inFlight` is whether a
@@ -122,6 +134,7 @@ object Persisted:
       */
     def schedule(text: String): Unit =
       pending.set(Some(text))
+      PendingWrites.track(this)
       if inFlight.compareAndSet(false, true) then
         try Async.run(drain())(_ => ())
         catch
@@ -144,7 +157,9 @@ object Persisted:
       if inFlight.compareAndSet(false, true) then
         try pending.getAndSet(None).foreach(write)
         catch case NonFatal(_) => ()
-        finally inFlight.set(false)
+        finally
+          inFlight.set(false)
+          if pending.get().isEmpty then PendingWrites.untrack(this)
 
     private def drain(): Unit =
       var failure  = refused.getAndSet(None)
@@ -163,6 +178,9 @@ object Persisted:
               inFlight.set(false)
               // Close the empty-read/release race without scheduling worker work under the wrong render owner.
               draining = pending.get().isDefined && inFlight.compareAndSet(false, true)
+              if !draining && pending.get().isEmpty then
+                PendingWrites.untrack(this)
+                if pending.get().isDefined then PendingWrites.track(this)
       catch
         case error: Throwable =>
           inFlight.set(false)

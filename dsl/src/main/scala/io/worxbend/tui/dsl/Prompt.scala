@@ -302,6 +302,9 @@ object Prompt:
   */
 private[dsl] object PathCompletion:
 
+  /** Maximum directory entries scanned per Tab completion on the render thread. */
+  private[dsl] val MaxEntries: Int = 4_096
+
   def candidates(base: Path)(typed: String): Seq[String] =
     val separator   = typed.lastIndexOf('/')
     val (dir, stem) =
@@ -312,7 +315,7 @@ private[dsl] object PathCompletion:
       catch case _: java.nio.file.InvalidPathException => None
     directory match
       case Some(validDir) if Files.isDirectory(validDir) =>
-        Using(Files.list(validDir))(_.iterator.asScala.toVector)
+        Using(Files.list(validDir))(_.iterator.asScala.take(MaxEntries).toVector)
           .getOrElse(Vector.empty)
           .map(entry => entry -> entry.getFileName.toString)
           .filter((_, name) => name.startsWith(stem) && (stem.startsWith(".") || !name.startsWith(".")))

@@ -31,7 +31,7 @@ private[widgets] object MarkdownTable:
       val maxWidths         = Array.fill(columns)(1)
       recordWidths(headerIndexed, maxWidths)
       normalizedRows.foreach(recordWidths(_, maxWidths))
-      val widths            = shrunk(maxWidths, width - Separator.length * (columns - 1))
+      val widths            = shrunk(maxWidths, width.toLong - Separator.length.toLong * (columns.toLong - 1L))
       val border            = theme.tableBorder
       val styled            = headerIndexed.map(_.under(theme.tableHeader))
       val rule              = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
@@ -47,15 +47,49 @@ private[widgets] object MarkdownTable:
       if w > maxWidths(i) then maxWidths(i) = w
       i += 1
 
-  /** Takes a column from the widest column until the widths fit `budget` or every column is one wide. */
-  private def shrunk(natural: Array[Int], budget: Int): IndexedSeq[Int] =
-    val widths = natural
-    var total  = widths.sum
-    while total > budget && widths.exists(_ > 1) do
-      val widest = widths.indexOf(widths.max)
-      widths(widest) -= 1
-      total -= 1
-    widths.toIndexedSeq
+  /** Takes columns from the widest column until the widths fit `budget` or every column is one wide.
+    *
+    * Uses `O(columns * log(maxWidth))` water-filling in `Long` arithmetic with identical left-to-right tie breaking so
+    * wide tables with long cells cannot hang the render thread or overflow 32-bit sums.
+    */
+  private def shrunk(natural: Array[Int], budget: Long): IndexedSeq[Int] =
+    var total = 0L
+    var maxW  = 1
+    var i     = 0
+    while i < natural.length do
+      val w = natural(i)
+      total += w.toLong
+      if w > maxW then maxW = w
+      i += 1
+    if total <= budget then natural.toIndexedSeq
+    else if budget <= natural.length.toLong then Vector.fill(natural.length)(1)
+    else
+      def sumCapped(cap: Int): Long =
+        var s = 0L
+        var j = 0
+        while j < natural.length do
+          s += math.min(natural(j), cap).toLong
+          j += 1
+        s
+
+      var low  = 1
+      var high = maxW
+      while low < high do
+        val mid = low + (high - low + 1) / 2
+        if sumCapped(mid) <= budget then low = mid else high = mid - 1
+
+      val cap    = low
+      var extra  = (budget - sumCapped(cap)).toInt
+      val result = new Array[Int](natural.length)
+      var idx    = natural.length - 1
+      while idx >= 0 do
+        val w = natural(idx)
+        if w > cap && extra > 0 then
+          result(idx) = cap + 1
+          extra -= 1
+        else result(idx) = math.min(w, cap)
+        idx -= 1
+      result.toIndexedSeq
 
   private def normalizeRow(cells: Seq[Line], columns: Int): IndexedSeq[Line] =
     val indexed = cells.toIndexedSeq

@@ -1,6 +1,9 @@
 package io.worxbend.tui.widgets
 
 import io.worxbend.tui.core.{Alignment, CharWidth, Line, Span, Style, Text}
+import io.worxbend.tui.widgets.lexers.ForwardSearch
+
+import java.net.{URI, URISyntaxException}
 
 /** A parsed document: prose lines are final; tables and list items are laid out once the width is known — an item so
   * that its wrapped rows can hang under its text, `lead` being the indentation and markers they hang under.
@@ -195,8 +198,9 @@ private[widgets] object MarkdownParser:
 
   /** Inline scanner for `**strong**`, `*emphasis*`, and `` `code` ``; unclosed markers render literally. */
   private def inlineSpans(text: String, theme: MarkdownTheme): Seq[Span] =
-    val spans = Seq.newBuilder[Span]
-    val plain = StringBuilder()
+    val spans  = Seq.newBuilder[Span]
+    val plain  = StringBuilder()
+    val cursor = InlineCursor(text)
 
     def flushPlain(): Unit =
       if plain.nonEmpty then
@@ -205,7 +209,7 @@ private[widgets] object MarkdownParser:
 
     var index = 0
     while index < text.length do
-      styledRun(text, index, theme) match
+      styledRun(text, index, theme, cursor) match
         case Some((span, consumed)) =>
           flushPlain()
           spans += span
@@ -218,45 +222,87 @@ private[widgets] object MarkdownParser:
 
   private val ProbeTheme = MarkdownTheme()
 
+  /** Monotonic forward-search cursors for one line so repeated unclosed markers stay O(N). */
+  private[widgets] final class InlineCursor(text: String):
+    val closeBracket: ForwardSearch = ForwardSearch(text, "]")
+    val linkMiddle: ForwardSearch   = ForwardSearch(text, "](")
+    val closeParen: ForwardSearch   = ForwardSearch(text, ")")
+    val doubleStar: ForwardSearch   = ForwardSearch(text, "**")
+    val singleStar: ForwardSearch   = ForwardSearch(text, "*")
+    val backtick: ForwardSearch     = ForwardSearch(text, "`")
+
   /** How many chars the complete styled run at `index` spans, or `None` when there is none — the parser's own answer,
     * which is what [[MarkdownSanitizer]] needs to tell an unclosed marker from one the parser already accepts.
     */
   def runLengthAt(text: String, index: Int): Option[Int] =
-    styledRun(text, index, ProbeTheme).map((_, length) => length)
+    runLengthAt(text, index, InlineCursor(text))
+
+  def runLengthAt(text: String, index: Int, cursor: InlineCursor): Option[Int] =
+    styledRun(text, index, ProbeTheme, cursor).map((_, length) => length)
+
+  /** `url` when its scheme is in the safe terminal hyperlink allowlist (`http`, `https`, `mailto`), otherwise `None`.
+    * Prevents untrusted Markdown (e.g. streamed LLM output) from smuggling `file://`, `smb://`, `ssh://`, or
+    * `javascript:` URIs into terminal OSC 8 hyperlinks.
+    */
+  private[widgets] def safeLinkUrl(url: String): Option[String] =
+    val scheme =
+      try Option(new URI(url).getScheme)
+      catch case _: URISyntaxException => None
+    scheme
+      .filter(s => s.equalsIgnoreCase("http") || s.equalsIgnoreCase("https") || s.equalsIgnoreCase("mailto"))
+      .map(_ => url)
 
   /** A styled run starting exactly at `index`, with how many chars it consumed, or `None`. */
-  private def styledRun(text: String, index: Int, theme: MarkdownTheme): Option[(Span, Int)] =
+  private def styledRun(
+      text: String,
+      index: Int,
+      theme: MarkdownTheme,
+      cursor: InlineCursor,
+  ): Option[(Span, Int)] =
     if index < 0 || index >= text.length then None
     else
-      linkRun(text, index, theme)
-        .orElse(styled(text, index, "**", theme.strong))
-        .orElse(styled(text, index, "*", theme.emphasis))
-        .orElse(styled(text, index, "`", theme.code))
+      linkRun(text, index, theme, cursor)
+        .orElse(styled(text, index, "**", theme.strong, cursor.doubleStar))
+        .orElse(styled(text, index, "*", theme.emphasis, cursor.singleStar))
+        .orElse(styled(text, index, "`", theme.code, cursor.backtick))
 
   /** `delimiter`-wrapped text at `index` as one span in `style` — the shared shape of the strong/emphasis/code runs.
     */
-  private def styled(text: String, index: Int, delimiter: String, style: Style): Option[(Span, Int)] =
-    delimited(text, index, delimiter).map((content, consumed) => (Span(content, style), consumed))
+  private def styled(
+      text: String,
+      index: Int,
+      delimiter: String,
+      style: Style,
+      search: ForwardSearch,
+  ): Option[(Span, Int)] =
+    delimited(text, index, delimiter, search).map((content, consumed) => (Span(content, style), consumed))
 
-  /** `[label](url)`: the label renders link-styled with the OSC 8 target attached. */
-  private def linkRun(text: String, index: Int, theme: MarkdownTheme): Option[(Span, Int)] =
+  /** `[label](url)`: the label renders link-styled, attaching the OSC 8 target only for allowlisted URI schemes. */
+  private def linkRun(
+      text: String,
+      index: Int,
+      theme: MarkdownTheme,
+      cursor: InlineCursor,
+  ): Option[(Span, Int)] =
     if text.charAt(index) != '[' then None
     else
-      val closeBracket = text.indexOf(']', index + 1)
-      val close        = text.indexOf("](", index + 1)
-      val end          = if close < 0 || closeBracket != close then -1 else text.indexOf(')', close + 2)
+      val closeBracket = cursor.closeBracket.from(index + 1)
+      val close        = cursor.linkMiddle.from(index + 1)
+      val end          = if close < 0 || closeBracket != close then -1 else cursor.closeParen.from(close + 2)
       if close < 0 || closeBracket != close || end < 0 then None
       else
         val label = text.slice(index + 1, close)
         val url   = text.slice(close + 2, end)
         if label.isEmpty || url.isEmpty || label.contains('[') then None
-        else Some((Span(label, theme.link.withLink(url)), end + 1 - index))
+        else
+          val style = safeLinkUrl(url).fold(theme.link)(theme.link.withLink)
+          Some((Span(label, style), end + 1 - index))
 
   /** Non-empty text between `marker` at `index` and its next occurrence. */
-  private def delimited(text: String, index: Int, marker: String): Option[(String, Int)] =
+  private def delimited(text: String, index: Int, marker: String, search: ForwardSearch): Option[(String, Int)] =
     if !text.startsWith(marker, index) then None
     else
       val contentStart = index + marker.length
-      val end          = text.indexOf(marker, contentStart)
+      val end          = search.from(contentStart)
       if end <= contentStart then None
       else Some((text.slice(contentStart, end), end + marker.length - index))

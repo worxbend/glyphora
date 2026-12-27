@@ -116,12 +116,23 @@ trait Codec[A]:
 
 object Codec:
 
+  /** Maximum nesting depth allowed when decoding recursive ADTs, options, and collections. */
+  private[macros] val MaxDepth: Int = 128
+
   /** A cursor over the text being decoded. One reader belongs to one `decode` call and is used on that thread only. */
   final class Reader(text: String):
     private var offset: Int      = 0
+    private var depth: Int       = 0
     // Bound expansion even for a user codec/product that consumes no atoms per element. The small allowance keeps
     // ordinary collections of singleton/empty products readable without allowing a tiny header to allocate billions.
     private var itemBudget: Long = text.length.toLong + 1024L
+
+    private[macros] def nested[A](body: => Either[String, A]): Either[String, A] =
+      if depth >= MaxDepth then Left(s"nesting depth exceeds limit of $MaxDepth")
+      else
+        depth += 1
+        try body
+        finally depth -= 1
 
     private[macros] def admitItems(size: Int): Either[String, Unit] =
       if size.toLong > itemBudget then Left("collection size exceeds the input's decoding budget")
@@ -228,10 +239,12 @@ object Codec:
             inner.write(a, out)
           case None    => writeAtom("n", out)
       def read(in: Codec.Reader): Either[String, Option[A]] =
-        in.atom().flatMap {
-          case "s"   => inner.read(in).map(Some(_))
-          case "n"   => Right(None)
-          case other => Left(s"expected an Option marker, found '$other'")
+        in.nested {
+          in.atom().flatMap {
+            case "s"   => inner.read(in).map(Some(_))
+            case "n"   => Right(None)
+            case other => Left(s"expected an Option marker, found '$other'")
+          }
         }
 
   private def collection[A, C <: Iterable[A]](
@@ -243,17 +256,19 @@ object Codec:
         writeAtom(value.size.toString, out)
         value.foreach(inner.write(_, out))
       def read(in: Codec.Reader): Either[String, C] =
-        in.atom().flatMap(_.toIntOption.filter(_ >= 0).toRight("expected a collection size")).flatMap { size =>
-          in.admitItems(size).flatMap { _ =>
-            val items = newBuilder()
-            var error = Option.empty[String]
-            var index = 0
-            while error.isEmpty && index < size do
-              inner.read(in) match
-                case Right(item) => items += item
-                case Left(why)   => error = Some(why)
-              index += 1
-            error.toLeft(items.result())
+        in.nested {
+          in.atom().flatMap(_.toIntOption.filter(_ >= 0).toRight("expected a collection size")).flatMap { size =>
+            in.admitItems(size).flatMap { _ =>
+              val items = newBuilder()
+              var error = Option.empty[String]
+              var index = 0
+              while error.isEmpty && index < size do
+                inner.read(in) match
+                  case Right(item) => items += item
+                  case Left(why)   => error = Some(why)
+                index += 1
+              error.toLeft(items.result())
+            }
           }
         }
 
@@ -306,16 +321,18 @@ object Codec:
           codecs(index).write(product.productElement(index), out)
           index += 1
       def read(in: Codec.Reader): Either[String, A] =
-        val codecs = fieldCodecs
-        val values = Array.ofDim[Any](codecs.length)
-        var error  = Option.empty[String]
-        var index  = 0
-        while error.isEmpty && index < codecs.length do
-          codecs(index).read(in) match
-            case Right(value) => values(index) = value
-            case Left(why)    => error = Some(why)
-          index += 1
-        error.toLeft(()).flatMap(_ => constructed(fromProduct(Tuple.fromArray(values))))
+        in.nested {
+          val codecs = fieldCodecs
+          val values = Array.ofDim[Any](codecs.length)
+          var error  = Option.empty[String]
+          var index  = 0
+          while error.isEmpty && index < codecs.length do
+            codecs(index).read(in) match
+              case Right(value) => values(index) = value
+              case Left(why)    => error = Some(why)
+            index += 1
+          error.toLeft(()).flatMap(_ => constructed(fromProduct(Tuple.fromArray(values))))
+        }
 
   // A case class may reject its fields in its constructor (`require`); a hand-edited file can violate that, and the
   // contract is a message for such a file, not an exception.
@@ -354,10 +371,12 @@ object Codec:
         writeAtom(labelSeq(index), out)
         caseSeq(index).write(value, out)
       def read(in: Codec.Reader): Either[String, A] =
-        in.atom().flatMap { label =>
-          byLabel.get(label) match
-            case None        => Left(s"'$label' is not a case of this type (expected one of $allowed)")
-            case Some(codec) => codec.read(in)
+        in.nested {
+          in.atom().flatMap { label =>
+            byLabel.get(label) match
+              case None        => Left(s"'$label' is not a case of this type (expected one of $allowed)")
+              case Some(codec) => codec.read(in)
+          }
         }
 
 /** Derives a [[Codec]] for a case class, an enum or a sealed hierarchy at compile time through its `Mirror`.

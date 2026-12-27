@@ -7,16 +7,20 @@ import scala.collection.mutable
   * Owned by one composer state and, like it, render-thread-only.
   */
 private[widgets] final class PasteStore:
-  private val pastes = mutable.LinkedHashMap.empty[String, String]
+  private val pastes     = mutable.LinkedHashMap.empty[String, String]
+  private var nextSerial = 1
 
   /** Stores `text` under `label`, or under a numbered variant when `label` is taken, and answers the placeholder used.
     * A repeat is numbered inside the closing bracket when the label has one: `[Pasted 3 lines #2]`.
     */
   def add(label: String, text: String): String =
-    val numbered    =
-      if label.endsWith("]") then s"${label.dropRight(1)} #${pastes.size + 1}]" else s"$label #${pastes.size + 1}"
-    val placeholder = if pastes.contains(label) then numbered else label
+    val placeholder =
+      if !pastes.contains(label) then label
+      else
+        nextSerial += 1
+        if label.endsWith("]") then s"${label.dropRight(1)} #$nextSerial]" else s"$label #$nextSerial"
     pastes(placeholder) = text
+    while pastes.size > PasteStore.MaxPastes do pastes.remove(pastes.head._1)
     placeholder
 
   /** `text` with every placeholder replaced by the paste it stands for, longest placeholder first. Replacement payloads
@@ -38,4 +42,9 @@ private[widgets] final class PasteStore:
     result.toString
 
   /** Forgets every paste. */
-  def clear(): Unit = pastes.clear()
+  def clear(): Unit =
+    pastes.clear()
+    nextSerial = 1
+
+private[widgets] object PasteStore:
+  val MaxPastes: Int = 128

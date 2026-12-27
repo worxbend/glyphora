@@ -11,7 +11,7 @@ import scala.collection.mutable
   * text to load, and the state loads it.
   */
 private[widgets] final class PromptHistory(initial: Seq[String]):
-  private val entries               = mutable.ArrayBuffer.from(initial)
+  private val entries               = mutable.ArrayBuffer.from(initial.takeRight(PromptHistory.MaxEntries))
   private var recalled: Option[Int] = None
   private var draft: String         = ""
 
@@ -42,8 +42,11 @@ private[widgets] final class PromptHistory(initial: Seq[String]):
         draft
     }
 
-  /** Appends `text` unless it repeats the newest entry. */
-  def record(text: String): Unit = if !entries.lastOption.contains(text) then entries += text
+  /** Appends `text` unless it repeats the newest entry, keeping at most [[PromptHistory.MaxEntries]] entries. */
+  def record(text: String): Unit =
+    if !entries.lastOption.contains(text) then
+      entries += text
+      if entries.size > PromptHistory.MaxEntries then entries.remove(0, entries.size - PromptHistory.MaxEntries)
 
   /** Ends any recall without recording anything. */
   def forgetRecall(): Unit = recalled = None
@@ -73,3 +76,6 @@ private[widgets] final class PromptHistory(initial: Seq[String]):
         if matched && i == typed.size && clusters.hasNext then found = Some(entry.drop(text.length))
       idx -= 1
     found
+
+private[widgets] object PromptHistory:
+  val MaxEntries: Int = 1000
