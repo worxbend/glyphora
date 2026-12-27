@@ -540,7 +540,7 @@ object Color:
     * `0.0`, the identity end of every interpolation here: `math.min`/`math.max` propagate it, and `math.round(NaN)` is
     * `0`, which would otherwise paint the affected cells black.
     */
-  private def clampUnit(value: Double): Double =
+  private[core] def clampUnit(value: Double): Double =
     if value.isNaN then 0.0 else math.max(0.0, math.min(1.0, value))
 
   /** Wraps an angle in degrees into `0.0..360.0`, so `-30` and `330` and `690` all name the same point on the color

@@ -593,10 +593,14 @@ final case class PortalElement(
   override def children: Seq[Element]                                           = Seq(content)
   def widget: Widget                                                            =
     (area, buffer) =>
-      val target = Rect(area.x + dx, area.y + dy, width, height)
-      if PortalQueue.isCollecting then PortalQueue.offer(target, content)
+      val target          = Rect(area.x + dx, area.y + dy, width, height)
+      val effectiveZ      = if props.zIndex != 0 then props.zIndex else content.props.zIndex
+      val renderedContent =
+        if CompositeElement.needsCompositing(props) then CompositeElement(content, props.opacity, props.tint)
+        else content
+      if PortalQueue.isCollecting then PortalQueue.offer(target, renderedContent, effectiveZ)
       // no frame root to hand the content to: render it exactly as `positioned` would
-      else PositionedElement(dx, dy, width, height, content).widget.render(area, buffer)
+      else PositionedElement(dx, dy, width, height, renderedContent).widget.render(area, buffer)
   private[dsl] def withProps(props: ElementProps): PortalElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): PortalElement =
     copy(content = children.headOption.getOrElse(content))
@@ -631,7 +635,9 @@ final case class LayersElement(
   override def debugName: String                                                = "layers"
   private[dsl] override def layoutOnly: Boolean                                 = true
   def widget: Widget                                                            =
-    (area, buffer) => children.foreach(_.widget.render(area, buffer))
+    (area, buffer) =>
+      if children.forall(_.props.zIndex == 0) then children.foreach(_.widget.render(area, buffer))
+      else children.sortBy(_.props.zIndex).foreach(_.widget.render(area, buffer))
   private[dsl] def withProps(props: ElementProps): LayersElement                = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): LayersElement = copy(children = children)
 

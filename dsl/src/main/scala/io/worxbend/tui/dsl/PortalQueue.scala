@@ -17,9 +17,12 @@ import scala.collection.mutable
   */
 private[dsl] object PortalQueue:
 
+  /** A portal queued for the current render pass together with its screen-space target rect and z-order. */
+  private[dsl] final case class QueuedPortal(target: Rect, content: Element, zIndex: Int)
+
   /** The portals collected so far in the current pass, in the order they were rendered. */
   private[dsl] final class Pending:
-    val entries: mutable.ArrayBuffer[(Rect, Element)] = mutable.ArrayBuffer.empty
+    val entries: mutable.ArrayBuffer[QueuedPortal] = mutable.ArrayBuffer.empty
 
   /** Unarmed until a frame root arms this thread, and again once it disarms. */
   private val current: FrameSlot[Pending] =
@@ -43,8 +46,10 @@ private[dsl] object PortalQueue:
     * It is drawn after the tree, once the enclosing content coordinate scopes have ended. Does nothing when nothing is
     * collecting; callers check [[isCollecting]] first and draw in place instead.
     */
-  def offer(target: Rect, content: Element): Unit =
-    current.armed.foreach(pending => pending.entries += (FrameCoordinates.translate(target) -> content))
+  def offer(target: Rect, content: Element, zIndex: Int = 0): Unit =
+    current.armed.foreach(pending =>
+      pending.entries += QueuedPortal(FrameCoordinates.translate(target), content, zIndex)
+    )
 
   /** How many portals are queued so far in this pass — a point [[rollback]] can return to. */
   def mark: Int = current.armed.fold(0)(_.entries.size)
@@ -64,6 +69,6 @@ private[dsl] object PortalQueue:
     current.armed match
       case None          => Seq.empty
       case Some(pending) =>
-        val taken = pending.entries.toSeq
+        val taken = pending.entries.toSeq.sortBy(_.zIndex).map(entry => (entry.target, entry.content))
         pending.entries.clear()
         taken

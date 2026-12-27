@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.Style
+import io.worxbend.tui.core.{Color, Style}
 
 private[dsl] object FocusPass:
 
@@ -349,9 +349,17 @@ private[dsl] object FocusPass:
       val recorded    = bounds.filter(_ => wanted).orElse(gestures.filter(_ => !roles.isEmpty).map(_.recorder)) match
         case Some(recorder) => boundsWrapped(current, nodeId, nodeCounter - 1, recorder, roles, gestures, anchor)
         case None           => current
+      val occluded    = CaretOcclusionElement.around(recorded)
+      val isPortal    = element match
+        case _: PortalElement => true
+        case _                => false
+      val composited  =
+        if !isPortal && CompositeElement.needsCompositing(element.props) then
+          compositeWrapped(occluded, element.props.opacity, element.props.tint)
+        else occluded
       if element.props.ensureVisible && !inert then
-        revealWrapped(CaretOcclusionElement.around(recorded), element.props.focusKey.getOrElse(nodeId.toString))
-      else CaretOcclusionElement.around(recorded)
+        revealWrapped(composited, element.props.focusKey.getOrElse(nodeId.toString))
+      else composited
   end FocusWalk
 
   /** `current` with a [[BoundsElement]] around the themed node — *under* an input wrapper, never over it, so the walks
@@ -372,6 +380,18 @@ private[dsl] object FocusPass:
       case tracked: TrackedElement => tracked.copy(inner = wrap(tracked.inner))
       case pointer: PointerElement => pointer.copy(inner = wrap(pointer.inner))
       case other                   => wrap(other)
+
+  /** `current` with a [[CompositeElement]] around the node — under any input, bounds, caret or reveal wrapper, for the
+    * reason [[boundsWrapped]] gives.
+    */
+  private def compositeWrapped(current: Element, opacity: Double, tint: Option[(Color, Double)]): Element =
+    current match
+      case tracked: TrackedElement      => tracked.copy(inner = compositeWrapped(tracked.inner, opacity, tint))
+      case pointer: PointerElement      => pointer.copy(inner = compositeWrapped(pointer.inner, opacity, tint))
+      case bounds: BoundsElement        => bounds.copy(inner = compositeWrapped(bounds.inner, opacity, tint))
+      case caret: CaretOcclusionElement => caret.copy(inner = compositeWrapped(caret.inner, opacity, tint))
+      case reveal: RevealElement        => reveal.copy(inner = compositeWrapped(reveal.inner, opacity, tint))
+      case other                        => CompositeElement(other, opacity, tint)
 
   /** `current` with a [[RevealElement]] around the node — under any input or bounds wrapper, for the reason
     * [[boundsWrapped]] gives and so `ElementTreeSnapshot`/`Inspector` keep finding `BoundsElement` first.

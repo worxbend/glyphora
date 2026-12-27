@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{CrossAlign, Constraint, GlyphSupport, GridCell, KeyEvent, MouseEvent, Style}
+import io.worxbend.tui.core.{Color, CrossAlign, Constraint, GlyphSupport, GridCell, KeyEvent, MouseEvent, Style}
 import io.worxbend.tui.terminal.PointerShape
 
 /** The focus bookkeeping the framework writes and an application only reads.
@@ -95,6 +95,10 @@ final case class FocusState private[dsl] (
   * `.dropTarget[A](accept)(onDrop)` install — see [[DragKey]]. The internal `captureOwner` reference binds a
   * signal-backed built-in to its caller-owned state across rebuilding; fluent props copies retain it. It is not a
   * public capture-identity API.
+  *
+  * `opacity` scales this element's rendered alpha (`0.0..1.0`) when composited over the frame underneath; `tint` lays a
+  * uniform `(color, alpha)` scrim over the subtree; and `zIndex` orders overlapping children inside `layers` and queued
+  * `portal`s (lower paints first; ties keep declaration order).
   */
 final case class ElementProps(
     style: Style = Style.Default,
@@ -124,6 +128,9 @@ final case class ElementProps(
     dragPayload: Option[DragPayload] = None,
     dropTarget: Option[DropTarget] = None,
     private[dsl] val captureOwner: Option[AnyRef] = None,
+    opacity: Double = 1.0,
+    tint: Option[(Color, Double)] = None,
+    zIndex: Int = 0,
 ):
 
   /** Whether this element is the one the focus pass marked — where keystrokes go this frame. */

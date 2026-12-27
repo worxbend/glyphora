@@ -626,6 +626,24 @@ extension [E <: Element](element: E)
   /** Background colour. */
   def bg(c: Color): element.Self = element.styled(_.withBg(c))
 
+  /** Scales the rendered opacity of this element and its subtree over whatever is drawn beneath it (`0.0` fully
+    * transparent, `1.0` fully opaque). Values outside `0.0..1.0` are clamped; `NaN` is treated as `0.0`.
+    */
+  def opacity(alpha: Double): element.Self =
+    element.withProps(element.props.copy(opacity = clampAlpha(alpha)))
+
+  /** Composites a uniform colour tint (scrim) over this element and its subtree at `alpha` (`0.0` unchanged, `1.0`
+    * solid `color`). Values outside `0.0..1.0` are clamped; `NaN` is treated as `0.0`.
+    */
+  def tint(color: Color, alpha: Double): element.Self =
+    element.withProps(element.props.copy(tint = Some((color, clampAlpha(alpha)))))
+
+  /** Controls paint ordering inside `layers` and among queued `portal`s. Lower values paint first; equal values keep
+    * their exact declaration/render order.
+    */
+  def zIndex(z: Int): element.Self =
+    element.withProps(element.props.copy(zIndex = z))
+
   /** A handler returning `true` consumes the event; `false` lets it continue to the next candidate.
     *
     * Handlers compose rather than replace one another: the most recently added runs first, and its `false` falls
@@ -806,3 +824,6 @@ private def sized(element: Element, base: Constraint): element.Self =
   */
 private def composeHandler[E](previous: Option[E => Boolean], handler: E => Boolean): E => Boolean =
   event => handler(event) || previous.exists(_(event))
+
+private def clampAlpha(alpha: Double): Double =
+  if alpha.isNaN then 0.0 else math.max(0.0, math.min(1.0, alpha))

@@ -388,6 +388,21 @@ final class Buffer(val area: Rect):
         val next = styled(cell)
         if next != cell.style then cells(index) = cell.copy(style = next)
 
+  /** Blends `color` at clamped `alpha` (`0.0..1.0`, `NaN` -> `0.0`) over every cell's foreground and background in
+    * `region` clipped to `area`.
+    *
+    * Values `<= 0.0` are a no-op. Cells with no explicit foreground fall back to [[Color.White]]; cells with no
+    * explicit background fall back to [[Color.Black]]. Symbols and continuation cells are left untouched, matching
+    * [[setStyle]].
+    */
+  def applyTint(region: Rect, color: Color, alpha: Double): Unit =
+    val amount = Color.clampUnit(alpha)
+    if amount > 0.0 then
+      val clipped = region.intersection(area)
+      if !clipped.isEmpty then
+        val memoized = MemoizedStyleTransform(style => applyTintToStyle(style, color, amount))
+        restyleCells(clipped)(cell => memoized(cell.style))
+
   /** Copies `region` of `source` into this buffer with the region's top-left landing at `at`.
     *
     * Writes outside this buffer's area are clipped like any other write — this is how offscreen-rendered content
@@ -413,40 +428,175 @@ final class Buffer(val area: Rect):
   def blit(source: Buffer, at: Position, region: Rect): Unit =
     if source eq this then blit(source.snapshot, at, region)
     else
-      val sourceWindow = region.intersection(source.area)
-      if !sourceWindow.isEmpty && !area.isEmpty then
-        val landingX   = at.x.toLong + (sourceWindow.x.toLong - region.x.toLong)
-        val landingY   = at.y.toLong + (sourceWindow.y.toLong - region.y.toLong)
-        val destLeft   = math.max(landingX, area.x.toLong)
-        val destTop    = math.max(landingY, area.y.toLong)
-        val destRight  = math.min(landingX + sourceWindow.width.toLong, area.x.toLong + area.width.toLong)
-        val destBottom = math.min(landingY + sourceWindow.height.toLong, area.y.toLong + area.height.toLong)
-        if destRight > destLeft && destBottom > destTop then
-          val originX = destLeft.toInt
-          val originY = destTop.toInt
-          // Treat destination clipping as a source window too. Its first visible continuation has no copied owner and
-          // must be blanked by the same seam rules as an explicitly cropped source region.
-          val clipped = Rect(
-            (sourceWindow.x.toLong + (destLeft - landingX)).toInt,
-            (sourceWindow.y.toLong + (destTop - landingY)).toInt,
-            (destRight - destLeft).toInt,
-            (destBottom - destTop).toInt,
-          )
-          var dy      = 0
+      clipBlit(source, at, region) match
+        case None                              => ()
+        case Some((originX, originY, clipped)) =>
+          var dy = 0
           while dy < clipped.height do
             // `clipped` lies inside `source.area` and lands inside `area`, so both planes are read and written by index
             val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
             var dx        = 0
             while dx < clipped.width do
               val sourceIndex = sourceRow + dx
-              if !ownedByPreviousColumn(source, dx, sourceIndex) then
-                copyCell(originX + dx, originY + dy, source, clipped, dx, sourceIndex)
+              val kind        = classifyBlitCell(source, clipped, dx, sourceIndex)
+              if kind != 0 then writeBlitCell(originX + dx, originY + dy, source, sourceIndex, kind)
               // the directive travels with the cell: a sub-buffer that reserved columns for an image protocol must keep
               // that reservation once it is composited into the frame, or the frame flushes over the picture
               directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
               dx += 1
             dy += 1
           blitPlacements(source, clipped, originX.toLong - clipped.x.toLong, originY.toLong - clipped.y.toLong)
+
+  /** Composites all of `source` onto this buffer at `source.area.position` using [[blitComposite]]. */
+  def blitComposite(source: Buffer): Unit =
+    blitComposite(source, source.area.position)
+
+  /** Composites `source` onto this buffer with `source`'s top-left landing at `destination`, blending foreground and
+    * background colours at `opacity` and optionally applying a uniform `tint` scrim `(color, alpha)`.
+    *
+    * `opacity` and tint alpha are clamped to `0.0..1.0` (`NaN` -> `0.0`).
+    *
+    *   - When `opacity <= 0.0` and no active tint is present, returns immediately.
+    *   - When `opacity >= 1.0` and no active tint is present, delegates directly to [[blit]].
+    *   - When `opacity <= 0.0` and a tint is active, preserves destination glyphs and applies [[applyTint]] to the
+    *     overlapping region.
+    *   - Otherwise, unstyled blank source cells (`symbol == " "` and `style == Style.Default`) preserve the destination
+    *     glyph (still applying any active tint to non-continuation cells). All other cells blend source fg/bg over
+    *     destination fg/bg (falling back to [[Color.White]] / [[Color.Black]] when unset) via [[Color.blend]], then
+    *     apply the optional tint. Wide-grapheme seams are blanked identically to [[blit]].
+    */
+  def blitComposite(
+      source: Buffer,
+      destination: Position,
+      opacity: Double = 1.0,
+      tint: Option[(Color, Double)] = None,
+  ): Unit =
+    if source eq this then blitComposite(source.snapshot, destination, opacity, tint)
+    else
+      val effectiveOpacity = Color.clampUnit(opacity)
+      val activeTint       = tint.flatMap { (color, rawAlpha) =>
+        val alpha = Color.clampUnit(rawAlpha)
+        if alpha > 0.0 then Some((color, alpha)) else None
+      }
+      if effectiveOpacity <= 0.0 && activeTint.isEmpty then ()
+      else if effectiveOpacity >= 1.0 && activeTint.isEmpty then blit(source, destination)
+      else
+        clipBlit(source, destination, source.area) match
+          case None                              => ()
+          case Some((originX, originY, clipped)) =>
+            if effectiveOpacity <= 0.0 then
+              activeTint.foreach((color, alpha) =>
+                applyTint(Rect(originX, originY, clipped.width, clipped.height), color, alpha)
+              )
+            else
+              var dy = 0
+              while dy < clipped.height do
+                val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
+                var dx        = 0
+                while dx < clipped.width do
+                  val sourceIndex = sourceRow + dx
+                  val kind        = classifyBlitCell(source, clipped, dx, sourceIndex)
+                  if kind != 0 then
+                    val destX     = originX + dx
+                    val destY     = originY + dy
+                    val destIndex = indexOf(destX, destY)
+                    val dstStyle  =
+                      if continuations(destIndex) && destIndex > 0 && destX > area.x then cells(destIndex - 1).style
+                      else cells(destIndex).style
+                    if kind == -1 then
+                      val seamStyle = compositeStyle(
+                        source.cells(sourceIndex - 1).style,
+                        dstStyle,
+                        effectiveOpacity,
+                        activeTint,
+                      )
+                      setMeasured(destX, destY, Cell(" ", seamStyle), 1)
+                      directives(destIndex) = source.directives(sourceIndex)
+                    else
+                      val cell = source.cells(sourceIndex)
+                      if kind == 1 && cell.symbol == " " && cell.style == Style.Default then
+                        activeTint.foreach { (color, alpha) =>
+                          if !continuations(destIndex) then
+                            val dstCell = cells(destIndex)
+                            val tinted  = applyTintToStyle(dstCell.style, color, alpha)
+                            if tinted != dstCell.style then cells(destIndex) = dstCell.copy(style = tinted)
+                        }
+                      else
+                        val blended = compositeStyle(cell.style, dstStyle, effectiveOpacity, activeTint)
+                        if kind == -2 then setMeasured(destX, destY, Cell(" ", blended), 1)
+                        else setMeasured(destX, destY, Cell(cell.symbol, blended), kind)
+                        directives(destIndex) = source.directives(sourceIndex)
+                  dx += 1
+                dy += 1
+
+  /** Computes `(originX, originY, clippedSourceRect)` for blitting `region` of `source` onto this buffer at `at`.
+    * Returns `None` when the intersection is empty.
+    */
+  private def clipBlit(source: Buffer, at: Position, region: Rect): Option[(Int, Int, Rect)] =
+    val sourceWindow = region.intersection(source.area)
+    if sourceWindow.isEmpty || area.isEmpty then None
+    else
+      val landingX   = at.x.toLong + (sourceWindow.x.toLong - region.x.toLong)
+      val landingY   = at.y.toLong + (sourceWindow.y.toLong - region.y.toLong)
+      val destLeft   = math.max(landingX, area.x.toLong)
+      val destTop    = math.max(landingY, area.y.toLong)
+      val destRight  = math.min(landingX + sourceWindow.width.toLong, area.x.toLong + area.width.toLong)
+      val destBottom = math.min(landingY + sourceWindow.height.toLong, area.y.toLong + area.height.toLong)
+      if destRight > destLeft && destBottom > destTop then
+        // Treat destination clipping as a source window too. Its first visible continuation has no copied owner and
+        // must be blanked by the same seam rules as an explicitly cropped source region.
+        val clipped = Rect(
+          (sourceWindow.x.toLong + (destLeft - landingX)).toInt,
+          (sourceWindow.y.toLong + (destTop - landingY)).toInt,
+          (destRight - destLeft).toInt,
+          (destBottom - destTop).toInt,
+        )
+        Some((destLeft.toInt, destTop.toInt, clipped))
+      else None
+
+  /** Classifies a cell in a clipped blit window without allocating: `0` = owned by previous wide column (skip), `-1` =
+    * continuation cut by window start, `-2` = wide cell cut by window end, `1` = ordinary one-column cell, `2` =
+    * ordinary two-column cell.
+    */
+  private def classifyBlitCell(source: Buffer, clipped: Rect, dx: Int, sourceIndex: Int): Int =
+    if ownedByPreviousColumn(source, dx, sourceIndex) then 0
+    else if cutByWindowStart(source, dx, sourceIndex) then -1
+    else
+      val isWide = source.isWideAt(clipped.x + dx, sourceIndex)
+      if isWide && dx == clipped.width - 1 then -2
+      else if isWide then 2
+      else 1
+
+  /** Writes a classified [[blit]] cell from `sourceIndex` to `(x, y)`, blanking cut wide-grapheme seams in the owner's
+    * style.
+    */
+  private def writeBlitCell(x: Int, y: Int, source: Buffer, sourceIndex: Int, kind: Int): Unit =
+    if kind == -1 then setMeasured(x, y, Cell(" ", source.cells(sourceIndex - 1).style), 1)
+    else
+      val cell = source.cells(sourceIndex)
+      if kind == -2 then setMeasured(x, y, Cell(" ", cell.style), 1)
+      else setMeasured(x, y, cell, kind)
+
+  private def applyTintToStyle(style: Style, color: Color, amount: Double): Style =
+    val fg = Color.blend(color, style.fg.getOrElse(Color.White), amount)
+    val bg = Color.blend(color, style.bg.getOrElse(Color.Black), amount)
+    style.withFg(fg).withBg(bg)
+
+  private def compositeStyle(
+      src: Style,
+      dst: Style,
+      opacity: Double,
+      tint: Option[(Color, Double)],
+  ): Style =
+    val blended =
+      if opacity >= 1.0 then src
+      else
+        val fg = Color.blend(src.fg.getOrElse(Color.White), dst.fg.getOrElse(Color.White), opacity)
+        val bg = Color.blend(src.bg.getOrElse(Color.Black), dst.bg.getOrElse(Color.Black), opacity)
+        src.withFg(fg).withBg(bg)
+    tint match
+      case Some((color, alpha)) => applyTintToStyle(blended, color, alpha)
+      case None                 => blended
 
   /** Carries `source`'s placements inside the copied window `clipped` into this buffer, moved by `(dx, dy)`.
     *
@@ -475,28 +625,6 @@ final class Buffer(val area: Rect):
     */
   private def ownedByPreviousColumn(source: Buffer, dx: Int, sourceIndex: Int): Boolean =
     dx > 0 && source.continuations(sourceIndex)
-
-  /** Writes the cell [[blit]] copies from `sourceIndex` to `(x, y)`, with the two window-edge cases blanked in the
-    * glyph's style.
-    *
-    * A wide grapheme cut in half by the *window* edge would render torn — the half is blanked instead. This is a
-    * different edge from the destination's own: [[set]] blanks a wide cell that does not fit the destination row, but a
-    * window narrower than the destination would otherwise let the glyph spill one column past the region the caller
-    * asked to copy. The blank keeps the owner's style, exactly as [[set]]'s and [[fill]]'s edge blanks do. For a cut at
-    * the window's start the owner is the left half, one column left of the window by construction.
-    *
-    * The width comes from the source's [[continuations]] plane rather than from measuring the symbol again: a stored
-    * cell is two columns wide exactly when the column to its right is flagged as its continuation.
-    */
-  private def copyCell(x: Int, y: Int, source: Buffer, clipped: Rect, dx: Int, sourceIndex: Int): Unit =
-    if cutByWindowStart(source, dx, sourceIndex) then
-      setMeasured(x, y, Cell(" ", source.cells(sourceIndex - 1).style), 1)
-    else
-      val cell   = source.cells(sourceIndex)
-      val isWide = source.isWideAt(clipped.x + dx, sourceIndex)
-      // the window's last column holds a wide grapheme whose second half the window cuts off
-      if isWide && dx == clipped.width - 1 then setMeasured(x, y, Cell(" ", cell.style), 1)
-      else setMeasured(x, y, cell, if isWide then 2 else 1)
 
   /** Whether the window's first column lands on the second half of a wide grapheme whose left half lies outside the
     * region being copied.

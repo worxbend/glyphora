@@ -3,6 +3,7 @@ package io.worxbend.tui.dsl
 import io.worxbend.tui.core.{
   Buffer,
   Cell,
+  Color,
   Constraint,
   Effect,
   GlyphSupport,
@@ -110,11 +111,12 @@ private[dsl] final case class CaretOcclusionElement(inner: Element) extends Deco
 private[dsl] object CaretOcclusionElement:
   /** A fill writes its entire allocation even when its child paints no cells (or has a narrower paintedRect). */
   def occlude(node: Element, area: Rect): Unit = node match
-    case _: FilledElement      => CaretRegister.occlude(area)
-    case bounds: BoundsElement => occlude(bounds.inner, area)
-    case reveal: RevealElement => occlude(reveal.inner, area)
-    case _ if !node.layoutOnly => CaretRegister.occlude(node.paintedRect(area))
-    case _                     => ()
+    case _: FilledElement            => CaretRegister.occlude(area)
+    case bounds: BoundsElement       => occlude(bounds.inner, area)
+    case reveal: RevealElement       => occlude(reveal.inner, area)
+    case composite: CompositeElement => occlude(composite.inner, area)
+    case _ if !node.layoutOnly       => CaretRegister.occlude(node.paintedRect(area))
+    case _                           => ()
 
   def around(node: Element): Element = node match
     case _: TrackedElement | _: PointerElement      => node
@@ -328,6 +330,44 @@ private object ErrorBoundaryElement:
       if forSink.size >= RememberedFailures then forSink.clear()
       forSink.add(seen)
     }
+
+/** Wraps a node whose props request translucent compositing (`opacity < 1.0` or active `tint`): renders `inner` into a
+  * scratch [[Buffer]] covering the visible area and composites back via [[Buffer.blitComposite]].
+  */
+private[dsl] final case class CompositeElement(
+    inner: Element,
+    opacity: Double,
+    tint: Option[(Color, Double)],
+) extends DecoratingElement:
+  type Self = CompositeElement
+  override def debugName: String      = inner.debugName
+  override def children: Seq[Element] = inner.children
+
+  def widget: Widget =
+    (area, buffer) =>
+      val visible = area.intersection(buffer.area)
+      if !visible.isEmpty then
+        val clampedOpacity = clampAlpha(opacity)
+        val activeTint     = tint.flatMap { (color, rawAlpha) =>
+          val a = clampAlpha(rawAlpha)
+          if a > 0.0 then Some((color, a)) else None
+        }
+        if clampedOpacity <= 0.0 && activeTint.isEmpty then ()
+        else if clampedOpacity >= 1.0 && activeTint.isEmpty then inner.widget.render(area, buffer)
+        else if clampedOpacity <= 0.0 then activeTint.foreach((color, alpha) => buffer.applyTint(visible, color, alpha))
+        else
+          val scratch = Buffer(visible)
+          inner.widget.render(area, scratch)
+          buffer.blitComposite(scratch, visible.position, clampedOpacity, activeTint)
+
+  private[dsl] def withProps(props: ElementProps): CompositeElement = copy(inner = inner.withProps(props))
+  private[dsl] override def withChildren(children: Seq[Element]): CompositeElement =
+    copy(inner = inner.withChildren(children))
+
+private[dsl] object CompositeElement:
+  def needsCompositing(props: ElementProps): Boolean =
+    val clampedOpacity = clampAlpha(props.opacity)
+    clampedOpacity < 1.0 || props.tint.exists((_, alpha) => clampAlpha(alpha) > 0.0)
 
 /** Wraps an element marked `.ensureVisible` during the focus pass, so the area it is handed is reported to the
   * enclosing `scrollView` through [[RevealProbe]]. `id` identifies the request across frames — the element's focus key

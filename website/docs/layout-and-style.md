@@ -311,6 +311,35 @@ tabbed to exactly where it is drawn, with no extra wiring.
 draws the queued content. Rendering the element by hand in a construction test falls back
 to `positioned`'s clipped behaviour rather than drawing nothing.
 
+## Translucent compositing and z-ordering
+
+Any element can be composited translucently or given a uniform scrim over whatever sits
+underneath it, and overlapping children in `layers` or queued `portal`s can be ordered
+with `.zIndex(...)`:
+
+```scala
+layers(
+  dashboard,
+  panel("Confirm")(body).opacity(0.85).zIndex(10),
+  spacer.tint(Color.Black, 0.5).zIndex(5),
+)
+```
+
+- `.opacity(alpha)` renders the element and its subtree into a scratch `Buffer` and
+  composites it back with `Buffer.blitComposite`, blending foreground and background
+  colours over the destination. Values outside `0.0..1.0` are clamped; `NaN` becomes
+  `0.0` (fully transparent). Unstyled blank cells (`Cell.Empty`) preserve whatever glyph
+  is underneath.
+- `.tint(color, alpha)` blends a uniform scrim over the element's rendered cells and any
+  underlying cells visible through unstyled blanks. Alpha follows the same `0.0..1.0`
+  clamp (`NaN` -> `0.0`).
+- `.zIndex(z)` controls paint order inside `layers` and among queued `portal`s. Lower
+  values paint first; equal values preserve exact declaration/render order. Default is
+  `0`, so negative values tuck behind ordinary siblings and positive values rise above.
+
+At the buffer tier, `Buffer.blitComposite` and `Buffer.applyTint` expose the same
+software compositing directly.
+
 ## Pad inside a border
 
 A `panel` reserves blank cells between its border and its children:

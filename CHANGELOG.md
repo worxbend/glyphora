@@ -14,6 +14,9 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `ZioHooks`: `useZioEffect`, `useZioTask` (interrupting stale fibers on `deps` change and unmount), and `useZStream`.
   - `ZioTuiApp[R]` / `SimpleZioTuiApp` with managed `ZLayer` lifecycle, `onStartZio` / `onStopZio`, `onUnhandledCause`, and `forkZio` / `forkLatestZio` / `bindingZio` / `buttonZio` helpers.
   - `ZioTui.run` and `ZioTui.runWith` running a `TuiApp` on the blocking pool with clean fiber-interruption teardown.
+- Translucent buffer compositing and general z-ordering:
+  - `core`: `Buffer.applyTint(region, color, alpha)` and `Buffer.blitComposite(source, destination, opacity, tint)` (with a 1-arg overload defaulting to `source.area.position`), clamping alpha/opacity to `0.0..1.0` (`NaN` -> `0.0`), preserving underneath glyphs for unstyled blanks, and sharing wide-grapheme seam blanking with `blit`.
+  - `dsl`: `.opacity(alpha)`, `.tint(color, alpha)`, and `.zIndex(z)` fluent builders backed by `ElementProps`, offscreen scratch-buffer compositing via `CompositeElement` in `FocusPass` and `PortalElement`, and stable `zIndex` sorting in `LayersElement` and `PortalQueue`.
 
 ## 0.21.2
 
