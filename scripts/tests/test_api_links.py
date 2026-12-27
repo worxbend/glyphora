@@ -16,7 +16,7 @@ SPEC.loader.exec_module(API)
 
 class ApiLinksTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", str(Path.home() / ".hermes/cache/scratch")))
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
         self.addCleanup(self.temp.cleanup)
         self.out = Path(self.temp.name)
         self.required = (("runtime", "Frame.html", "core/Effect.html#render-1"),)

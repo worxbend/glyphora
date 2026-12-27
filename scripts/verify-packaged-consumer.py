@@ -158,6 +158,10 @@ def main() -> None:
     args = parser.parse_args()
     env = dict(os.environ)
     env.pop("GLYPHORA_GOLDEN_UPDATE", None)
+    # Keep publishing/package credentials out of local staging builds and consumer runtime JVMs.
+    coursier_credentials = env.pop("COURSIER_CREDENTIALS", None)
+    env.pop("GITHUB_PACKAGES_USERNAME", None)
+    env.pop("GITHUB_PACKAGES_PASSWORD", None)
     version = json.loads(mill(ROOT, ["show", "core.publishVersion"], env))
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
         raise ValueError(f"invalid release version: {version!r}")
@@ -185,6 +189,10 @@ def main() -> None:
         if args.repository:
             # A fresh cache proves the files can be downloaded on another machine.
             consumer_env["COURSIER_CACHE"] = str(workspace / "remote-cache")
+        if coursier_credentials is not None:
+            # Resolve/download remote artifacts into COURSIER_CACHE before running consumer/test JVMs without credentials.
+            resolve_env = {**consumer_env, "COURSIER_CREDENTIALS": coursier_credentials}
+            mill(consumer, ["consumer.compile", "+", "consumer.test.compile"], resolve_env)
         mill(consumer, ["consumer.run", "+", "consumer.test"], consumer_env)
         production = json.loads(mill(consumer, ["show", "consumer.runClasspath"], consumer_env))
         tests = json.loads(mill(consumer, ["show", "consumer.test.runClasspath"], consumer_env))

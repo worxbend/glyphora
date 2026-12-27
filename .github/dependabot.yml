@@ -7,3 +7,11 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /scripts
+    schedule:
+      interval: weekly

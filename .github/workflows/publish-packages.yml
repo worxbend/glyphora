@@ -41,6 +41,10 @@ jobs:
         env:
           VALIDATED_SHA: ${{ needs.validate.outputs.validated-sha }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::manual package publication is only permitted from main" >&2
+            exit 1
+          fi
           actual=$(git rev-parse HEAD)
           if [ -z "$VALIDATED_SHA" ] || [ "$actual" != "$VALIDATED_SHA" ] || [ "$actual" != "$GITHUB_SHA" ]; then
             echo "::error::refusing to publish a commit other than the validated release SHA" >&2
@@ -50,7 +54,8 @@ jobs:
       - uses: ./.github/actions/mill
         timeout-minutes: 10
         with:
-          build-output: restore
+          dependency-cache: skip
+          build-output: skip
 
       - name: All seven versions match the requested release
         timeout-minutes: 10

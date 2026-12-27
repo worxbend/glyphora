@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -52,7 +53,7 @@ jobs:
           fi
 
           wiki_dir="${RUNNER_TEMP}/glyphora-wiki"
-          git clone "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "${wiki_dir}"
+          git -c http.followRedirects=false clone "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "${wiki_dir}"
           rsync -a --delete --exclude=.git/ .wiki-export/ "${wiki_dir}/"
 
           git -C "${wiki_dir}" add -A
@@ -64,7 +65,7 @@ jobs:
           git -C "${wiki_dir}" config user.name "github-actions[bot]"
           git -C "${wiki_dir}" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "${wiki_dir}" commit -m "Sync documentation from ${GITHUB_SHA}"
-          if ! git -C "${wiki_dir}" push origin master; then
+          if ! git -C "${wiki_dir}" -c http.followRedirects=false push origin master; then
             echo "::error::Wiki push denied or failed. WIKI_TOKEN must have write access to the current repository after any transfer; no credentials were changed." >&2
             exit 1
           fi

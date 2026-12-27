@@ -11,6 +11,7 @@ the IDs Scaladoc already uses in incoming links. No text or links are removed.
 The source jar is immutable; the repaired artifact is written separately.
 """
 import argparse
+import html as html_lib
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -116,7 +117,8 @@ def enum_links(html, targets):
         if target is None or "Enum-entries" not in target.ids or fragment not in target.ids:
             raise ValueError(f"No real enum entry destination for {href}")
         repaired = API_ROOT + dependency + "/" + destination + "#" + url.fragment
-        replacements.append((offset, tag, tag.replace(href, repaired)))
+        escaped = html_lib.escape(repaired, quote=True)
+        replacements.append((offset, tag, tag.replace(href, escaped)))
         repairs.append({"from": href, "to": repaired})
     return edits(html, replacements), repairs
 

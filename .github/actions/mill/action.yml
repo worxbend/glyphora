@@ -14,8 +14,10 @@ inputs:
   dependency-cache:
     description: >-
       `read-write` to restore and then save ~/.cache/mill and ~/.cache/coursier, `read`
-      to only restore them. Exactly one job per run should write, or the others log a
-      harmless but noisy "cache already exists" failure when they race to save it.
+      to only restore them, or `skip` to disable dependency caching entirely (used by
+      signing/release jobs so untrusted caches cannot enter release artifacts). Exactly
+      one job per run should write, or the others log a harmless but noisy "cache already
+      exists" failure when they race to save it.
     required: false
     default: read
   build-output:

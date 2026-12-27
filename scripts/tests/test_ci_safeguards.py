@@ -401,10 +401,18 @@ class ExecutedWorkflowGuardsTests(unittest.TestCase):
 
 class GitAskpassTests(unittest.TestCase):
     def test_no_token_for_username_or_unknown_prompt(self):
-        for prompt, status, output in (("Username for https://github.com", 0, "x-access-token\n"), ("unknown", 1, "")):
-            result = subprocess.run(["bash", str(ROOT / "scripts/git-askpass.sh"), prompt],
-                                    env={"PATH": os.environ["PATH"]}, text=True, capture_output=True, timeout=5)
-            self.assertEqual((result.returncode, result.stdout), (status, output))
+        for prompt, status, output in (
+            ("Username for https://github.com", 0, "x-access-token\n"),
+            ("Username for 'https://github.com':", 0, "x-access-token\n"),
+            ("Username for http://github.com", 1, ""),
+            ("Username for https://github.com.evil.example", 1, ""),
+            ("Username for https://evil.example", 1, ""),
+            ("unknown", 1, ""),
+        ):
+            with self.subTest(prompt=prompt):
+                result = subprocess.run(["bash", str(ROOT / "scripts/git-askpass.sh"), prompt],
+                                        env={"PATH": os.environ["PATH"]}, text=True, capture_output=True, timeout=5)
+                self.assertEqual((result.returncode, result.stdout), (status, output))
 
     def test_password_requires_explicit_step_token(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/git-askpass.sh"), "Password for https://github.com"],
@@ -412,6 +420,40 @@ class GitAskpassTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not configured", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_password_rejects_non_github_or_plaintext_prompts(self):
+        env = {"PATH": os.environ["PATH"], "GLYPHORA_GIT_TOKEN": "fixture-secret-token"}
+        for prompt in (
+            "Password for http://github.com",
+            "Password for 'http://x-access-token@github.com':",
+            "Password for 'https://github.com.evil.example':",
+            "Password for 'https://evil.example':",
+        ):
+            with self.subTest(prompt=prompt):
+                result = subprocess.run(["bash", str(ROOT / "scripts/git-askpass.sh"), prompt],
+                                        env=env, text=True, capture_output=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
+    def test_website_audit_gate_blocks_unallowlisted_high_and_critical(self):
+        script = (
+            "import {evaluateAudit} from './website/audit-check.mjs';\n"
+            "const ok = evaluateAudit({vulnerabilities: {braces: {via: [{severity: 'high', name: 'braces', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}});\n"
+            "const badHigh = evaluateAudit({vulnerabilities: {foo: {via: [{severity: 'high', name: 'foo', url: 'https://github.com/advisories/GHSA-xxxx-yyyy-zzzz'}]}}});\n"
+            "const badCrit = evaluateAudit({vulnerabilities: {bar: {via: [{severity: 'critical', name: 'bar', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}});\n"
+            "console.log(JSON.stringify({ok: ok.length, badHigh: badHigh.length, badCrit: badCrit.length}));\n"
+        )
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                cwd=ROOT, text=True, capture_output=True, check=True, timeout=10)
+        self.assertEqual(json.loads(result.stdout), {"ok": 0, "badHigh": 1, "badCrit": 1})
+
+    def test_export_wiki_refuses_protected_output_directories(self):
+        for target in (".", "/", ".."):
+            with self.subTest(target=target):
+                result = subprocess.run(["node", str(ROOT / "scripts/export-wiki.mjs"), "--output", target],
+                                        cwd=ROOT, text=True, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("protected directory", result.stderr)
 
 
 if __name__ == "__main__":

@@ -63,7 +63,7 @@ def validate(workflows: dict[str, dict], actions: dict[str, dict]) -> None:
             check_steps(job.get("steps", []), location, int(timeout) if bound(timeout, 120) else 120)
             permissions = job.get("permissions", workflow.get("permissions"))
             permitted = {"contents": "read"}
-            if (name, job_name) == ("autofix.yml", "autofix"):
+            if (name, job_name) == ("autofix.yml", "commit"):
                 permitted = {"contents": "write"}
             elif (name, job_name) == ("docs.yml", "build"):
                 permitted = {"contents": "read", "pages": "read"}
@@ -78,11 +78,21 @@ def validate(workflows: dict[str, dict], actions: dict[str, dict]) -> None:
     for filename, job_name in (("ci.yml", "website-build"), ("docs.yml", "build")):
         build_steps = [step for step in workflows[filename]["jobs"][job_name]["steps"]
                        if step.get("working-directory") == "website"]
-        expected = ["npm ci --ignore-scripts", "npm test", "npm audit --audit-level=critical", "npm run build"]
+        expected = [
+            "npm ci --ignore-scripts",
+            "npm test",
+            "npm audit --audit-level=critical",
+            "node audit-check.mjs",
+            "npm run build",
+        ]
         commands = [line.strip() for step in build_steps for line in step.get("run", "").splitlines()
                     if line.strip() and not line.lstrip().startswith("#")]
         require(len(build_steps) == 1 and commands == expected,
                 f"{filename}: website dependency checks must precede the production build without failure bypass")
+
+    docs_mill = next((s for s in workflows["docs.yml"]["jobs"]["build"]["steps"] if s.get("uses") == "./.github/actions/mill"), {})
+    require(docs_mill.get("with", {}).get("dependency-cache") == "read",
+            "docs: website-building job must not write Mill dependency cache")
 
     require("docs/assets/**" in workflows["docs.yml"].get("on", {}).get("push", {}).get("paths", []),
             "docs: static assets must trigger Pages")
@@ -133,6 +143,9 @@ def validate(workflows: dict[str, dict], actions: dict[str, dict]) -> None:
         require('"$actual" != "$VALIDATED_SHA"' in guard.get("run", "") and '"$actual" != "$GITHUB_SHA"' in guard.get("run", ""), message)
 
     steps = publication_steps(workflows["publish.yml"], "publish")
+    publish_mill = next((s for s in steps if s.get("uses") == "./.github/actions/mill"), {})
+    require(publish_mill.get("with", {}).get("dependency-cache") == "skip",
+            "publish: signing job must disable dependency cache")
     version = version_index(steps)
     versions_before_credentials(steps, version, "publish")
     exact_checkout_guard(steps, "publish: exact tag checkout comparison missing")
@@ -143,6 +156,10 @@ def validate(workflows: dict[str, dict], actions: dict[str, dict]) -> None:
     require(package_workflow.get("concurrency", {}).get("group") == "github-packages-" + RELEASE_TAG,
             "packages: manual and tag releases must serialize the same version")
     package_steps = publication_steps(package_workflow, "packages")
+    package_mill = next((s for s in package_steps if s.get("uses") == "./.github/actions/mill"), {})
+    require(package_mill.get("with", {}).get("dependency-cache") == "skip"
+            and package_mill.get("with", {}).get("build-output", "skip") == "skip",
+            "packages: release job must disable dependency and build-output caches")
     exact_checkout_guard(package_steps, "packages: exact release checkout comparison missing")
     version = version_index(package_steps)
     require(version < len(package_steps) and package_steps[version].get("env") == {

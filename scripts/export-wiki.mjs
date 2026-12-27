@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {dirname, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {docsNavigation} from '../website/docs-navigation.mjs';
@@ -9,10 +9,19 @@ import {docsNavigation} from '../website/docs-navigation.mjs';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const docsDir = resolve(root, 'website/docs');
 const outputArg = process.argv.indexOf('--output');
-const outputDir = resolve(
-  root,
-  outputArg >= 0 ? process.argv[outputArg + 1] : 'build/wiki',
-);
+const rawOutput = outputArg >= 0 ? process.argv[outputArg + 1] : 'build/wiki';
+if (!rawOutput || rawOutput.startsWith('--')) {
+  throw new Error('--output requires a destination directory path');
+}
+const outputDir = resolve(root, rawOutput);
+const relToRoot = relative(outputDir, root);
+if (
+  outputDir === dirname(outputDir) ||
+  outputDir === root ||
+  (relToRoot !== '' && !relToRoot.startsWith('..'))
+) {
+  throw new Error(`Refusing destructive export into protected directory: ${outputDir}`);
+}
 const repoUrl = 'https://github.com/worxbend/glyphora';
 const pagesUrl = 'https://worxbend.github.io/glyphora';
 

@@ -150,8 +150,8 @@ if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
       ;;
   esac
 
-  MILL_TEMP_DOWNLOAD_FILE="${MILL_OUTPUT_DIR:-out}/mill-temp-download"
-  mkdir -p "$(dirname "${MILL_TEMP_DOWNLOAD_FILE}")"
+  mkdir -p "${MILL_OUTPUT_DIR:-out}"
+  MILL_TEMP_DOWNLOAD_FILE="$(mktemp "${MILL_OUTPUT_DIR:-out}/mill-temp-download.XXXXXX")"
 
   if [ "$MILL_DOWNLOAD_FROM_MAVEN" = "1" ] ; then
     MILL_DOWNLOAD_URL="https://repo1.maven.org/maven2/com/lihaoyi/mill-dist${ARTIFACT_SUFFIX}/${MILL_VERSION}/mill-dist${ARTIFACT_SUFFIX}-${MILL_VERSION}.${MILL_DOWNLOAD_EXT}"
@@ -163,13 +163,14 @@ if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
 
 
   if [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
+    rm -f "${MILL_TEMP_DOWNLOAD_FILE}"
     echo "$MILL_DOWNLOAD_URL"
     echo "$MILL"
     exit 0
   fi
 
   echo "Downloading mill ${MILL_VERSION} from ${MILL_DOWNLOAD_URL} ..." 1>&2
-  curl -f -L -o "${MILL_TEMP_DOWNLOAD_FILE}" "${MILL_DOWNLOAD_URL}"
+  curl --proto '=https' --tlsv1.2 --max-time 120 -f -L -o "${MILL_TEMP_DOWNLOAD_FILE}" "${MILL_DOWNLOAD_URL}"
 
   chmod +x "${MILL_TEMP_DOWNLOAD_FILE}"
 
@@ -179,6 +180,19 @@ if [ ! -s "${MILL}" ] || [ "$MILL_TEST_DRY_RUN_LAUNCHER_SCRIPT" = "1" ] ; then
   unset MILL_TEMP_DOWNLOAD_FILE
   unset MILL_DOWNLOAD_SUFFIX
 fi
+
+# Verify pinned SHA-256 on every execution (including cached binaries) to block cache poisoning.
+case "${MILL_VERSION}${ARTIFACT_SUFFIX}" in
+  "1.1.9-native-linux-amd64")
+    EXPECTED_MILL_SHA256="9712a25ebc340f5e41aa9ce97bd486309fa616850e6c874ce1ae77328b4f6bad"
+    if command -v sha256sum >/dev/null 2>&1; then
+      printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${MILL}" | sha256sum --check --strict >/dev/null
+    elif command -v shasum >/dev/null 2>&1; then
+      printf '%s  %s\n' "${EXPECTED_MILL_SHA256}" "${MILL}" | shasum -a 256 -c >/dev/null
+    fi
+    unset EXPECTED_MILL_SHA256
+    ;;
+esac
 
 MILL_FIRST_ARG=""
 if [ "$1" = "--bsp" ] || [ "${1#"-i"}" != "$1" ] || [ "$1" = "--interactive" ] || [ "$1" = "--no-server" ] || [ "$1" = "--no-daemon" ] || [ "$1" = "--help" ] ; then

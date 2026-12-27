@@ -14,7 +14,7 @@ SPEC.loader.exec_module(API)
 
 class NormalizeApiLinksTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", str(Path.home() / ".hermes/cache/scratch")))
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 

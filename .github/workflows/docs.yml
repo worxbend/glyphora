@@ -52,7 +52,7 @@ jobs:
       - uses: ./.github/actions/mill
         timeout-minutes: 10
         with:
-          dependency-cache: read-write
+          dependency-cache: read
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         timeout-minutes: 5
@@ -79,6 +79,7 @@ jobs:
           npm test
           # Remaining upstream advisories are tracked in website/DEPENDENCY_SECURITY.md.
           npm audit --audit-level=critical
+          node audit-check.mjs
           npm run build
 
       - name: Generate Scaladoc for every published module
@@ -87,8 +88,31 @@ jobs:
           set -euo pipefail
           for m in core terminal widgets runtime dsl macros test-support; do
             jar=$(./mill show "${m}.docJar" | python3 -c 'import json,sys; ref=json.load(sys.stdin); print(ref.split(":", 3)[3] if ref.startswith(("ref:", "qref:")) else ref)')
-            mkdir -p "website/build/api/${m}"
-            unzip -oq "$jar" -d "website/build/api/${m}"
+            dest="website/build/api/${m}"
+            mkdir -p "$dest"
+            python3 - "$jar" "$dest" <<'PY'
+          import stat, sys
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          jar_path, dest = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
+          with ZipFile(jar_path) as archive:
+              for info in archive.infolist():
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit(f"refusing symlink in docJar: {info.filename}")
+                  member = Path(info.filename)
+                  if member.is_absolute() or ".." in member.parts:
+                      raise SystemExit(f"refusing traversal entry in docJar: {info.filename}")
+                  target = (dest / member).resolve()
+                  if target != dest and dest not in target.parents:
+                      raise SystemExit(f"refusing escaping entry in docJar: {info.filename}")
+                  if info.is_dir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  else:
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      target.write_bytes(archive.read(info.filename))
+          PY
           done
 
       - name: Verify cross-module API navigation

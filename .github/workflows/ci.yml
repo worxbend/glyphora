@@ -78,7 +78,8 @@ jobs:
           persist-credentials: false
       - name: Install workflow test dependencies
         timeout-minutes: 5
-        run: python3 -m pip install --disable-pip-version-check -r scripts/requirements-ci.txt
+        run: |
+          python3 -m pip install --disable-pip-version-check --require-hashes --only-binary :all: -r scripts/requirements-ci.txt
       - name: Validate workflows
         timeout-minutes: 5
         run: bash scripts/check-workflows.sh
@@ -131,10 +132,20 @@ jobs:
         timeout-minutes: 20
         # The scalafmt gate above walks __.sources, which never includes build.mill or the
         # package.mill files — the sources that define the build itself went unchecked.
-        # The binary version is read from .scalafmt.conf so the two cannot drift apart.
+        # Version and SHA-256 are verified before executing the downloaded native binary.
         run: |
+          set -euo pipefail
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' .scalafmt.conf)
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 -o "$RUNNER_TEMP/scalafmt-native" "https://github.com/scalameta/scalafmt/releases/download/v${v}/scalafmt-linux-glibc"
+          expected_version="3.11.5"
+          expected_sha="4a29c3651f64fbaf9adcca01c6ac2ba0e8281a3d20e08c12b152582139fae290"
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$v" != "$expected_version" ]; then
+            echo "::error::scalafmt version '$v' in .scalafmt.conf does not match pinned '$expected_version'" >&2
+            exit 1
+          fi
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --max-time 120 \
+            -o "$RUNNER_TEMP/scalafmt-native" \
+            "https://github.com/scalameta/scalafmt/releases/download/v${v}/scalafmt-linux-glibc"
+          printf '%s  %s\n' "$expected_sha" "$RUNNER_TEMP/scalafmt-native" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/scalafmt-native"
           mapfile -d '' -t packages < <(git ls-files -z '*package.mill')
           "$RUNNER_TEMP/scalafmt-native" --check build.mill "${packages[@]}"
@@ -172,9 +183,14 @@ jobs:
 
       - name: Compile the Scala CLI quickstart against this checkout
         timeout-minutes: 15
-        # Pin the tool as well as the example's Scala/JDK; do not compile against an older Central jar.
+        # Pin the tool version and SHA-256 as well as the example's Scala/JDK; do not compile against an older Central jar.
         run: |
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 -o "$RUNNER_TEMP/scala-cli.jar" https://repo.maven.apache.org/maven2/org/virtuslab/scala-cli/cliBootstrapped/1.17.1/cliBootstrapped-1.17.1.jar
+          set -euo pipefail
+          expected_sha="909ac42ee318c2888fefe8e287b2d93da68d84f49ab261499c2f692f334dd8a7"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 --max-time 120 \
+            -o "$RUNNER_TEMP/scala-cli.jar" \
+            https://repo.maven.apache.org/maven2/org/virtuslab/scala-cli/cliBootstrapped/1.17.1/cliBootstrapped-1.17.1.jar
+          printf '%s  %s\n' "$expected_sha" "$RUNNER_TEMP/scala-cli.jar" | sha256sum --check --strict
           python3 scripts/verify-scala-cli.py --scala-cli-jar "$RUNNER_TEMP/scala-cli.jar"
 
       - name: Share the build output with the jobs below
@@ -340,6 +356,7 @@ jobs:
           npm test
           # Remaining upstream advisories are tracked in website/DEPENDENCY_SECURITY.md.
           npm audit --audit-level=critical
+          node audit-check.mjs
           npm run build
 
   packaged-consumer:

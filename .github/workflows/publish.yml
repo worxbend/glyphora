@@ -45,6 +45,8 @@ jobs:
           fi
       - uses: ./.github/actions/mill
         timeout-minutes: 10
+        with:
+          dependency-cache: skip
 
       - name: Tag matches all seven publish versions
         timeout-minutes: 10
