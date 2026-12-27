@@ -1,0 +1,20 @@
+package build.zio
+
+import mill.*
+import mill.javalib.DepSyntax
+
+object `package` extends build.TuiPublishModule {
+
+  def artifactName = "tui-zio"
+
+  def moduleDescription = "ZIO 2 effect, fiber, and ZStream integration for glyphora terminal UIs."
+
+  def moduleDeps = Seq(build.terminal, build.runtime, build.dsl)
+
+  def mvnDeps = Seq(
+    mvn"dev.zio::zio:2.1.28",
+    mvn"dev.zio::zio-streams:2.1.28",
+  )
+
+  object test extends TuiPilotTests
+}

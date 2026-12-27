@@ -19,22 +19,23 @@ All publishable modules in this checkout share one synchronized version under `c
 
 ```scala
 // Mill
-def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.21.2")
+def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.22.0")
 ```
 
 ```scala
 // sbt
-libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.21.2"
+libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.22.0"
 ```
 
 Applications normally need only `tui-dsl`. Lower-tier artifacts are `tui-core`,
-`tui-terminal`, `tui-widgets`, `tui-runtime`, and `tui-macros`; `tui-test` carries the
-headless test harness and belongs in the test configuration only.
+`tui-terminal`, `tui-widgets`, `tui-runtime`, and `tui-macros`; `tui-zio` is an
+optional ZIO 2 integration module, and `tui-test` carries the headless test harness
+and belongs in the test configuration only.
 
-Version `0.21.2` is released from the `v0.21.2` tag. Its Publish workflow validates the
+Version `0.22.0` is prepared for release from the `v0.22.0` tag. Its Publish workflow validates the
 exact tag commit before uploading to Maven Central under `com.worxbend` (see
 [Release process](#release-process)); check that workflow before expecting a newly
-pushed tag to resolve. Central keeps earlier releases, so builds pinned to `0.21.1`
+pushed tag to resolve. Central keeps earlier releases, so builds pinned to `0.21.2`
 keep resolving.
 Downloads require no credentials, and Mill and sbt use Central by default. GitHub
 Packages also hosts the libraries; its resolver requires a classic PAT with
@@ -43,6 +44,13 @@ See [Getting started](./getting-started#1-add-glyphora) for both options.
 
 GitHub Packages releases through `v0.18.1` used `io.worxbend`. Update dependency
 coordinates to `com.worxbend` when moving to `0.18.3`; Scala imports use `io.worxbend.tui`.
+
+## Upgrading to 0.22.0
+
+0.22.0 adds the optional published module `com.worxbend::tui-zio` (`io.worxbend.tui.zio`)
+for ZIO 2 effects, scoped fibers, `ZStream`, and `SubscriptionRef` integration. No existing
+public APIs in the other seven modules are broken; applications that do not opt into `tui-zio`
+do not pull in ZIO dependencies. See [ZIO 2 integration](./zio) for usage.
 
 ## Upgrading to 0.21.2
 
@@ -1344,23 +1352,23 @@ Consumers moving to the new group must update their dependency coordinates.
 The **Publish GitHub Packages** workflow (`.github/workflows/publish-packages.yml`)
 runs on `v*` tag pushes and can also be started manually with a `version` input.
 For a manual run, select the ref to publish and supply the version declared by all
-seven modules at that ref; the workflow publishes that ref's validated commit.
+eight modules at that ref; the workflow publishes that ref's validated commit.
 It calls the complete read-only CI workflow, checks out only its validated SHA,
 and verifies every module version before exposing the built-in `GITHUB_TOKEN`.
 Only the publishing job receives `packages: write`; no additional repository secret
 or GPG signing key is needed for GitHub Packages.
 
 The publisher uploads `tui-core`, `tui-terminal`, `tui-widgets`, `tui-runtime`,
-`tui-macros`, `tui-dsl`, and `tui-test` with their POMs, JARs, sources and Scaladoc.
-After upload, it downloads all 28 files, checks their hashes against the validated
-build, and runs the isolated DSL/macro and test-support consumer using a fresh
+`tui-macros`, `tui-dsl`, `tui-zio`, and `tui-test` with their POMs, JARs, sources and Scaladoc.
+After upload, it downloads all 32 files, checks their hashes against the validated
+build, and runs the isolated DSL/macro, ZIO, and test-support consumers using a fresh
 Coursier cache and the remote resolver. Missing artifacts or incorrect transitive
 dependencies fail the release workflow.
 
 To publish the current main commit manually:
 
 ```sh
-gh workflow run publish-packages.yml --ref main -f version=0.21.2
+gh workflow run publish-packages.yml --ref main -f version=0.22.0
 ```
 
 Treat released versions as immutable. Increment the shared `publishVersion`
@@ -1375,7 +1383,7 @@ tests, formatting/lints, discipline checks, native images, the site build, and p
 consumer validation must all pass. Publication checks out the validated SHA and refuses
 to upload if it differs from the tag commit or if the tag version differs from `build.mill`.
 
-The packaged-consumer gate stages all seven artifacts in a temporary Maven repository,
+The packaged-consumer gate stages all eight artifacts in a temporary Maven repository,
 checks their coordinates and exact production dependency edges, rejects leaked test
 libraries, and builds/runs a consumer outside the source module graph. That consumer
 resolves `tui-dsl` in production and `tui-test` only in its test configuration, exercises
@@ -1383,7 +1391,7 @@ external derivation and DSL imports, and checks the resolved jars against the st
 artifacts. Run it locally with `python3 scripts/verify-packaged-consumer.py`; it does not
 publish remotely or modify the normal local Maven/Ivy repository.
 
-Only after these gates does Publish upload all seven libraries to Maven Central
+Only after these gates does Publish upload all eight libraries to Maven Central
 with the synchronized version and signed POM metadata. It then waits for the public
 repository, downloads all 28 release files without authentication, compares their
 hashes, and runs the isolated consumer with a fresh Coursier cache. An accepted

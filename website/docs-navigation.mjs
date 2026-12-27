@@ -37,6 +37,7 @@ export const docsNavigation = [
       'keybindings',
       'forms-and-validation',
       'async-and-timers',
+      'zio',
       'motion',
       'cookbook',
       'print-mode',

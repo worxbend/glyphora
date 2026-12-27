@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the deployed cross-module hrefs in Mill's packaged Scaladoc jars.
 
-Run after all seven published modules' docJar targets, with --out <Mill out>.
+Run after all eight published modules' docJar targets, with --out <Mill out>.
 Only local jars are read; no publication or network access is needed.
 """
 import argparse
@@ -13,11 +13,12 @@ from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 API_ROOT = "https://worxbend.github.io/glyphora/api/"
-MODULES = ("core", "terminal", "widgets", "runtime", "dsl", "macros", "test-support")
+MODULES = ("core", "terminal", "widgets", "runtime", "dsl", "macros", "zio", "test-support")
 REQUIRED_LINKS = (
     ("runtime", "Frame.html", "core/io/worxbend/tui/core/Effect.html"),
     ("dsl", "AccordionElement.html", "widgets/io/worxbend/tui/widgets/AccordionState.html#toggle-fffff3b3"),
     ("dsl", "AnimationClock$.html", "runtime/io/worxbend/tui/runtime/RenderThread$.html#capture-cf"),
+    ("zio", "ZioBridge.html", "runtime/io/worxbend/tui/runtime/RenderThread$$RenderLoop.html"),
     ("test-support", "Pilot.html", "terminal/io/worxbend/tui/terminal/HeadlessBackend.html"),
 )
 

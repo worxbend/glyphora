@@ -21,7 +21,7 @@ const fromRoot = relative(root, outputDir);
 const fromTmp = relative(tmpRoot, outputDir);
 const protectedTopDirs = new Set([
   '.git', '.github', 'core', 'terminal', 'widgets', 'runtime', 'dsl',
-  'macros', 'test-support', 'examples', 'scripts', 'tools', 'website', 'docs',
+  'macros', 'zio', 'test-support', 'examples', 'scripts', 'tools', 'website', 'docs',
 ]);
 const insideRoot = fromRoot !== '' && !fromRoot.startsWith('..') && fromRoot !== '.';
 const insideTmp = fromTmp !== '' && !fromTmp.startsWith('..') && fromTmp !== '.';

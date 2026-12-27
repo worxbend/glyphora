@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage seven Maven artifacts and exercise an isolated local or remote consumer."""
+"""Stage eight Maven artifacts and exercise an isolated local or remote consumer."""
 
 import argparse
 import base64
@@ -18,7 +18,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("core", "terminal", "widgets", "runtime", "macros", "dsl", "test-support")
+MODULES = ("core", "terminal", "widgets", "runtime", "macros", "dsl", "zio", "test-support")
 ARTIFACT_EDGES = {
     "tui-core_3": set(),
     "tui-terminal_3": {"tui-core_3"},
@@ -26,6 +26,7 @@ ARTIFACT_EDGES = {
     "tui-runtime_3": {"tui-core_3", "tui-terminal_3"},
     "tui-macros_3": set(),
     "tui-dsl_3": {"tui-core_3", "tui-terminal_3", "tui-widgets_3", "tui-runtime_3", "tui-macros_3"},
+    "tui-zio_3": {"tui-terminal_3", "tui-runtime_3", "tui-dsl_3"},
     "tui-test_3": {"tui-core_3", "tui-terminal_3", "tui-runtime_3"},
 }
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
@@ -55,7 +56,7 @@ def authenticated_opener(url: str) -> urllib.request.OpenerDirector:
 
 
 def verify_remote_artifacts(repository: Path, url: str, version: str) -> None:
-    """Download all 28 release files and compare them with the validated build."""
+    """Download all 32 release files and compare them with the validated build."""
     headers = {}
     attempts = 6
     if url.rstrip("/") == "https://repo.maven.apache.org/maven2":
@@ -175,7 +176,7 @@ def main() -> None:
         for module in MODULES:
             mill(ROOT, [f"{module}.publishM2Local", "--m-2-repo-path", str(repository)], env)
         validate_poms(repository, version)
-        print("All seven packaged POM dependency graphs verified", flush=True)
+        print("All eight packaged POM dependency graphs verified", flush=True)
         if args.repository:
             verify_remote_artifacts(repository, args.repository, version)
         resolver = args.repository or repository.as_uri()
@@ -192,13 +193,15 @@ def main() -> None:
         if coursier_credentials is not None:
             # Resolve/download remote artifacts into COURSIER_CACHE before running consumer/test JVMs without credentials.
             resolve_env = {**consumer_env, "COURSIER_CREDENTIALS": coursier_credentials}
-            mill(consumer, ["consumer.compile", "+", "consumer.test.compile"], resolve_env)
-        mill(consumer, ["consumer.run", "+", "consumer.test"], consumer_env)
+            mill(consumer, ["consumer.compile", "+", "consumer.test.compile", "+", "zioConsumer.compile"], resolve_env)
+        mill(consumer, ["consumer.run", "+", "consumer.test", "+", "zioConsumer.run"], consumer_env)
         production = json.loads(mill(consumer, ["show", "consumer.runClasspath"], consumer_env))
         tests = json.loads(mill(consumer, ["show", "consumer.test.runClasspath"], consumer_env))
-        verify_classpath(production, repository, version, set(ARTIFACT_EDGES) - {"tui-test_3"})
-        verify_classpath(tests, repository, version, set(ARTIFACT_EDGES))
-        print("Packaged DSL/macro consumer and test-only Pilot consumer passed on the pinned JDK", flush=True)
+        zio_production = json.loads(mill(consumer, ["show", "zioConsumer.runClasspath"], consumer_env))
+        verify_classpath(production, repository, version, set(ARTIFACT_EDGES) - {"tui-zio_3", "tui-test_3"})
+        verify_classpath(tests, repository, version, set(ARTIFACT_EDGES) - {"tui-zio_3"})
+        verify_classpath(zio_production, repository, version, set(ARTIFACT_EDGES) - {"tui-test_3"})
+        print("Packaged DSL/macro consumer, ZIO consumer, and test-only Pilot consumer passed on the pinned JDK", flush=True)
 
 
 if __name__ == "__main__":

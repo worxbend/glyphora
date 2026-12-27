@@ -81,6 +81,21 @@ class NormalizeApiLinksTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "got 2"):
             API.parameter_anchors(name, html + html)
 
+    def test_inherited_unpublished_tuiapp_refs_become_unresolved_spans(self):
+        href = API.API_ROOT + "dsl/io/worxbend/tui/dsl/TuiApp.html#quit-94c"
+        run_state = API.API_ROOT + "dsl/io/worxbend/tui/dsl/RunState.html"
+        html = f'<a href="{href}">quit</a> and <a href="{run_state}">RunState</a>'
+        repaired, changes = API.inherited_unpublished_links(html, {"dsl": {"io/worxbend/tui/dsl/TuiApp.html": API.Page("")}})
+        self.assertEqual(len(changes), 2)
+        self.assertEqual(repaired, '<span data-unresolved-link="">quit</span> and <span data-unresolved-link="">RunState</span>')
+        # If the dependency later publishes the anchor, leave the link alone.
+        published = API.Page('<div id="quit-94c"></div>')
+        kept, kept_changes = API.inherited_unpublished_links(
+            html, {"dsl": {"io/worxbend/tui/dsl/TuiApp.html": published}}
+        )
+        self.assertEqual(len(kept_changes), 1)
+        self.assertIn(f'<a href="{href}">quit</a>', kept)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,29 @@ PARAMETERS = (
 )
 
 
+# Scala 3.9.0 turns `[[protected]]`/`[[private]]` and parameter refs inside an inherited
+# `TuiApp` Scaladoc comment into external links pointing at `dsl`, even though `dsl`
+# renders them as `<span data-unresolved-link="">` because they have no public HTML anchor.
+INHERITED_UNPUBLISHED = {
+    ("dsl", "io/worxbend/tui/dsl/RunState.html", ""),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "args-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "backend-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "colorScheme-ffffff3e"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "copyToClipboard-571"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "createBackend-fffffba9"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "focusTo-fffffd1b"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "focused-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "key-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "nanoTime-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "printAbove-fffff9b7"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "printTarget-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "quit-94c"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "size-0"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "suspend-9dc"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "terminalSize-fffff06b"),
+}
+
+
 class Page(HTMLParser):
     def __init__(self, html):
         super().__init__(convert_charrefs=True)
@@ -71,6 +94,29 @@ class Page(HTMLParser):
             if self.stack[i][0] == tag:
                 del self.stack[i:]
                 break
+
+
+def inherited_unpublished_links(html, targets):
+    replacements = []
+    repairs = []
+    for href, offset, tag in Page(html).links:
+        url = urlsplit(href)
+        dependency, _, path = unquote(url.path.removeprefix("/glyphora/api/")).partition("/")
+        fragment = unquote(url.fragment)
+        if (dependency, path, fragment) not in INHERITED_UNPUBLISHED:
+            continue
+        original = targets.get(dependency, {}).get(path)
+        if original is not None and (not fragment or fragment in original.ids):
+            continue  # Leave real anchors untouched if a dependency starts publishing them.
+        close_idx = html.find("</a>", offset + len(tag))
+        if close_idx < 0:
+            raise ValueError(f"Unclosed anchor tag for inherited unpublished ref: {href}")
+        inner = html[offset + len(tag):close_idx]
+        before = html[offset:close_idx + len("</a>")]
+        after = f'<span data-unresolved-link="">{inner}</span>'
+        replacements.append((offset, before, after))
+        repairs.append({"from": href, "to": "unresolved-span"})
+    return edits(html, replacements), repairs
 
 
 def edits(html, replacements):
@@ -136,8 +182,10 @@ def normalize(source, output, dependencies):
             if info.filename.endswith(".html"):
                 html, added = parameter_anchors(info.filename, data.decode("utf-8"))
                 html, links = enum_links(html, targets)
+                html, unpublished = inherited_unpublished_links(html, targets)
                 repairs.extend(added)
                 repairs.extend({"page": info.filename, **link} for link in links)
+                repairs.extend({"page": info.filename, **link} for link in unpublished)
                 data = html.encode("utf-8")
             result.writestr(info, data)
     return repairs

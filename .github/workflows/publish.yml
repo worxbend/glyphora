@@ -48,7 +48,7 @@ jobs:
         with:
           dependency-cache: skip
 
-      - name: Tag matches all seven publish versions
+      - name: Tag matches all eight publish versions
         timeout-minutes: 10
         run: python3 scripts/validate-release-version.py
 
@@ -84,7 +84,7 @@ jobs:
           MILL_PGP_PASSPHRASE: ${{ secrets.MILL_PGP_PASSPHRASE }}
         run: >-
           ./mill mill.scalalib.SonatypeCentralPublishModule/
-          --publishArtifacts '{core,terminal,widgets,runtime,macros,dsl,test-support}.publishArtifacts'
+          --publishArtifacts '{core,terminal,widgets,runtime,macros,dsl,zio,test-support}.publishArtifacts'
 
       - name: Verify public Central artifacts and isolated consumer
         timeout-minutes: 30

@@ -19,6 +19,7 @@ on:
       - "widgets/**"
       - "runtime/**"
       - "dsl/**"
+      - "zio/**"
       - "macros/**"
       - "test-support/**"
       - ".github/actions/**"
@@ -87,7 +88,7 @@ jobs:
         timeout-minutes: 30
         run: |
           set -euo pipefail
-          for m in core terminal widgets runtime dsl macros test-support; do
+          for m in core terminal widgets runtime dsl macros zio test-support; do
             jar=$(./mill show "${m}.docJar" | python3 -c 'import json,sys; ref=json.load(sys.stdin); print(ref.split(":", 3)[3] if ref.startswith(("ref:", "qref:")) else ref)')
             dest="website/build/api/${m}"
             mkdir -p "$dest"

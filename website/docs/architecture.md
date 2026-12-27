@@ -38,6 +38,7 @@ example, `tui-widgets` with a backend of your own, skipping the DSL entirely).
 | `tui-runtime` | `Signal`/`Computed`, render thread, runner loop, tick clocks (`Stopwatch`/`Timer`) | [tui-runtime](pathname:///api/runtime/) |
 | `tui-dsl` | `TuiApp`, `Element` tree, focus/mouse routing, chrome presets, screens/toasts/palette | [tui-dsl](pathname:///api/dsl/) |
 | `tui-macros` | `deriveForm`/`FormFieldType` — compile-time only, keeps native-image reflect-config-free | [tui-macros](pathname:///api/macros/) |
+| `tui-zio` | optional ZIO 2 integration (`ZioTuiApp`, `ZioTui`, `ZioBridge`, `ZStream` & `SubscriptionRef` adapters, hooks) | [tui-zio](pathname:///api/zio/) |
 | `tui-test` | `Pilot` driver, buffer assertions, golden frames — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
 
 ## tui-core

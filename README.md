@@ -89,17 +89,17 @@
 
 ## 🚀 Your first app
 
-The seven libraries are available from Maven Central under `com.worxbend`.
+The eight libraries are available from Maven Central under `com.worxbend`.
 Mill and sbt use Central by default, so consuming them needs no token or extra resolver.
 
 ```scala
 // build.mill
-def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.21.2")
+def mvnDeps = Seq(mvn"com.worxbend::tui-dsl:0.22.0")
 ```
 
 ```scala
 // build.sbt
-libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.21.2"
+libraryDependencies += "com.worxbend" %% "tui-dsl" % "0.22.0"
 ```
 
 No build tool at all? [`examples/scala-cli/hello.scala`](examples/scala-cli/hello.scala) is a
@@ -171,6 +171,7 @@ Three ideas carry through the entire toolkit:
 | ⚡ [`tui-runtime`](runtime/README.md) | signals, render thread, loop, async work, timers |
 | 🎨 [`tui-dsl`](dsl/README.md) | element tree, `TuiApp`, focus/mouse routing, themes, shell, screens, toasts, palette |
 | 🪄 [`tui-macros`](macros/README.md) | reflection-free form and action derivation at compile time |
+| 🧬 `tui-zio` | optional ZIO 2 effect, fiber, `ZStream`, and `SubscriptionRef` integration (`ZioTuiApp`, `ZioTui`, hooks) |
 | 🧪 [`tui-test`](test-support/README.md) | `Pilot` app driver, buffer assertions, golden-frame snapshots — a test-only dependency |
 
 Use the complete `tui-dsl` stack for applications, or stop at a lower layer for a custom
@@ -271,7 +272,7 @@ text. Buffer helpers skip wide-character continuation cells, so assertions match
 
 > [!TIP]
 > `Pilot`, `BufferAssertions` and `GoldenFrames` ship as `com.worxbend::tui-test`, so add it as a
-> test-only dependency (`mvn"com.worxbend::tui-test:0.21.2"`) rather than copying the harness.
+> test-only dependency (`mvn"com.worxbend::tui-test:0.22.0"`) rather than copying the harness.
 
 🧪 **[Testing guide →](website/docs/testing.md)**
 
@@ -301,7 +302,7 @@ cd glyphora
 
 ./mill __.compile        # build everything
 ./mill core.test         # test each module separately (see CONTRIBUTING.md)
-./mill __.publishLocal   # install 0.21.2 into your local Ivy cache
+./mill __.publishLocal   # install 0.22.0 into your local Ivy cache
 ```
 
 Day-to-day development:

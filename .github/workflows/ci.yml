@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
 
       # Both greps below scan the examples as well as the library. `*/src/main/scala` expands
-      # only to the seven top-level module directories — it never reaches
+      # only to the eight top-level module directories — it never reaches
       # `examples/<name>/src/main/scala`, so for as long as that was the whole scope the
       # examples were exempt from the two rules the whole project is built around. They are
       # the code newcomers copy from, so they are the last place an exemption belongs.
@@ -182,6 +182,7 @@ jobs:
           + runtime.compile
           + macros.compile
           + dsl.compile
+          + zio.compile
           + test-support.compile
           + __.test.compile
 
@@ -265,6 +266,9 @@ jobs:
       - name: Test dsl
         timeout-minutes: 10
         run: ./mill dsl.test
+      - name: Test zio
+        timeout-minutes: 10
+        run: ./mill zio.test
       - name: Test test-support
         timeout-minutes: 10
         run: ./mill test-support.test

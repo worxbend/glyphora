@@ -1,8 +1,19 @@
 # Changelog
 
-All seven `com.worxbend::tui-*` artifacts share one version. Before 1.0, a minor release may break
+All eight `com.worxbend::tui-*` artifacts share one version. Before 1.0, a minor release may break
 source compatibility; every break is listed under **Breaking** with a pointer to its migration
 note in [Versioning & releases](website/docs/versioning.md).
+
+## 0.22.0
+
+### Added
+
+- New optional published module `com.worxbend::tui-zio` (`io.worxbend.tui.zio`) providing first-class ZIO 2 integration:
+  - `ZioBridge[+R]` with render-thread marshalling (`onRenderThread`), scoped background fibers (`forkScoped`), key-based cancellation (`forkLatest`), and non-blocking `close()`.
+  - `ZioSignals`: `getZio`, `setZio`, and `updateZio` extensions on `Signal[A]`, plus `pipeStreamToSignal` and `syncSubscriptionRef`.
+  - `ZioHooks`: `useZioEffect`, `useZioTask` (interrupting stale fibers on `deps` change and unmount), and `useZStream`.
+  - `ZioTuiApp[R]` / `SimpleZioTuiApp` with managed `ZLayer` lifecycle, `onStartZio` / `onStopZio`, `onUnhandledCause`, and `forkZio` / `forkLatestZio` / `bindingZio` / `buttonZio` helpers.
+  - `ZioTui.run` and `ZioTui.runWith` running a `TuiApp` on the blocking pool with clean fiber-interruption teardown.
 
 ## 0.21.2
 

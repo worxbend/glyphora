@@ -1,0 +1,117 @@
+---
+title: ZIO 2 integration
+description: Use ZIO layers, scoped fibers, ZStream, and SubscriptionRef safely with glyphora's render thread.
+---
+
+# ZIO 2 integration
+
+The optional `com.worxbend::tui-zio` module bridges ZIO 2 effects, scoped fibers,
+`ZStream`, and `SubscriptionRef` onto glyphora's single-render-thread model. Applications
+that do not depend on `tui-zio` do not pull in ZIO.
+
+## Installation
+
+```scala
+// build.mill
+def mvnDeps = Seq(mvn"com.worxbend::tui-zio:0.22.0")
+```
+
+```scala
+// build.sbt
+libraryDependencies += "com.worxbend" %% "tui-zio" % "0.22.0"
+```
+
+`tui-zio` depends on `tui-terminal`, `tui-runtime`, and `tui-dsl` transitively, so a single
+dependency covers both the DSL and the ZIO bridge.
+
+## `ZioTuiApp` and `SimpleZioTuiApp`
+
+Extend `ZioTuiApp[R]` when your app uses a ZIO environment `R` supplied by a `ZLayer`, or
+`SimpleZioTuiApp` when `R` is `Any`:
+
+```scala
+import io.worxbend.tui.dsl.*
+import io.worxbend.tui.zio.*
+import zio.{Scope, ZIO}
+import zio.stream.ZStream
+
+final class CounterApp extends SimpleZioTuiApp:
+  private val count = Signal(0)
+
+  override def onStartZio: ZIO[Scope, Throwable, Unit] =
+    count.setZio(1)
+
+  override def bindings: KeyBindings = KeyBindings(
+    bindingZio("+", "increment")(count.updateZio(_ + 1)),
+    binding("q", "quit")(quit()),
+  )
+
+  def view(using ReactiveScope, Theme): Element =
+    val tick = useZStream(0L, "ticks")(ZStream.iterate(0L)(_ + 1))
+    column(
+      text(s"count: ${count.get}"),
+      text(s"tick: $tick"),
+      buttonZio("bump")(count.updateZio(_ + 10)),
+    )
+
+object Counter extends CounterApp
+```
+
+### Lifecycle
+
+- `onStart()` captures the current `RenderThread.RenderLoop`, builds `layer` inside a
+  runner-lifetime `Scope`, installs `zioBridge`, and forks `onStartZio`. If `layer` fails,
+  the cause is reported via `onUnhandledCause` and the app exits cleanly before the first
+  frame is drawn.
+- `onUnhandledCause(cause)` runs on the render thread for failures and defects escaping
+  forked effects. Pure interrupts are ignored. The default displays an error toast.
+- `onStop()` runs `onStopZio` (bounded by `stopTimeout`, 5 seconds by default) while the
+  layer environment is still live, then interrupts all active fibers and closes the runner
+  scope asynchronously without blocking the render thread.
+
+If you override `onStart` or `onStop` directly, call `super.onStart()` / `super.onStop()`.
+
+## `ZioBridge[+R]`
+
+`ZioBridge[+R]` is covariant in `R` because it supplies the captured `ZEnvironment[R]`, so a
+`ZioBridge[MyService]` satisfies `(using ZioBridge[Any])` automatically for signal helpers
+and `SubscriptionRef` synchronization:
+
+- `onRenderThread(thunk)` runs inline when already on the owning render loop, or queues
+  onto it. If the loop has already retired, the fiber is interrupted instead of hanging.
+- `forkScoped(effect)` attaches a child `Scope.Closeable` to the runner scope. Calling
+  `cancel()` interrupts the fiber and closes the child scope asynchronously.
+- `forkLatest(key)(effect)` cancels any prior fiber running under `key` before starting the
+  new one.
+- `close()` is idempotent and non-blocking.
+
+## Signals and streams
+
+Import `io.worxbend.tui.zio.*` for render-thread-safe adapters:
+
+- `signal.getZio`, `signal.setZio(value)`, `signal.updateZio(f)`
+- `pipeStreamToSignal(stream, target)`
+- `syncSubscriptionRef(ref, target)` — pushes the current value immediately and forks a
+  scoped fiber forwarding `ref.changes` until the enclosing `Scope` closes.
+
+## View-scoped hooks
+
+Built on glyphora's `useEffect`, `useState`, and `useSignal`, following the same hook
+ordering rules:
+
+- `useZioEffect(deps*)(effect)` — starts a scoped fiber after paint and cancels it when
+  `deps` change or the call site disappears.
+- `useZioTask(deps*)(effect)` — returns `Loadable[A]` (`Loading`, `Ready`, `Failed`).
+  Changing `deps` resets immediately to `Loading` and interrupts the superseded fiber;
+  unmounting interrupts the active fiber and discards late results.
+- `useZStream(initial, deps*)(stream)` — updates a call-site `Signal` from `stream` and
+  returns its current tracked value.
+
+## Running as a ZIO effect
+
+`ZioTui.run(app)` and `ZioTui.runWith(app, backend)` execute a `TuiApp` on ZIO's blocking
+pool and return `ZIO[Any, RunnerError, Unit]`. Interrupting the fiber calls
+`RenderLoop.requestStop()`, waking the backend so the event loop exits cleanly and runs
+normal teardown.
+
+See [Async work & timers](./async-and-timers) for the lower-level `Async` API.

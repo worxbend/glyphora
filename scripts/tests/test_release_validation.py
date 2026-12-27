@@ -192,7 +192,7 @@ class RemoteArtifactsTests(unittest.TestCase):
     def test_every_artifact_is_downloaded_and_compared(self):
         with patch.object(self.module.urllib.request, "urlopen", side_effect=self.download) as download:
             self.check()
-        self.assertEqual(download.call_count, 28)
+        self.assertEqual(download.call_count, 32)
 
     def test_corrupt_remote_file_fails(self):
         with patch.object(self.module.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong release")):
@@ -214,7 +214,7 @@ class RemoteArtifactsTests(unittest.TestCase):
 
         with patch.object(self.module.urllib.request, "urlopen", side_effect=download) as fetch:
             self.check("https://repo.maven.apache.org/maven2")
-        self.assertEqual(fetch.call_count, 28)
+        self.assertEqual(fetch.call_count, 32)
 
     def test_central_does_not_require_github_credentials(self):
         with patch.dict(os.environ, {}, clear=True):
@@ -234,7 +234,7 @@ class RemoteArtifactsTests(unittest.TestCase):
         with patch.object(self.module.urllib.request, "urlopen", side_effect=download) as fetch, \
                 patch.object(self.module.time, "sleep") as sleep:
             self.check("https://repo.maven.apache.org/maven2")
-        self.assertEqual(fetch.call_count, 35)
+        self.assertEqual(fetch.call_count, 39)
         self.assertEqual(sleep.call_count, 7)
 
     def test_authentication_failure_is_not_retried(self):
@@ -256,7 +256,7 @@ class RemoteArtifactsTests(unittest.TestCase):
         with patch.object(self.module.urllib.request, "urlopen", side_effect=download) as fetch, \
                 patch.object(self.module.time, "sleep") as sleep:
             self.check()
-        self.assertEqual(fetch.call_count, 29)
+        self.assertEqual(fetch.call_count, 33)
         sleep.assert_called_once_with(5)
 
 

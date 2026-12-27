@@ -194,7 +194,7 @@ class ReleaseVersionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.tool.validate_versions("v0.18.0", {**self.versions, "core": 18})
 
-    def test_main_queries_all_seven_versions_without_golden_updates(self):
+    def test_main_queries_all_eight_versions_without_golden_updates(self):
         with patch.dict(os.environ, {"GITHUB_REF_NAME": "v0.18.0", "GLYPHORA_GOLDEN_UPDATE": "never"}), \
                 patch.object(self.tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '"0.18.0"')) as run:
             self.tool.main()
@@ -207,7 +207,7 @@ class ReleaseVersionTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_REF_NAME": "main", "GLYPHORA_RELEASE_TAG": "v0.18.0"}), \
                 patch.object(self.tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '"0.18.0"')) as run:
             self.tool.main()
-        self.assertEqual(run.call_count, 7)
+        self.assertEqual(run.call_count, 8)
 
     def test_manual_release_still_rejects_module_version_mismatch(self):
         with patch.dict(os.environ, {"GITHUB_REF_NAME": "main", "GLYPHORA_RELEASE_TAG": "v0.18.0"}), \

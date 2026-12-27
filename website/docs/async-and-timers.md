@@ -9,7 +9,9 @@ Terminal apps still fetch data, read files, poll services, and animate. glyphora
 keeps those operations predictable with one rule: **do slow work off-thread; mutate
 UI signals on the render thread**.
 
-The `Async` helpers enforce that handoff for you.
+The `Async` helpers enforce that handoff for you. If your application already uses
+ZIO 2, the optional `tui-zio` module wraps the same render-thread contract with `ZLayer`,
+scoped fibers, `ZStream`, and `SubscriptionRef` — see [ZIO 2 integration](./zio).
 
 ## Model loading explicitly
 
