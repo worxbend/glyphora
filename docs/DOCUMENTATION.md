@@ -23,7 +23,7 @@ Do not edit generated pages in the GitHub Wiki. Edit `website/docs`, update
 
 ```bash
 cd website
-npm ci
+npm ci --ignore-scripts
 npm run start
 ```
 

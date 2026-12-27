@@ -442,14 +442,29 @@ class GitAskpassTests(unittest.TestCase):
     def test_website_audit_gate_blocks_unallowlisted_high_and_critical(self):
         script = (
             "import {evaluateAudit} from './website/audit-check.mjs';\n"
-            "const ok = evaluateAudit({vulnerabilities: {braces: {via: [{severity: 'high', name: 'braces', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}});\n"
-            "const badHigh = evaluateAudit({vulnerabilities: {foo: {via: [{severity: 'high', name: 'foo', url: 'https://github.com/advisories/GHSA-xxxx-yyyy-zzzz'}]}}});\n"
-            "const badCrit = evaluateAudit({vulnerabilities: {bar: {via: [{severity: 'critical', name: 'bar', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}});\n"
-            "console.log(JSON.stringify({ok: ok.length, badHigh: badHigh.length, badCrit: badCrit.length}));\n"
+            "const now = new Date('2026-12-28T00:00:00Z');\n"
+            "const expired = new Date('2028-01-01T00:00:00Z');\n"
+            "const mk = (vulns, meta = {critical: 0, high: 1}) => ({auditReportVersion: 2, metadata: {vulnerabilities: meta}, vulnerabilities: vulns});\n"
+            "const ok = evaluateAudit(mk({braces: {via: [{severity: 'high', name: 'braces', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}), now);\n"
+            "const badHigh = evaluateAudit(mk({foo: {via: [{severity: 'high', name: 'foo', url: 'https://github.com/advisories/GHSA-xxxx-yyyy-zzzz'}]}}), now);\n"
+            "const badPkg = evaluateAudit(mk({foo: {via: [{severity: 'high', name: 'foo', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}), now);\n"
+            "const badExpired = evaluateAudit(mk({braces: {via: [{severity: 'high', name: 'braces', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}), expired);\n"
+            "const badCrit = evaluateAudit(mk({bar: {via: [{severity: 'critical', name: 'bar', url: 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm'}]}}, {critical: 1, high: 0}), now);\n"
+            "let errFailed = false;\n"
+            "try { evaluateAudit({error: {code: 'ENOTFOUND', summary: 'offline'}}, now); } catch { errFailed = true; }\n"
+            "console.log(JSON.stringify({ok: ok.length, badHigh: badHigh.length, badPkg: badPkg.length, badExpired: badExpired.length, badCrit: badCrit.length, errFailed}));\n"
         )
         result = subprocess.run(["node", "--input-type=module", "-e", script],
                                 cwd=ROOT, text=True, capture_output=True, check=True, timeout=10)
-        self.assertEqual(json.loads(result.stdout), {"ok": 0, "badHigh": 1, "badCrit": 1})
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"ok": 0, "badHigh": 1, "badPkg": 1, "badExpired": 1, "badCrit": 1, "errFailed": True},
+        )
+
+    def test_issue_templates_use_transferred_repository(self):
+        for template in sorted((ROOT / ".github/ISSUE_TEMPLATE").glob("*.yml")):
+            with self.subTest(template=template.name):
+                self.assertNotIn("oleksandr-balyshyn", template.read_text())
 
     def test_export_wiki_refuses_protected_output_directories(self):
         for target in (".", "/", "..", ".git", "core", "website/docs"):

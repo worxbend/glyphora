@@ -32,7 +32,7 @@ python -m pip install -r scripts/requirements-ci.txt
 PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s scripts/tests -v
 bash scripts/check-workflows.sh
 python scripts/verify-packaged-consumer.py
-(cd website && npm ci && npm run build)
+(cd website && npm ci --ignore-scripts && npm run build)
 node scripts/export-wiki.mjs --output build/wiki
 ```
 

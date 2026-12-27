@@ -168,7 +168,7 @@ GitHub Wiki.
 
 ```bash
 cd website
-npm ci
+npm ci --ignore-scripts
 npm run build
 
 cd ..

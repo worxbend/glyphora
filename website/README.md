@@ -5,10 +5,10 @@ This website is built using [Docusaurus](https://docusaurus.io/), a modern stati
 ## Installation
 
 ```bash
-npm install
+npm ci --ignore-scripts
 ```
 
-**Note**: feel free to use the package manager of your choice.
+Lifecycle scripts are disabled by default via `website/.npmrc` (`ignore-scripts=true`); see `DEPENDENCY_SECURITY.md`.
 
 ## Local Development
 

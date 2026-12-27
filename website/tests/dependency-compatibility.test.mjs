@@ -268,3 +268,68 @@ test('patched Tinypool supports the Docusaurus worker lifecycle', {timeout: 1000
     await rm(directory, {recursive: true, force: true});
   }
 });
+
+test('audit-check.mjs fails closed on audit errors, malformed reports, wrong packages, and expired deferrals', async () => {
+  const {evaluateAudit} = await import(new URL('../audit-check.mjs', import.meta.url));
+  const withinWindow = new Date('2026-12-28T00:00:00Z');
+  const afterExpiry = new Date('2028-01-01T00:00:00Z');
+
+  assert.throws(() => evaluateAudit(null, withinWindow), /Malformed npm audit report/);
+  assert.throws(() => evaluateAudit({}, withinWindow), /Unsupported npm auditReportVersion/);
+  assert.throws(
+    () => evaluateAudit({error: {code: 'ENOTFOUND', summary: 'registry unreachable'}}, withinWindow),
+    /npm audit returned an error \(ENOTFOUND\)/,
+  );
+
+  const allowlisted = {
+    auditReportVersion: 2,
+    metadata: {vulnerabilities: {critical: 0, high: 1}},
+    vulnerabilities: {
+      domutils: {
+        via: [{severity: 'high', name: 'domutils', url: 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf'}],
+      },
+    },
+  };
+  assert.deepEqual(evaluateAudit(allowlisted, withinWindow), []);
+  assert.equal(evaluateAudit(allowlisted, afterExpiry).length, 1);
+
+  const wrongPackage = {
+    auditReportVersion: 2,
+    metadata: {vulnerabilities: {critical: 0, high: 1}},
+    vulnerabilities: {
+      other: {
+        via: [{severity: 'high', name: 'other-pkg', url: 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf'}],
+      },
+    },
+  };
+  assert.equal(evaluateAudit(wrongPackage, withinWindow).length, 1);
+
+  const nonGhsaUrl = {
+    auditReportVersion: 2,
+    metadata: {vulnerabilities: {critical: 0, high: 1}},
+    vulnerabilities: {
+      domutils: {
+        via: [{severity: 'high', name: 'domutils', url: 'https://evil.example/?id=GHSA-42h4-gpjh-8xhf'}],
+      },
+    },
+  };
+  assert.equal(evaluateAudit(nonGhsaUrl, withinWindow).length, 1);
+
+  const critical = {
+    auditReportVersion: 2,
+    metadata: {vulnerabilities: {critical: 1, high: 0}},
+    vulnerabilities: {
+      domutils: {
+        via: [{severity: 'critical', name: 'domutils', url: 'https://github.com/advisories/GHSA-42h4-gpjh-8xhf'}],
+      },
+    },
+  };
+  assert.equal(evaluateAudit(critical, withinWindow).length, 1);
+
+  const unattributedHigh = {
+    auditReportVersion: 2,
+    metadata: {vulnerabilities: {critical: 0, high: 1}},
+    vulnerabilities: {},
+  };
+  assert.equal(evaluateAudit(unattributedHigh, withinWindow).length, 1);
+});

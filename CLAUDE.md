@@ -36,7 +36,7 @@ glyphora is a Scala 3 terminal-UI toolkit published as seven `com.worxbend::tui-
 Docs (canonical Markdown lives in `website/docs/`, published to both GitHub Pages and the Wiki):
 
 ```bash
-(cd website && npm ci && npm run build)
+(cd website && npm ci --ignore-scripts && npm run build)
 node scripts/export-wiki.mjs --output build/wiki
 ```
 

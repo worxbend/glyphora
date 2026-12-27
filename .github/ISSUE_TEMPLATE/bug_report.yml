@@ -10,7 +10,7 @@ body:
         below are the ones that actually shorten the round trip.
 
         Before filing, it is worth a glance at
-        [Troubleshooting](https://oleksandr-balyshyn.github.io/glyphora/troubleshooting):
+        [Troubleshooting](https://worxbend.github.io/glyphora/troubleshooting):
         "the view does not update", "input edits then resets", and "the terminal is broken
         after a crash" each have a documented cause.
 
