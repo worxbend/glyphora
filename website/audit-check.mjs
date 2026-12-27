@@ -10,8 +10,13 @@ import {pathToFileURL} from 'node:url';
 
 // Upstream-blocked advisories documented in website/DEPENDENCY_SECURITY.md:
 // - GHSA-vfj7-8cjw-p6xm: braces <= 3.0.3 (no upstream patched release published).
+// - GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr: domutils <= 4.0.2 (no 2.x/3.x backport;
+//   domutils 4.x removes isTag/domhandler re-exports required by css-select 4.x/5.x
+//   under renderkid and cheerio).
 export const ALLOWED_HIGH_ADVISORIES = new Set([
   'GHSA-vfj7-8cjw-p6xm',
+  'GHSA-42h4-gpjh-8xhf',
+  'GHSA-67qx-9g9r-35qr',
 ]);
 
 export function evaluateAudit(report) {

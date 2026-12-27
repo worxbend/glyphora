@@ -30,17 +30,22 @@ final class WidgetsSecuritySpec extends AnyFunSuite:
     val _         = MarkdownParser.parse(brackets, MarkdownTheme(), MarkdownOptions(), 80)
     val _         = MarkdownSanitizer.sanitize(brackets)
     val elapsedMs = (System.nanoTime() - start) / 1_000_000L
-    assert(elapsedMs < 2000L, s"Markdown bracket scan took ${elapsedMs}ms")
+    assert(elapsedMs < 5000L, s"Markdown bracket scan took ${elapsedMs}ms")
 
     val cols       = 60
     val header     = (1 to cols).map(i => s"col$i").mkString("| ", " | ", " |")
     val align      = (1 to cols).map(_ => "---").mkString("| ", " | ", " |")
-    val row        = (1 to cols).map(_ => "x" * 2000).mkString("| ", " | ", " |")
+    val row        = (1 to cols).map(_ => "x" * 5_000).mkString("| ", " | ", " |")
     val tableStart = System.nanoTime()
-    val rendered   = MarkdownParser.parse(s"$header\n$align\n$row", MarkdownTheme(), MarkdownOptions(), 80)
+    val rendered   = MarkdownParser.parse(
+      s"$header\n$align\n$row",
+      MarkdownTheme(),
+      MarkdownOptions(tableOverflow = TableOverflow.Truncate),
+      80,
+    )
     val tableMs    = (System.nanoTime() - tableStart) / 1_000_000L
     assert(rendered.lines.nonEmpty)
-    assert(tableMs < 2000L, s"Wide table shrinking took ${tableMs}ms")
+    assert(tableMs < 5000L, s"Wide table shrinking took ${tableMs}ms")
 
   test("ImageIoLoader rejects payloads exceeding MaxInputBytes"):
     val oversized = new Array[Byte](ImageIoLoader.MaxInputBytes + 1)

@@ -135,3 +135,48 @@ for other AST shapes/stack contexts.
 version, broad lockfile refresh, new runtime dependency, or framework migration
 was used. Re-run full install/tree/test/build and hydrated math checks when either
 the scoped override or its parents change.
+
+## Compatible repairs verified on 2026-12-28
+
+Docusaurus remains synchronized at 3.10.2, Mermaid at 11.16.1, KaTeX at 0.18.2,
+and the Node floor at 24. Targeted lockfile refreshes and consumer-scoped overrides
+remediate all newly disclosed critical and high-severity advisories without a
+framework migration or `npm audit fix --force`:
+
+- **In-range lockfile updates** (`npm audit fix --ignore-scripts --package-lock-only`,
+  no `--force`) update `body-parser`, `cross-spawn` (critical
+  [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) + 2 high),
+  `dompurify`, `es-toolkit`, `follow-redirects`, `http-proxy-middleware`, `joi`,
+  `webpack-dev-middleware`, and `ws` within their existing parent semver ranges.
+- **Existing override refreshes** move `postcss-selector-parser` `7.1.7 → 7.2.1`
+  and `serialize-javascript` `7.0.5 → 7.1.6` within the same 7.x major line.
+- **websocket-driver 0.7.5 → 0.8.3**, scoped to `sockjs` (`faye-websocket`
+  already allows `>=0.5.1`). Fixes critical
+  [GHSA-v36f-rjg3-3v46](https://github.com/advisories/GHSA-v36f-rjg3-3v46) and
+  seven high-severity DoS/memory-exhaustion advisories. The CJS `Driver` API
+  remains compatible; the loopback SockJS test exercises both HTTP XHR and live
+  WebSocket frame echo.
+- **parse5 7.3.0 → 8.1.1**, scoped to `cheerio`, `hast-util-raw`, and
+  `parse5-htmlparser2-tree-adapter`. Fixes high-severity
+  [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84).
+  Compatibility tests exercise real HTML/MDX fragment parsing through `cheerio`
+  and `@docusaurus/mdx-loader > rehype-raw > hast-util-raw`.
+- **domutils 2.8.0 / 3.2.2: upstream-blocked, not overridden.**
+  [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) and
+  [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr) affect
+  `domutils <=4.0.2` with patches only in `>=4.1.0` (no 2.x/3.x backport).
+  Direct testing of `domutils@4.1.2` confirmed that 4.x removes the `domhandler`
+  predicate re-exports (`isTag`, etc.) required at runtime by `css-select@4.3.0`
+  (under `renderkid`/`pretty-error`) and `css-select@5.2.2` / `cheerio-select@2.1.0`
+  (under `cheerio`), failing with `TypeError: adapter.isTag is not a function`.
+  Exposure is limited to build-time webpack error formatting (`renderkid`) and
+  Docusaurus's unused blog plugin (`cheerio`) over repository-authored files.
+  Both advisories are explicitly allowlisted in `website/audit-check.mjs` until
+  upstream consumers upgrade to `css-select >= 6` / `domutils >= 4`.
+
+Verification under Node 24.24.0 (`npm ci --ignore-scripts`, `npm ls --all`,
+`npm test`, `npm audit --audit-level=critical`, `node audit-check.mjs`, and
+`npm run build`) reports **0 critical** vulnerabilities and only the two
+upstream-blocked `domutils` high advisories (all 13 consumer compatibility tests
+and the static build pass). Both CI and Pages deployment enforce
+`node audit-check.mjs` in addition to `npm audit --audit-level=critical`.

@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 
@@ -101,31 +101,103 @@ for (const [name, input, expected, options] of [
 
 // SockJS calls only require('uuid').v4() without options or an output buffer.
 // UUID 9 removes deep imports/UMD and 11 changes v1/v7 state, neither used here.
+// websocket-driver 0.8.x hardens legacy draft handshakes and memory bounds while
+// preserving the CJS Driver API SockJS uses for both HTTP and WebSocket transports.
 // https://github.com/uuidjs/uuid/blob/v11.1.1/CHANGELOG.md
-// Exercise an actual SockJS HTTP transport, including its connection constructor.
-test('patched UUID supports the SockJS connection lifecycle', {timeout: 10000}, async () => {
+// Exercise an actual SockJS HTTP and WebSocket transport, including its connection lifecycle.
+test('patched UUID and websocket-driver support the SockJS connection lifecycle', {timeout: 10000}, async () => {
   const sockjsRequire = createRequire(require.resolve('sockjs'));
   assert.equal(sockjsRequire('uuid/package.json').version, manifest.overrides.sockjs.uuid);
+  assert.equal(
+    sockjsRequire('websocket-driver/package.json').version,
+    manifest.overrides.sockjs['websocket-driver'],
+  );
   const sockjs = require('sockjs').createServer({log() {}});
   const server = createServer();
   let connection;
+  let wsConnection;
+  let clientSocket;
   try {
     sockjs.installHandlers(server, {prefix: '/compatibility'});
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
+    const port = server.address().port;
     const connected = once(sockjs, 'connection');
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/compatibility/000/test/xhr`, {method: 'POST'});
+    const response = await fetch(`http://127.0.0.1:${port}/compatibility/000/test/xhr`, {method: 'POST'});
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'o\n');
     [connection] = await connected;
     assert.match(connection.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(connection.readyState, 1);
     connection.close(1000, 'compatibility test finished');
+
+    // Also exercise the raw WebSocket endpoint backed by websocket-driver 0.8.x.
+    const wsConnected = once(sockjs, 'connection');
+    clientSocket = new WebSocket(`ws://127.0.0.1:${port}/compatibility/websocket`);
+    const echoed = new Promise((resolve, reject) => {
+      clientSocket.addEventListener('error', reject, {once: true});
+      clientSocket.addEventListener('message', event => resolve(event.data), {once: true});
+    });
+    await new Promise((resolve, reject) => {
+      clientSocket.addEventListener('open', resolve, {once: true});
+      clientSocket.addEventListener('error', reject, {once: true});
+    });
+    [wsConnection] = await wsConnected;
+    wsConnection.on('data', message => wsConnection.write(`echo:${message}`));
+    clientSocket.send('ping');
+    assert.equal(await echoed, 'echo:ping');
+    clientSocket.close(1000, 'done');
   } finally {
+    clientSocket?.close();
+    wsConnection?.destroy();
     connection?.destroy();
     server.closeAllConnections();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+async function resolvedPackageVersion(consumerRequire, packageName) {
+  let dir = dirname(consumerRequire.resolve(packageName));
+  while (true) {
+    try {
+      const candidate = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (candidate.name === packageName) return candidate.version;
+    } catch {
+      // keep walking up to the package root
+    }
+    const parent = dirname(dir);
+    assert.notEqual(parent, dir, `could not locate package.json for ${packageName}`);
+    dir = parent;
+  }
+}
+
+// parse5 8.1.1 aligns HTML spec edge cases while preserving the ESM parse/parseFragment/serialize
+// and treeAdapter API used by cheerio, parse5-htmlparser2-tree-adapter, and hast-util-raw.
+// Exercise all three real Docusaurus HTML/MDX consumers (plus renderkid/pretty-error).
+test('patched parse5 works through cheerio, parse5-htmlparser2-tree-adapter, and hast-util-raw', async () => {
+  const cheerioRequire = createRequire(require.resolve('cheerio'));
+  assert.equal(await resolvedPackageVersion(cheerioRequire, 'parse5'), manifest.overrides.cheerio.parse5);
+
+  const cheerio = require('cheerio');
+  const $ = cheerio.load('<div class="card"><p id="lead">Hello <b>glyphora</b></p></div>');
+  assert.equal($('#lead').text(), 'Hello glyphora');
+  assert.equal($('div.card b').text(), 'glyphora');
+
+  const mdxRequire = createRequire(require.resolve('@docusaurus/mdx-loader'));
+  const rehypeRawRequire = createRequire(mdxRequire.resolve('rehype-raw'));
+  const hastRawRequire = createRequire(rehypeRawRequire.resolve('hast-util-raw'));
+  assert.equal(
+    await resolvedPackageVersion(hastRawRequire, 'parse5'),
+    manifest.overrides['hast-util-raw'].parse5,
+  );
+  const {raw} = await import(rehypeRawRequire.resolve('hast-util-raw'));
+  const tree = raw({
+    type: 'root',
+    children: [{type: 'raw', value: '<section><span data-ok="1">parsed</span></section>'}],
+  });
+  assert.equal(tree.children[0].tagName, 'section');
+  assert.equal(tree.children[0].children[0].tagName, 'span');
+  assert.equal(tree.children[0].children[0].properties.dataOk, '1');
 });
 
 // Upstream's v7.0.0 release identifies Node >=20 as the breaking change;
