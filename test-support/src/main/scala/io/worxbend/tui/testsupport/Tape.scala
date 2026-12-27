@@ -4,7 +4,6 @@ import io.worxbend.tui.core.{Buffer, BufferExport, KeyEvent, Size}
 import io.worxbend.tui.runtime.{AsciicastRecorder, CompletedFrame, RunnerError}
 import io.worxbend.tui.terminal.HeadlessBackend
 
-import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.regex.Pattern
 import scala.concurrent.duration.{DurationInt, DurationLong, FiniteDuration}
@@ -112,9 +111,7 @@ object Tape:
       case "Wait"       =>
         if argument.length >= 2 && argument.startsWith("/") && argument.endsWith("/") then
           val regex = argument.drop(1).dropRight(1)
-          Try(Pattern.compile(regex)).toEither.left
-            .map(error => s"Wait: bad regex: ${error.getMessage}")
-            .map(_ => TapeCommand.Wait(regex))
+          validateWaitRegex(regex).map(_ => TapeCommand.Wait(regex))
         else Left("Wait takes a /regex/")
       case "Screenshot" =>
         if SafeFixtureName.isValid(argument) then Right(TapeCommand.Screenshot(argument))
@@ -124,9 +121,15 @@ object Tape:
         val number             = value.trim.toIntOption.filter(_ > 0)
         dimension match
           case "Width"  =>
-            number.map(TapeCommand.SetWidth(_)).toRight(s"Set Width takes a positive number, not '${value.trim}'")
+            number
+              .filter(_ <= MaxWidth)
+              .map(TapeCommand.SetWidth(_))
+              .toRight(s"Set Width takes a positive number up to $MaxWidth, not '${value.trim}'")
           case "Height" =>
-            number.map(TapeCommand.SetHeight(_)).toRight(s"Set Height takes a positive number, not '${value.trim}'")
+            number
+              .filter(_ <= MaxHeight)
+              .map(TapeCommand.SetHeight(_))
+              .toRight(s"Set Height takes a positive number up to $MaxHeight, not '${value.trim}'")
           case other    => Left(s"Set knows Width and Height, not '$other'")
       case other        => Left(s"unknown command '$other'")
 
@@ -179,10 +182,11 @@ object Tape:
       case _                                                  => false
     }
     val size                 = initialSize(leading)
-    val castPath             = SafeFixtureName.resolveInside(directory, s"$safeName.cast")
+    val castFileName         = s"$safeName.cast"
+    val castPath             = SafeFixtureName.resolveInside(directory, castFileName)
     val clock                = VirtualClock()
     // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
-    val session              = Using.resource(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8)) { writer =>
+    val session = Using.resource(SafeFixtureName.openBufferedWriterNoFollow(directory, castFileName)) { writer =>
       Using.resource(AsciicastRecorder(writer, () => clock.nanos, () => 0L)) { recorder =>
         Pilot.using(size)(app) { pilot =>
           val session = Session(pilot, recorder, clock, directory, waitTimeout, size)
@@ -194,11 +198,120 @@ object Tape:
     }
     TapeResult(castPath, session.screenshots, session.frames)
 
+  /** Upper bounds for tape dimensions and Wait regexes to prevent OOM and catastrophic backtracking. */
+  private[testsupport] val MaxWidth: Int           = 1000
+  private[testsupport] val MaxHeight: Int          = 500
+  private[testsupport] val MaxWaitRegexLength: Int = 512
+  private[testsupport] val MaxRegexRepeat: Int     = 256
+
+  private def boundedWidth(columns: Int): Int =
+    require(columns > 0 && columns <= MaxWidth, s"tape width must be in 1..$MaxWidth, got $columns")
+    columns
+
+  private def boundedHeight(rows: Int): Int =
+    require(rows > 0 && rows <= MaxHeight, s"tape height must be in 1..$MaxHeight, got $rows")
+    rows
+
+  /** Compiles a Wait regex after rejecting overly long patterns, excessive `{n,m}` counts, and quantified groups
+    * containing inner quantifiers or alternations (which can backtrack exponentially with zero `charAt` calls).
+    */
+  private[testsupport] def validateWaitRegex(regex: String): Either[String, Pattern] =
+    if regex.length > MaxWaitRegexLength then Left(s"Wait: regex exceeds $MaxWaitRegexLength characters")
+    else
+      checkRegexComplexity(regex).flatMap { _ =>
+        Try(Pattern.compile(regex)).toEither.left.map(error => s"Wait: bad regex: ${error.getMessage}")
+      }
+
+  private def checkRegexComplexity(regex: String): Either[String, Unit] =
+    var i           = 0
+    var inCharClass = false
+    var stack       = List((false, false)) // (hasQuantifier, hasAlternation)
+    var error       = Option.empty[String]
+
+    def markQuantifier(): Unit =
+      stack = (true, stack.head._2) :: stack.tail
+
+    def markAlternation(): Unit =
+      stack = (stack.head._1, true) :: stack.tail
+
+    def parseRepeat(at: Int): Option[(Boolean, Int)] =
+      if at >= regex.length || regex.charAt(at) != '{' then None
+      else
+        val close = regex.indexOf('}', at + 1)
+        if close < 0 then None
+        else
+          val body  = regex.slice(at + 1, close)
+          val parts = body.split(",", -1)
+          if parts.length == 1 then
+            parts(0).toIntOption.filter(_ >= 0).map { n =>
+              if n > MaxRegexRepeat then error = Some(s"Wait: repetition bound $n exceeds $MaxRegexRepeat")
+              (n > 1, close + 1)
+            }
+          else if parts.length == 2 then
+            val minOpt = parts(0).toIntOption.filter(_ >= 0)
+            val maxOpt = if parts(1).isEmpty then Some(Int.MaxValue) else parts(1).toIntOption.filter(_ >= 0)
+            for
+              min <- minOpt
+              max <- maxOpt
+            yield
+              if min > MaxRegexRepeat || (max != Int.MaxValue && max > MaxRegexRepeat) then
+                error = Some(s"Wait: repetition bound exceeds $MaxRegexRepeat")
+              (max > 1, close + 1)
+          else None
+
+    while i < regex.length && error.isEmpty do
+      val c = regex.charAt(i)
+      if c == '\\' then i += 2
+      else if inCharClass then
+        if c == ']' then inCharClass = false
+        i += 1
+      else
+        c match
+          case '['             =>
+            inCharClass = true
+            i += 1
+          case '('             =>
+            stack = (false, false) :: stack
+            i += 1
+            if i < regex.length && regex.charAt(i) == '?' then
+              i += 1
+              while i < regex.length && ":=!<idmsuxU-".indexOf(regex.charAt(i)) >= 0 do i += 1
+          case '|'             =>
+            markAlternation()
+            i += 1
+          case ')'             =>
+            if stack.size > 1 then
+              val (innerQ, innerAlt)               = stack.head
+              stack = stack.tail
+              i += 1
+              val (repeatsMoreThanOnce, nextIndex) =
+                if i < regex.length && (regex.charAt(i) == '*' || regex.charAt(i) == '+') then (true, i + 1)
+                else if i < regex.length && regex.charAt(i) == '?' then (false, i + 1)
+                else parseRepeat(i).getOrElse((false, i))
+              if repeatsMoreThanOnce && (innerQ || innerAlt) then
+                error = Some("Wait: regex contains nested quantifiers or repeated alternation")
+              if repeatsMoreThanOnce || nextIndex > i || innerQ then markQuantifier()
+              if innerAlt then markAlternation()
+              i = nextIndex
+            else i += 1
+          case '*' | '+' | '?' =>
+            markQuantifier()
+            i += 1
+          case '{'             =>
+            parseRepeat(i) match
+              case Some((_, nextIndex)) =>
+                markQuantifier()
+                i = nextIndex
+              case None                 => i += 1
+          case _               =>
+            i += 1
+    error.toLeft(())
+
   /** The terminal size the leading `Set Width`/`Set Height` lines give, [[DefaultSize]] for any they leave out. */
   private def initialSize(leading: Seq[TapeCommand]): Size =
     leading.foldLeft(DefaultSize) {
-      case (size, TapeCommand.SetWidth(columns)) => size.copy(width = columns)
-      case (size, TapeCommand.SetHeight(rows))   => size.copy(height = rows)
+      case (size, TapeCommand.SetWidth(columns)) => size.copy(width = boundedWidth(columns))
+      case (size, TapeCommand.SetHeight(rows))   => size.copy(height = boundedHeight(rows))
       case (size, _)                             => size
     }
 
@@ -259,7 +372,7 @@ object Tape:
       }
 
     private def await(regex: String): Unit =
-      val pattern  = Pattern.compile(regex)
+      val pattern  = validateWaitRegex(regex).fold(problem => throw IllegalArgumentException(problem), identity)
       val deadline = System.nanoTime() + waitTimeout.toNanos
       pilot.waitUntil(s"the screen to match /$regex/", waitTimeout) {
         try pattern.matcher(DeadlineCharSequence(pilot.screenText, deadline)).find()
@@ -271,16 +384,15 @@ object Tape:
       val safeLabel = SafeFixtureName.validate(label)
       record()
       val frame     = pilot.lastFrame
-      val text      = SafeFixtureName.resolveInside(directory, s"$safeLabel.txt")
-      val svg       = SafeFixtureName.resolveInside(directory, s"$safeLabel.svg")
-      Files.write(text, BufferAssertions.text(frame).getBytes(StandardCharsets.UTF_8))
-      Files.write(svg, BufferExport.svg(frame).getBytes(StandardCharsets.UTF_8))
+      val text      = SafeFixtureName.writeUtf8NoFollow(directory, s"$safeLabel.txt", BufferAssertions.text(frame))
+      val svg       = SafeFixtureName.writeUtf8NoFollow(directory, s"$safeLabel.svg", BufferExport.svg(frame))
       written += text += svg
       screenshotFrames = screenshotFrames.updated(safeLabel, frame)
 
     private def resize(next: Size): Unit =
-      terminal = next
-      pilot.resize(next.width, next.height)
+      val bounded = Size(boundedWidth(next.width), boundedHeight(next.height))
+      terminal = bounded
+      pilot.resize(bounded.width, bounded.height)
       record()
 
   private final class RegexTimeoutException extends RuntimeException("regex match exceeded wait timeout")
@@ -294,7 +406,7 @@ object Tape:
 
     def charAt(index: Int): Char =
       checks += 1
-      if (checks & 0x3ff) == 0 && (System.nanoTime() > deadlineNanos || Thread.currentThread().isInterrupted) then
+      if (checks & 0x3ff) == 0 && (System.nanoTime() - deadlineNanos >= 0L || Thread.currentThread().isInterrupted) then
         throw new RegexTimeoutException
       delegate.charAt(index)
 

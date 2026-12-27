@@ -124,3 +124,12 @@ final class WeatherBoundarySpec extends AnyFunSuite:
     assert(Json.parse("[1,]") == Right(Json.JArray(Vector(Json.JNumber(1)))))
     assert(Json.parse("01") == Right(Json.JNumber(1)))
     for body <- Vector("", "true false", "[1", "{x:1}", "1e", "\"\\q\"") do assert(Json.parse(body).isLeft, body)
+
+  test("responses exceeding MaxResponseBytes fail closed through the bounded body handler"):
+    val oversized = "x" * (OpenMeteoClient.MaxResponseBytes + 1024)
+    withResponse(Vector(200 -> oversized)) { http =>
+      assert(
+        OpenMeteoClient(http).fetch("x") ==
+          Left(WeatherError.UnexpectedResponse(s"response exceeded ${OpenMeteoClient.MaxResponseBytes} bytes"))
+      )
+    }

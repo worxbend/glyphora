@@ -1,12 +1,14 @@
 package io.worxbend.tui.examples.airsensor
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.time.Duration as JDuration
 import java.util.Locale
+import java.util.concurrent.{CompletableFuture, CompletionStage, Flow}
 import java.util.concurrent.atomic.AtomicInteger
-import scala.util.Using
 
 /** One complete sample from the sensor: everything the dashboard shows, taken at the same instant.
   *
@@ -66,7 +68,11 @@ object FakeSensor:
   */
 final class AirGradientClient(
     baseUrl: String = "http://airgradient.local",
-    httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(JDuration.ofSeconds(5)).build(),
+    httpClient: HttpClient = HttpClient
+      .newBuilder()
+      .connectTimeout(JDuration.ofSeconds(5))
+      .followRedirects(HttpClient.Redirect.NEVER)
+      .build(),
 ) extends SensorClient:
 
   def read(): Either[String, Reading] =
@@ -79,20 +85,14 @@ final class AirGradientClient(
   private def fetch(uri: URI): Either[String, String] =
     try
       val request  = HttpRequest.newBuilder(uri).timeout(JDuration.ofSeconds(5)).GET().build()
-      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
-      if response.statusCode() != 200 then
-        try Option(response.body()).foreach(_.close())
-        catch case _: UnsupportedOperationException => ()
-        Left(s"sensor returned HTTP ${response.statusCode()}")
-      else
-        Using.resource(response.body()) { stream =>
-          val bytes = stream.readNBytes(AirGradientClient.MaxResponseBytes + 1)
-          if bytes.length > AirGradientClient.MaxResponseBytes then
-            Left(s"sensor response exceeded ${AirGradientClient.MaxResponseBytes} bytes")
-          else Right(String(bytes, StandardCharsets.UTF_8))
-        }
+      val response = httpClient.send(request, AirGradientClient.boundedBodyHandler(AirGradientClient.MaxResponseBytes))
+      if response.statusCode() != 200 then Left(s"sensor returned HTTP ${response.statusCode()}")
+      else Right(response.body())
     catch
-      case e: java.io.IOException      => Left(AirGradientClient.describeThrowable(e))
+      case e: java.io.IOException      =>
+        if AirGradientClient.isResponseTooLarge(e) then
+          Left(s"sensor response exceeded ${AirGradientClient.MaxResponseBytes} bytes")
+        else Left(AirGradientClient.describeThrowable(e))
       // a `baseUrl` that is not a URI, or names a scheme the client cannot speak, is a configuration mistake the
       // banner should show, not an exception that escapes the `Either` onto the poller's worker thread
       case e: IllegalArgumentException => Left(AirGradientClient.describeThrowable(e))
@@ -106,6 +106,65 @@ object AirGradientClient:
 
   /** Maximum sensor JSON payload buffered from the LAN (64 KiB) to prevent memory exhaustion by a spoofed peer. */
   private[airsensor] val MaxResponseBytes: Int = 64 * 1024
+
+  private final class ResponseTooLargeException(limit: Int)
+      extends java.io.IOException(s"sensor response exceeded $limit bytes")
+
+  private[airsensor] def isResponseTooLarge(error: Throwable): Boolean =
+    var cursor = Option(error)
+    var found  = false
+    while cursor.isDefined && !found do
+      cursor.foreach { current =>
+        current match
+          case _: ResponseTooLargeException => found = true
+          case _                            => ()
+        cursor = Option(current.getCause).filter(_ ne current)
+      }
+    found
+
+  /** Streams HTTP 200 bodies up to `maxBytes` inside `HttpClient`'s request timeout so stalled peers cannot hang after
+    * sending headers, and discards non-200 bodies in O(1) memory.
+    */
+  private[airsensor] def boundedBodyHandler(maxBytes: Int): HttpResponse.BodyHandler[String] =
+    responseInfo =>
+      if responseInfo.statusCode() != 200 then HttpResponse.BodySubscribers.replacing("")
+      else
+        new HttpResponse.BodySubscriber[String]:
+          private val result       = CompletableFuture[String]()
+          private val buffer       = ByteArrayOutputStream()
+          private var subscription = Option.empty[Flow.Subscription]
+          private var done         = false
+
+          override def getBody(): CompletionStage[String] = result
+
+          override def onSubscribe(sub: Flow.Subscription): Unit =
+            subscription = Some(sub)
+            sub.request(Long.MaxValue)
+
+          override def onNext(items: java.util.List[ByteBuffer]): Unit =
+            if !done then
+              val iter = items.iterator()
+              while !done && iter.hasNext do
+                val chunk = iter.next()
+                val len   = chunk.remaining()
+                if buffer.size().toLong + len.toLong > maxBytes.toLong then
+                  done = true
+                  subscription.foreach(_.cancel())
+                  val _ = result.completeExceptionally(ResponseTooLargeException(maxBytes))
+                else if len > 0 then
+                  val bytes = new Array[Byte](len)
+                  chunk.get(bytes)
+                  buffer.write(bytes, 0, len)
+
+          override def onError(throwable: Throwable): Unit =
+            if !done then
+              done = true
+              val _ = result.completeExceptionally(throwable)
+
+          override def onComplete(): Unit =
+            if !done then
+              done = true
+              val _ = result.complete(buffer.toString(StandardCharsets.UTF_8))
 
   /** Validates `baseUrl` as a plain `http`/`https` base with a host and no userinfo/query/fragment before appending
     * `/measures/current`, preventing `?` or `#` from overriding the endpoint path.

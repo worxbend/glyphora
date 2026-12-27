@@ -2,7 +2,6 @@ package io.worxbend.tui.testsupport
 
 import io.worxbend.tui.core.{Buffer, BufferExport}
 
-import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import scala.io.Source
 import scala.util.Using
@@ -55,8 +54,9 @@ object GoldenFrames:
   def assertMatches(name: String, buffer: Buffer): Unit =
     recordingDirectory match
       case Some(directory) =>
-        announceRecording(name)
-        writeFixture(directory, name, buffer)
+        val safeName = SafeFixtureName.validate(name)
+        writeFixture(directory, safeName, buffer)
+        announceRecording(safeName)
       case None            =>
         val expected = loadFixture(name, FixtureExtension)
         assertMatchesText(name, buffer, expected)
@@ -71,8 +71,9 @@ object GoldenFrames:
   def assertMatchesStyled(name: String, buffer: Buffer): Unit =
     recordingDirectory match
       case Some(directory) =>
-        announceRecording(name)
-        writeStyledFixture(directory, name, buffer)
+        val safeName = SafeFixtureName.validate(name)
+        writeStyledFixture(directory, safeName, buffer)
+        announceRecording(safeName)
       case None            =>
         val expected = loadFixture(name, StyledFixtureExtension)
         assertMatchesStyledText(name, buffer, expected, reportDirectory(name))
@@ -124,9 +125,9 @@ object GoldenFrames:
     * frame text verbatim — no terminator is appended, so previously recorded fixtures stay byte-identical.
     */
   private[testsupport] def writeFixture(directory: Path, name: String, buffer: Buffer): Unit =
-    val target = fixtureFile(directory, name)
-    Files.createDirectories(target.getParent)
-    Files.write(target, BufferAssertions.text(buffer).getBytes(StandardCharsets.UTF_8))
+    val safeName  = SafeFixtureName.validate(name)
+    val goldenDir = SafeFixtureName.ensureContainedDirectory(directory, FixtureDirectory)
+    val _ = SafeFixtureName.writeUtf8NoFollow(goldenDir, s"$safeName$FixtureExtension", BufferAssertions.text(buffer))
 
   /** The on-disk location of `name`'s styled fixture under a test-resources `directory`. */
   private[testsupport] def styledFixtureFile(directory: Path, name: String): Path =
@@ -137,9 +138,9 @@ object GoldenFrames:
 
   /** Writes `buffer`'s ANSI export to `name`'s styled fixture under `directory`, creating parent directories. */
   private[testsupport] def writeStyledFixture(directory: Path, name: String, buffer: Buffer): Unit =
-    val target = styledFixtureFile(directory, name)
-    Files.createDirectories(target.getParent)
-    Files.write(target, BufferExport.ansi(buffer).getBytes(StandardCharsets.UTF_8))
+    val safeName  = SafeFixtureName.validate(name)
+    val goldenDir = SafeFixtureName.ensureContainedDirectory(directory, FixtureDirectory)
+    val _ = SafeFixtureName.writeUtf8NoFollow(goldenDir, s"$safeName$StyledFixtureExtension", BufferExport.ansi(buffer))
 
   /** Compares `buffer`'s ANSI export against already-loaded styled fixture text, writing the visual report into
     * `reportDirectory` and naming its files when the two differ. Trailing line terminators are stripped from both

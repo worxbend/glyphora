@@ -38,6 +38,7 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
 
   private val completed     = GenerationQueue[Sample]()
   private val currentCancel = java.util.concurrent.atomic.AtomicReference(AtomicBoolean(false))
+  private val activePool    = java.util.concurrent.atomic.AtomicReference[Option[ExecutorService]](None)
   private val liveWorkers   = AtomicInteger(0)
   private val generation    = AtomicInteger(0)
 
@@ -83,6 +84,7 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
       }
       assignedGen.set(generation.incrementAndGet())
       currentCancel.getAndSet(runCancelled).set(true)
+      activePool.getAndSet(None).foreach(_.shutdownNow())
       committed.set(true)
     finally admitted.countDown()
 
@@ -92,6 +94,11 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     * worker loop reads between requests, plus the timeout the target already enforces on the request itself.
     */
   def stop(): Unit = currentCancel.get().set(true)
+
+  /** Cancels the active run and interrupts in-flight workers immediately so rapid resets cannot stack thread pools. */
+  def stopNow(): Unit =
+    currentCancel.get().set(true)
+    activePool.getAndSet(None).foreach(_.shutdownNow())
 
   /** Takes everything finished since the last call.
     *
@@ -107,6 +114,7 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
     val threads   = math.max(1, math.min(LoadRunner.MaxConcurrency, plan.concurrency))
     val remaining = AtomicInteger(math.max(0, plan.requests))
     val pool      = Executors.newFixedThreadPool(threads, workerFactory)
+    activePool.set(Some(pool))
     val settled   =
       try
         (1 to threads).foreach(_ => pool.execute(() => fireUntilDone(remaining, mine, runCancelled)))
@@ -114,6 +122,7 @@ final class LoadRunner private[loadtest] (target: Target, settleTimeout: FiniteD
       finally
         // belt and braces: however the block above ended, including `execute` refusing a task, this pool does not
         // outlive the call
+        activePool.compareAndSet(Some(pool), None)
         pool.shutdownNow()
     val unsent    = remaining.get()
     if !settled then RunOutcome.Crashed("workers did not stop within the settle timeout")

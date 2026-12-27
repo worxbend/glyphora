@@ -12,8 +12,7 @@ import io.worxbend.tui.core.{
   UnderlineStyle,
 }
 
-import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.Path
 
 /** The machinery behind `GoldenFrames.assertMatchesStyled`: reads a styled fixture back into a
   * [[io.worxbend.tui.core.Buffer Buffer]] and writes the visual report a mismatch produces.
@@ -221,15 +220,16 @@ object StyledGoldens:
     */
   def writeReport(directory: Path, name: String, expected: Buffer, actual: Buffer): Seq[Path] =
     val safeName    = SafeFixtureName.validate(name)
-    Files.createDirectories(directory)
     val expectedSvg = BufferExport.svg(expected, Options.copy(title = s"$safeName expected"))
     val actualSvg   = BufferExport.svg(actual, Options.copy(title = s"$safeName actual"))
-    val expectedOut = SafeFixtureName.resolveInside(directory, s"$safeName.expected.svg")
-    val actualOut   = SafeFixtureName.resolveInside(directory, s"$safeName.actual.svg")
-    val reportOut   = SafeFixtureName.resolveInside(directory, s"$safeName.diff.html")
-    Files.write(expectedOut, expectedSvg.getBytes(StandardCharsets.UTF_8))
-    Files.write(actualOut, actualSvg.getBytes(StandardCharsets.UTF_8))
-    Files.write(reportOut, report(safeName, expected, actual, expectedSvg, actualSvg).getBytes(StandardCharsets.UTF_8))
+    val expectedOut = SafeFixtureName.writeUtf8NoFollow(directory, s"$safeName.expected.svg", expectedSvg)
+    val actualOut   = SafeFixtureName.writeUtf8NoFollow(directory, s"$safeName.actual.svg", actualSvg)
+    val reportOut   =
+      SafeFixtureName.writeUtf8NoFollow(
+        directory,
+        s"$safeName.diff.html",
+        report(safeName, expected, actual, expectedSvg, actualSvg),
+      )
     Seq(expectedOut, actualOut, reportOut)
 
   private def report(name: String, expected: Buffer, actual: Buffer, expectedSvg: String, actualSvg: String): String =

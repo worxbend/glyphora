@@ -187,3 +187,19 @@ final class LoadTestAppSpec extends AnyFunSuite:
       pilot.press("q")
       assert(pilot.awaitTermination(5.seconds))
     }
+
+  test("rejected --url omits credentials and rejects out-of-range ports"):
+    val stderr = java.io.ByteArrayOutputStream()
+    val prev   = System.err
+    val target =
+      try
+        System.setErr(java.io.PrintStream(stderr, true, java.nio.charset.StandardCharsets.UTF_8))
+        LoadTestApp.httpTargetOrFake("ftp://user:s3cret-pass@example.com/p?token=tok_999")
+      finally System.setErr(prev)
+    val errOut = stderr.toString(java.nio.charset.StandardCharsets.UTF_8)
+    assert(!errOut.contains("s3cret-pass"))
+    assert(!errOut.contains("tok_999"))
+    assert(target.describe.startsWith("fake://"))
+
+    val badPort = LoadTestApp.httpTargetOrFake("http://example.com:99999/test")
+    assert(badPort.describe.startsWith("fake://"))

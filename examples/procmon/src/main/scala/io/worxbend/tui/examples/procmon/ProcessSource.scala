@@ -1,6 +1,8 @@
 package io.worxbend.tui.examples.procmon
 
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.{CodingErrorAction, StandardCharsets}
 import java.nio.file.{Files, Path}
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -61,6 +63,11 @@ final class PsProcessSource extends ProcessSource:
 
 object PsProcessSource:
 
+  /** Upper bound on buffered `ps` stdout (4 MiB) so runaway output cannot exhaust heap. */
+  private[procmon] val MaxOutputBytes: Int = 4 * 1024 * 1024
+
+  private val StrippedEnvVars: Seq[String] = Seq("PS_PERSONALITY", "PS_FORMAT", "COLUMNS", "CMD_ENV", "UNIX95")
+
   /** The trailing `=` on each field suppresses its header, so every line of output is a row. stderr goes to the bin:
     * nothing here would read it, and an undrained pipe is a place a sample can hang for ever. `LC_ALL=C` because `ps`
     * prints `%cpu`/`%mem` in the user's numeric locale — `28,4` under de_DE — which `parse` rejects, and a sample with
@@ -70,7 +77,9 @@ object PsProcessSource:
     val psBinary = Seq("/usr/bin/ps", "/bin/ps").find(p => Files.isExecutable(Path.of(p))).getOrElse("/usr/bin/ps")
     val builder  =
       ProcessBuilder(psBinary, "-eo", "pid=,user=,pcpu=,pmem=,comm=").redirectError(ProcessBuilder.Redirect.DISCARD)
-    val _        = builder.environment().put("LC_ALL", "C")
+    val env      = builder.environment()
+    StrippedEnvVars.foreach(env.remove)
+    val _        = env.put("LC_ALL", "C")
     builder
 
   private[procmon] def read(process: Process, timeout: Long, unit: TimeUnit): Seq[ProcessInfo] =
@@ -78,8 +87,8 @@ object PsProcessSource:
     // `waitFor` below would never run. Killing the process closes the pipe, which ends the read. The timer is
     // cancelled when the process exits first. The kill also closes the stream under a read in flight, so an
     // `IOException` after the watchdog fired is the timeout, not an I/O failure; any other one propagates.
-    val killed = AtomicBoolean(false)
-    val _      = process
+    val killed  = AtomicBoolean(false)
+    val _       = process
       .onExit()
       .orTimeout(timeout, unit)
       .whenComplete { (_, failure) =>
@@ -88,13 +97,17 @@ object PsProcessSource:
           val _ = process.destroyForcibly()
         }
       }
-    val utf8   = scala.io.Codec.UTF8
-      .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
-      .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
-    val lines  =
-      try Using.resource(scala.io.Source.fromInputStream(process.getInputStream)(using utf8))(_.getLines().toVector)
+    val bytes   =
+      try
+        Using.resource(process.getInputStream) { stream =>
+          val raw = stream.readNBytes(MaxOutputBytes + 1)
+          if raw.length > MaxOutputBytes then
+            val _ = process.destroyForcibly()
+            throw IOException(s"ps output exceeded $MaxOutputBytes bytes")
+          raw
+        }
       catch
-        case _: IOException if killed.get       => Vector.empty
+        case _: IOException if killed.get       => Array.emptyByteArray
         case scala.util.control.NonFatal(error) =>
           val _ = process.destroyForcibly()
           throw error
@@ -103,18 +116,23 @@ object PsProcessSource:
     if !process.waitFor(timeout, unit) || killed.get then
       val _ = process.destroyForcibly()
       throw IOException(s"ps did not finish within $timeout ${unit.toString.toLowerCase(Locale.ROOT)}")
-    val status = process.exitValue()
+    val status  = process.exitValue()
     if status != 0 then throw IOException(s"ps exited with status $status")
-    lines.flatMap(parse)
+    val decoder = StandardCharsets.UTF_8
+      .newDecoder()
+      .onMalformedInput(CodingErrorAction.REPLACE)
+      .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    val text    = decoder.decode(ByteBuffer.wrap(bytes)).toString
+    text.linesIterator.flatMap(parse).toVector
 
   /** `"  1842 worxbend   28.4  1.9 firefox"` — the limit of 5 keeps a command containing spaces in one piece. */
   private def parse(line: String): Option[ProcessInfo] =
     line.trim.split("\\s+", 5) match
       case Array(pid, user, cpu, mem, command) =>
         for
-          parsedPid <- pid.toIntOption
-          parsedCpu <- cpu.toDoubleOption
-          parsedMem <- mem.toDoubleOption
+          parsedPid <- pid.toIntOption.filter(_ >= 0)
+          parsedCpu <- cpu.toDoubleOption.filter(_.isFinite)
+          parsedMem <- mem.toDoubleOption.filter(_.isFinite)
         yield ProcessInfo(parsedPid, user, parsedCpu, parsedMem, command)
       case _                                   => None
 

@@ -242,3 +242,20 @@ final class AirSensorAppSpec extends AnyFunSuite:
         assert(pilot.awaitTermination())
       }
     finally Locale.setDefault(previous)
+
+  test("AirGradientClient enforces MaxResponseBytes via the bounded body handler"):
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext(
+      "/measures/current",
+      exchange =>
+        val payload =
+          ("x" * (AirGradientClient.MaxResponseBytes + 1024)).getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        exchange.sendResponseHeaders(200, payload.length.toLong)
+        try exchange.getResponseBody.write(payload)
+        finally exchange.close(),
+    )
+    server.start()
+    try
+      val client = AirGradientClient(s"http://127.0.0.1:${server.getAddress.getPort}")
+      assert(client.read() == Left(s"sensor response exceeded ${AirGradientClient.MaxResponseBytes} bytes"))
+    finally server.stop(0)

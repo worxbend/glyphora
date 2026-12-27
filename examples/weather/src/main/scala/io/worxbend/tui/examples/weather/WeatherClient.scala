@@ -1,10 +1,12 @@
 package io.worxbend.tui.examples.weather
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.time.Duration as JDuration
-import scala.util.Using
+import java.util.concurrent.{CompletableFuture, CompletionStage, Flow}
 
 enum WeatherError:
   case CityNotFound(query: String)
@@ -39,7 +41,11 @@ trait WeatherClient:
   * share.
   */
 final class OpenMeteoClient(
-    httpClient: HttpClient = HttpClient.newBuilder().connectTimeout(JDuration.ofSeconds(5)).build()
+    httpClient: HttpClient = HttpClient
+      .newBuilder()
+      .connectTimeout(JDuration.ofSeconds(5))
+      .followRedirects(HttpClient.Redirect.NEVER)
+      .build()
 ) extends WeatherClient:
 
   def fetch(city: String): Either[WeatherError, WeatherReport] =
@@ -87,20 +93,14 @@ final class OpenMeteoClient(
   private def get(url: String): Either[WeatherError, String] =
     try
       val request  = HttpRequest.newBuilder(URI.create(url)).timeout(JDuration.ofSeconds(8)).GET().build()
-      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
-      if response.statusCode() != 200 then
-        try Option(response.body()).foreach(_.close())
-        catch case _: UnsupportedOperationException => ()
-        Left(WeatherError.NetworkFailure(s"HTTP ${response.statusCode()}"))
-      else
-        Using.resource(response.body()) { stream =>
-          val bytes = stream.readNBytes(OpenMeteoClient.MaxResponseBytes + 1)
-          if bytes.length > OpenMeteoClient.MaxResponseBytes then
-            Left(WeatherError.UnexpectedResponse(s"response exceeded ${OpenMeteoClient.MaxResponseBytes} bytes"))
-          else Right(String(bytes, StandardCharsets.UTF_8))
-        }
+      val response = httpClient.send(request, OpenMeteoClient.boundedBodyHandler(OpenMeteoClient.MaxResponseBytes))
+      if response.statusCode() != 200 then Left(WeatherError.NetworkFailure(s"HTTP ${response.statusCode()}"))
+      else Right(response.body())
     catch
-      case e: java.io.IOException  => Left(WeatherError.NetworkFailure(describeException(e)))
+      case e: java.io.IOException  =>
+        if OpenMeteoClient.isResponseTooLarge(e) then
+          Left(WeatherError.UnexpectedResponse(s"response exceeded ${OpenMeteoClient.MaxResponseBytes} bytes"))
+        else Left(WeatherError.NetworkFailure(describeException(e)))
       case e: InterruptedException =>
         // Catching InterruptedException clears the thread's interrupt status; swallowing it would stop the worker
         // thread from ever learning it was asked to shut down. Restore the status before returning the error.
@@ -118,6 +118,65 @@ object OpenMeteoClient:
 
   /** Maximum weather API JSON payload buffered into heap (256 KiB). */
   private[weather] val MaxResponseBytes: Int = 256 * 1024
+
+  private final class ResponseTooLargeException(limit: Int)
+      extends java.io.IOException(s"response exceeded $limit bytes")
+
+  private[weather] def isResponseTooLarge(error: Throwable): Boolean =
+    var cursor = Option(error)
+    var found  = false
+    while cursor.isDefined && !found do
+      cursor.foreach { current =>
+        current match
+          case _: ResponseTooLargeException => found = true
+          case _                            => ()
+        cursor = Option(current.getCause).filter(_ ne current)
+      }
+    found
+
+  /** Streams HTTP 200 bodies up to `maxBytes` inside `HttpClient`'s request timeout so stalled peers cannot hang after
+    * sending headers, and discards non-200 bodies in O(1) memory.
+    */
+  private[weather] def boundedBodyHandler(maxBytes: Int): HttpResponse.BodyHandler[String] =
+    responseInfo =>
+      if responseInfo.statusCode() != 200 then HttpResponse.BodySubscribers.replacing("")
+      else
+        new HttpResponse.BodySubscriber[String]:
+          private val result       = CompletableFuture[String]()
+          private val buffer       = ByteArrayOutputStream()
+          private var subscription = Option.empty[Flow.Subscription]
+          private var done         = false
+
+          override def getBody(): CompletionStage[String] = result
+
+          override def onSubscribe(sub: Flow.Subscription): Unit =
+            subscription = Some(sub)
+            sub.request(Long.MaxValue)
+
+          override def onNext(items: java.util.List[ByteBuffer]): Unit =
+            if !done then
+              val iter = items.iterator()
+              while !done && iter.hasNext do
+                val chunk = iter.next()
+                val len   = chunk.remaining()
+                if buffer.size().toLong + len.toLong > maxBytes.toLong then
+                  done = true
+                  subscription.foreach(_.cancel())
+                  val _ = result.completeExceptionally(ResponseTooLargeException(maxBytes))
+                else if len > 0 then
+                  val bytes = new Array[Byte](len)
+                  chunk.get(bytes)
+                  buffer.write(bytes, 0, len)
+
+          override def onError(throwable: Throwable): Unit =
+            if !done then
+              done = true
+              val _ = result.completeExceptionally(throwable)
+
+          override def onComplete(): Unit =
+            if !done then
+              done = true
+              val _ = result.complete(buffer.toString(StandardCharsets.UTF_8))
 
 /** WMO weather-interpretation codes, as used by Open-Meteo's `weather_code` field. */
 object WmoCode:

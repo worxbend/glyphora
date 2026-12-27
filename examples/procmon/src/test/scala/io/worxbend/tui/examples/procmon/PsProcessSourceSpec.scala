@@ -63,3 +63,22 @@ final class PsProcessSourceSpec extends AnyFunSuite:
         case other                  => fail(s"expected an IOException, got $other")
       assert(!process.isAlive)
     finally { val _ = process.destroyForcibly() }
+
+  test("command strips ps formatting env vars and read rejects oversized stdout or non-finite values"):
+    val env = PsProcessSource.command.environment()
+    assert(!env.containsKey("PS_PERSONALITY"))
+    assert(!env.containsKey("PS_FORMAT"))
+    assert(!env.containsKey("COLUMNS"))
+
+    val nonFinite =
+      ProcessBuilder("printf", "1 root NaN 1.0 a\n2 root 1.0 Infinity b\n-5 root 1.0 1.0 c\n3 root 1.0 2.0 ok\n")
+        .start()
+    val parsed    = PsProcessSource.read(nonFinite, 2L, java.util.concurrent.TimeUnit.SECONDS)
+    assert(parsed == Seq(ProcessInfo(3, "root", 1.0, 2.0, "ok")))
+
+    val oversized = ProcessBuilder("head", "-c", (PsProcessSource.MaxOutputBytes + 1024).toString, "/dev/zero").start()
+    try
+      val _ = intercept[java.io.IOException] {
+        PsProcessSource.read(oversized, 5L, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    finally { val _ = oversized.destroyForcibly() }

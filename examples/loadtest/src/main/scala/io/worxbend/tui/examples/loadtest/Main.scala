@@ -120,7 +120,7 @@ final class LoadTestApp(
     if phase.peek == Phase.Running then runner.stop()
 
   private def reset(): Unit =
-    runner.stop()
+    runner.stopNow()
     dismissSummary()
     clearCounters()
     phase.set(Phase.Idle)
@@ -403,16 +403,16 @@ object LoadTestApp:
   /** `HttpTarget` builds its request eagerly, and `HttpRequest.newBuilder` throws on anything but an absolute http(s)
     * URL with a host, so a typo is caught here, said once on stderr, and swapped for the fake target.
     */
-  private def httpTargetOrFake(url: String): Target =
+  private[loadtest] def httpTargetOrFake(url: String): Target =
     val isHttpUrl = Try(URI.create(url)).toOption.exists { uri =>
-      Option(uri.getScheme).map(_.toLowerCase(Locale.ROOT)).exists(Set("http", "https")) && Option(
-        uri.getHost
-      ).isDefined
+      val port = uri.getPort
+      Option(uri.getScheme).map(_.toLowerCase(Locale.ROOT)).exists(Set("http", "https")) &&
+      Option(uri.getHost).isDefined &&
+      (port == -1 || (port >= 1 && port <= 65535))
     }
     if isHttpUrl then HttpTarget(url)
     else
-      val safeUrl = url.filter(c => c >= 0x20 && c != 0x7f && (c < 0x80 || c > 0x9f))
-      System.err.println(s"loadtest: ignoring --url '$safeUrl': not an http(s) URL")
+      System.err.println("loadtest: ignoring invalid --url: expected an http(s) URL with a valid host and port")
       FakeTarget()
 
   /** An integer flag with a fallback: unparseable values are ignored, and anything that parses is clamped to `1..max`.

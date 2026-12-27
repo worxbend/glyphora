@@ -90,7 +90,11 @@ final class HttpTarget(url: String, timeout: FiniteDuration = 5.seconds) extends
   // measure connection setup and TLS negotiation, which is not what a load test is asking about.
   private val uri     = URI.create(url)
   private val client  =
-    HttpClient.newBuilder().connectTimeout(java.time.Duration.ofMillis(timeout.toMillis)).build()
+    HttpClient
+      .newBuilder()
+      .connectTimeout(java.time.Duration.ofMillis(timeout.toMillis))
+      .followRedirects(HttpClient.Redirect.NEVER)
+      .build()
   private val request =
     HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofMillis(timeout.toMillis)).GET().build()
 
@@ -108,4 +112,6 @@ final class HttpTarget(url: String, timeout: FiniteDuration = 5.seconds) extends
       if response.statusCode() >= 400 then Left(s"HTTP ${response.statusCode()}") else Right(elapsed)
     // `send` declares exactly IOException and InterruptedException. The interrupt is left to propagate: it is how
     // `LoadRunner` tears a stuck worker down, and swallowing it here would defeat that.
-    catch case error: java.io.IOException => Left(Option(error.getMessage).getOrElse(error.toString))
+    catch
+      case error: java.io.IOException      => Left(Option(error.getMessage).getOrElse(error.toString))
+      case error: IllegalArgumentException => Left(Option(error.getMessage).getOrElse(error.toString))
