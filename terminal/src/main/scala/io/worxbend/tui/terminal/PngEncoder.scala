@@ -35,24 +35,30 @@ private[terminal] object PngEncoder:
     bytes.write(Array[Byte](8, 6, 0, 0, 0))
     bytes.toByteArray
 
-  /** Every scanline prefixed with filter type 0 (none), deflated as one zlib stream. */
+  /** Every scanline prefixed with filter type 0 (none), streamed row-by-row into one zlib stream so large valid images
+    * never overflow 32-bit `(stride + 1) * height` or duplicate the entire pixel buffer.
+    */
   private def compressed(image: RgbaImage): Array[Byte] =
-    val pixels   = image.copyRgbaBytes
+    val pixels   = image.rgbaBytes
     val stride   = image.width * 4
-    val raw      = new Array[Byte]((stride + 1) * image.height)
-    var row      = 0
-    while row < image.height do
-      System.arraycopy(pixels, row * stride, raw, row * (stride + 1) + 1, stride)
-      row += 1
+    val scanline = new Array[Byte](stride + 1)
     val deflater = Deflater(Deflater.DEFAULT_COMPRESSION)
+    val out      = ByteArrayOutputStream(math.min(65_536, pixels.length / 2 + 64))
+    val window   = new Array[Byte](8192)
     try
-      deflater.setInput(raw)
+      var row = 0
+      while row < image.height do
+        scanline(0) = 0
+        System.arraycopy(pixels, row * stride, scanline, 1, stride)
+        deflater.setInput(scanline)
+        while !deflater.needsInput() do
+          val written = deflater.deflate(window)
+          if written > 0 then out.write(window, 0, written)
+        row += 1
       deflater.finish()
-      val out    = ByteArrayOutputStream(raw.length / 2 + 64)
-      val window = new Array[Byte](8192)
       while !deflater.finished() do
         val written = deflater.deflate(window)
-        out.write(window, 0, written)
+        if written > 0 then out.write(window, 0, written)
       out.toByteArray
     finally deflater.end()
 

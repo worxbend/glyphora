@@ -54,11 +54,19 @@ final class GraphicPlacement private[core] (
     crop match
       case None        => Rect(0, 0, image.width, image.height)
       case Some(whole) =>
-        val left   = whole.column * image.width / whole.columns
-        val top    = whole.row * image.height / whole.rows
-        val right  = (whole.column + area.width) * image.width / whole.columns
-        val bottom = (whole.row + area.height) * image.height / whole.rows
-        Rect(left, top, math.max(1, right - left), math.max(1, bottom - top))
+        if whole.columns <= 0 || whole.rows <= 0 then Rect(0, 0, image.width, image.height)
+        else
+          val imgW   = image.width.toLong
+          val imgH   = image.height.toLong
+          val cols   = whole.columns.toLong
+          val rows   = whole.rows.toLong
+          val left   = math.max(0L, math.min(imgW - 1L, whole.column.toLong * imgW / cols)).toInt
+          val top    = math.max(0L, math.min(imgH - 1L, whole.row.toLong * imgH / rows)).toInt
+          val right  =
+            math.max(left.toLong + 1L, math.min(imgW, (whole.column.toLong + area.width.toLong) * imgW / cols)).toInt
+          val bottom =
+            math.max(top.toLong + 1L, math.min(imgH, (whole.row.toLong + area.height.toLong) * imgH / rows)).toInt
+          Rect(left, top, math.max(1, right - left), math.max(1, bottom - top))
 
   override def equals(other: Any): Boolean = other match
     case that: GraphicPlacement => area == that.area && image == that.image && crop == that.crop
@@ -78,4 +86,25 @@ final case class GraphicCrop(columns: Int, rows: Int, column: Int, row: Int)
   * thread by whoever placed the picture, so the frame that draws it does no encoding of its own.
   */
 final case class GraphicPayload(protocol: String, data: String):
+  require(
+    GraphicPayload.isBase64(data),
+    "GraphicPayload.data must contain only base64 characters ([A-Za-z0-9+/=])",
+  )
+
   override def toString: String = s"GraphicPayload($protocol, ${data.length} chars)"
+
+object GraphicPayload:
+
+  /** Whether `text` consists strictly of ASCII base64 alphabet characters (`A-Z`, `a-z`, `0-9`, `+`, `/`, `=`).
+    * Rejecting control characters, whitespace, and escape terminators (`BEL`, `ESC`, `ST`) stops a pre-encoded graphic
+    * payload from breaking out of kitty APC or iTerm2 OSC 1337 framing.
+    */
+  private[tui] def isBase64(text: String): Boolean =
+    var index = 0
+    var valid = true
+    while valid && index < text.length do
+      val c = text.charAt(index)
+      valid = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+        c == '+' || c == '/' || c == '='
+      index += 1
+    valid

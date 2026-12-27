@@ -75,12 +75,19 @@ final class AnsiParser:
     */
   private var cursor: Int = -1
 
-  private var state: State  = State.Ground
-  private val sequence      = StringBuilder()
-  private var intermediates = 0
-  private var stringLength  = 0
-  private var columns       = 0
-  private var tail          = ""
+  /** Active cell grid once a line enters overwrite or erase mode, kept until [[endLine]] so repeated `\r` or `ESC[K`
+    * edits stay linear instead of round-tripping through `spans` on every sequence.
+    */
+  private var cells: Option[LineCells] = None
+
+  private var state: State   = State.Ground
+  private val sequence       = StringBuilder()
+  private var intermediates  = 0
+  private var sequenceLength = 0
+  private var stringLength   = 0
+  private var columns        = 0
+  private var lineChars      = 0
+  private var tail           = ""
 
   /** Reads `chunk` and answers the lines it completed, in order. A line is complete when its `\n` has been read; text
     * after the last `\n` stays in the parser until the next chunk completes it or [[finish]] is called.
@@ -98,7 +105,11 @@ final class AnsiParser:
           case State.Ground          => ground(c, completed)
           case State.Escape          => escape(c, completed)
           case State.EscIntermediate =>
-            if c >= 0x20 && c <= 0x2f then ()
+            sequenceLength += 1
+            if sequenceLength >= MaxSequence then
+              sequence.clear()
+              state = State.Ground
+            else if c >= 0x20 && c <= 0x2f then ()
             else if c >= 0x30 && c <= 0x7e then state = State.Ground
             else
               state = State.Ground
@@ -128,16 +139,21 @@ final class AnsiParser:
   private def ground(c: Char, completed: ArrayBuffer[Line]): Unit =
     if c == Esc then
       sequence.clear()
+      sequenceLength = 0
       state = State.Escape
     else if c == '\n' then completed += endLine()
     else if c == '\r' then carriageReturn()
     else if c == '\t' then tab()
-    else if !Character.isISOControl(c) then run.append(c)
+    else if !Character.isISOControl(c) && !TerminalText.isBidiControl(c.toInt) then
+      if lineChars < MaxLineChars then
+        run.append(c)
+        lineChars += 1
 
   private def escape(c: Char, completed: ArrayBuffer[Line]): Unit =
     c match
       case '['                         =>
         intermediates = 0
+        sequenceLength = 0
         state = State.Csi
       case ']'                         =>
         stringLength = 0
@@ -145,7 +161,9 @@ final class AnsiParser:
       case 'P' | '_' | '^' | 'X'       =>
         stringLength = 0
         state = State.ControlString
-      case _ if c >= 0x20 && c <= 0x2f => state = State.EscIntermediate
+      case _ if c >= 0x20 && c <= 0x2f =>
+        sequenceLength = 1
+        state = State.EscIntermediate
       case _ if c >= 0x30 && c <= 0x7e => state = State.Ground
       case _                           =>
         // not an escape sequence at all: the ESC is dropped and the character is read as ordinary text
@@ -153,26 +171,27 @@ final class AnsiParser:
         ground(c, completed)
 
   private def csi(c: Char, completed: ArrayBuffer[Line]): Unit =
-    if c >= 0x30 && c <= 0x3f then
-      // a parameter byte after an intermediate is malformed; the sequence is still consumed up to its final byte
-      sequence.append(c)
-      if sequence.length >= MaxSequence then
-        sequence.clear()
-        state = State.Ground
-    else if c >= 0x20 && c <= 0x2f then intermediates += 1
+    if c == Esc then
+      sequence.clear()
+      sequenceLength = 0
+      state = State.Escape
     else if c >= 0x40 && c <= 0x7e then
       if c == 'm' && intermediates == 0 then applySgr(sequence.result())
       else if c == 'K' && intermediates == 0 then eraseInLine(sequence.result())
       sequence.clear()
       state = State.Ground
-    else if c == Esc then
-      sequence.clear()
-      state = State.Escape
     else if c >= 0x7f then
       sequence.clear()
       state = State.Ground
       ground(c, completed)
     else if c == '\n' || c == '\r' || c == '\t' then ground(c, completed)
+    else
+      sequenceLength += 1
+      if sequenceLength >= MaxSequence then
+        sequence.clear()
+        state = State.Ground
+      else if c >= 0x30 && c <= 0x3f then sequence.append(c)
+      else if c >= 0x20 && c <= 0x2f then intermediates += 1
 
   private def controlString(c: Char, keep: Boolean): Unit =
     if c == Bel then endControlString()
@@ -348,29 +367,33 @@ final class AnsiParser:
     if run.nonEmpty then
       val text = run.result()
       run.clear()
-      if cursor < 0 then
+      if cells.isEmpty && cursor < 0 then
         spans += Span(text, current)
         if (tail.isEmpty || CharWidth.isPrintableAscii(tail)) && CharWidth.isPrintableAscii(text) then
           columns += text.length
           tail = CharWidth.asciiSymbol(text.charAt(text.length - 1))
         else
           // Only the final cluster can join the next run (even across SGR or a split surrogate).
+          // Cap retained tail length so alternating SGR + combining marks cannot cause quadratic rescanning.
           columns -= CharWidth.of(tail)
           CharWidth.graphemeClusters(Iterator(tail, text)).foreach { cluster =>
             columns += CharWidth.ofCluster(cluster)
-            tail = cluster
+            tail = if cluster.length <= MaxClusterLength then cluster else cluster.take(MaxClusterLength)
           }
       else
-        val cells = LineCells.of(spans)
-        cursor = cells.write(cursor, text, current)
-        replaceSpans(cells)
-        if cursor >= cells.width then cursor = -1
+        val active = ensureLineCells()
+        val at     = if cursor < 0 then active.width else cursor
+        cursor = active.write(at, text, current)
+        columns = active.width
+        if cursor >= active.width then cursor = -1
 
-  private def replaceSpans(cells: LineCells): Unit =
-    spans.clear()
-    spans ++= cells.spans
-    columns = cells.width
-    tail = cells.lastCluster
+  private def ensureLineCells(): LineCells =
+    cells.getOrElse {
+      val built = LineCells.of(spans)
+      spans.clear()
+      cells = Some(built)
+      built
+    }
 
   /** Width of flushed text. Callers flush first; tab expansion never rescans the growing line. */
   private def lineWidth: Int = columns
@@ -385,13 +408,17 @@ final class AnsiParser:
     */
   private def tab(): Unit =
     flushRun()
-    val width  = lineWidth
-    val column = if cursor < 0 then width else cursor
-    val target = (column / TabStop + 1) * TabStop
+    val width      = lineWidth
+    val column     = if cursor < 0 then width else cursor
+    val targetLong = (column.toLong / TabStop + 1L) * TabStop
+    val target     = math.min(targetLong, MaxLineColumns.toLong).toInt
     if target < width then cursor = target
     else
       cursor = -1
-      run.append(" " * (target - width))
+      val pad = math.min(target - width, math.max(0, MaxLineChars - lineChars))
+      if pad > 0 then
+        run.append(" " * pad)
+        lineChars += pad
 
   /** `ESC [ n K`: erase in line — `0` (the default) from the cursor to the end, `1` from the start through the cursor,
     * `2` the whole line. The cursor keeps its column, so text after an erase lands where it would on screen.
@@ -400,23 +427,28 @@ final class AnsiParser:
     val mode = if parameters.isEmpty then Some(0) else parameters.toIntOption
     mode.foreach { selected =>
       flushRun()
-      val cells  = LineCells.of(spans)
-      val column = if cursor < 0 then cells.width else cursor
+      val active = ensureLineCells()
+      val column = if cursor < 0 then active.width else cursor
       selected match
-        case 0 => cells.truncate(column)
-        case 1 => cells.blank(0, column + 1)
+        case 0 => active.truncate(column)
+        case 1 => active.blank(0, math.min(column.toLong + 1L, active.width.toLong).toInt)
         case 2 =>
-          cells.truncate(0)
-          cells.padTo(column)
+          active.truncate(0)
+          active.padTo(math.min(column, MaxLineColumns))
         case _ => ()
-      replaceSpans(cells)
-      cursor = if column >= cells.width then -1 else column
+      columns = active.width
+      cursor = if column >= active.width then -1 else column
     }
 
   /** Closes the current line. A line with no spans gets one empty span, the shape [[Text.raw]] gives an empty row. */
   private def endLine(): Line =
     flushRun()
     cursor = -1
+    cells.foreach { active =>
+      spans.clear()
+      spans ++= active.spans
+      cells = None
+    }
     val merged  = ArrayBuffer.empty[Span]
     val content = StringBuilder()
     var style   = spans.headOption.map(_.style).getOrElse(current)
@@ -430,6 +462,7 @@ final class AnsiParser:
     merged += Span(content.result(), style)
     spans.clear()
     columns = 0
+    lineChars = 0
     tail = ""
     Line(merged.toVector)
 
@@ -440,6 +473,15 @@ object AnsiParser:
 
   /** Malformed control sequences cannot retain arbitrary subprocess output indefinitely. */
   private val MaxSequence = 4096
+
+  /** Per-line UTF-16 character cap, bounding memory on hostile streams with no newline. */
+  private[core] val MaxLineChars = 1_048_576
+
+  /** Per-line display-column cap for cell grids and tab expansion. */
+  private[core] val MaxLineColumns = 1_048_576
+
+  /** Maximum UTF-16 code units kept in a single grapheme cluster across SGR or overwrite joins. */
+  private[core] val MaxClusterLength = 64
 
   private val Esc: Char = '\u001b'
   private val Bel: Char = '\u0007'
@@ -499,14 +541,15 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
       if w == 0 then
         // a zero-width cluster joins the cluster before it, as it would have had the two arrived together
         appendToLeadBefore(at, cluster)
-      else
+      else if at < AnsiParser.MaxLineColumns then
+        val boundedW = math.min(w, AnsiParser.MaxLineColumns - at)
         padTo(at)
-        (at until math.min(at + w, width)).foreach(clearClusterAt)
-        (at until at + w).foreach { index =>
+        (at until math.min(at + boundedW, width)).foreach(clearClusterAt)
+        (at until at + boundedW).foreach { index =>
           val entry = CellSlot(if index == at then cluster else "", if first then firstStyle else style)
           if index < width then columns(index) = entry else columns += entry
         }
-        at += w
+        at += boundedW
       first = false
     }
     at
@@ -524,9 +567,10 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
       columns(index) = columns(index).copy(cluster = " ")
     }
 
-  /** Extends the line with default-style spaces until it is `column` wide. */
+  /** Extends the line with default-style spaces until it is `column` wide (capped at [[AnsiParser.MaxLineColumns]]). */
   def padTo(column: Int): Unit =
-    while width < column do columns += CellSlot(" ", Style.Default)
+    val target = math.min(column, AnsiParser.MaxLineColumns)
+    while width < target do columns += CellSlot(" ", Style.Default)
 
   /** The line as spans, adjacent columns of one style merged into one span. */
   def spans: Seq[Span] =
@@ -546,14 +590,16 @@ private final class LineCells private (columns: ArrayBuffer[CellSlot]):
 
   private def appendGrapheme(cluster: String, graphemeWidth: Int, style: Style): Unit =
     if graphemeWidth == 0 then appendToLeadBefore(width, cluster)
-    else
+    else if width < AnsiParser.MaxLineColumns then
+      val boundedW = math.min(graphemeWidth, AnsiParser.MaxLineColumns - width)
       columns += CellSlot(cluster, style)
-      (1 until graphemeWidth).foreach(_ => columns += CellSlot("", style))
+      (1 until boundedW).foreach(_ => columns += CellSlot("", style))
 
   private def appendToLeadBefore(column: Int, cluster: String): Unit =
     leadBefore(column).foreach { lead =>
       val slot = columns(lead)
-      columns(lead) = slot.copy(cluster = slot.cluster + cluster)
+      if slot.cluster.length + cluster.length <= AnsiParser.MaxClusterLength then
+        columns(lead) = slot.copy(cluster = slot.cluster + cluster)
     }
 
   /** Replaces the whole cluster covering `index` with spaces, so writing over part of a wide character never leaves the

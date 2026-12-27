@@ -19,35 +19,54 @@ private[tui] object TerminalText:
   def isControl(c: Char): Boolean =
     c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f)
 
-  /** `text` with C0 controls, DEL and C1 controls removed, tab kept; `text` itself when it holds none. */
+  /** Whether `cp` is a Unicode bidirectional override, isolate, or directional mark that can visually reorder text to
+    * spoof filenames, commands, or URLs (Trojan Source class, CWE-1007).
+    */
+  def isBidiControl(cp: Int): Boolean =
+    (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x061c || cp == 0x200e || cp == 0x200f
+
+  /** `text` with C0 controls, DEL, C1 controls and Unicode bidi controls removed, tab kept; `text` itself when it holds
+    * none.
+    */
   def stripControls(text: String): String =
     if text.forall(isSafeText) then text else text.filter(isSafeText)
 
-  /** The OSC 8 open for `url`. An OSC string ends at BEL or ST, so a control character inside the URL would end the
-    * link early and let the rest execute as terminal commands; [[stripControls]] drops them. Link targets come from
-    * untrusted text, so this is a security boundary, and RFC 3986 §2 forbids these bytes in a URI anyway.
+  /** `text` with all C0 controls (including tab), DEL, C1 controls and Unicode bidi controls removed, for OSC payloads
+    * (hyperlinks, window titles, desktop notifications) where tabs are neither expected nor legal in URIs.
     */
-  def linkOpen(url: String): String = s"$Esc]8;;${stripControls(url)}$Esc\\"
+  def stripOscControls(text: String): String =
+    if text.forall(isSafeOscText) then text else text.filter(isSafeOscText)
 
-  /** `symbol`, or a single blank if it is empty or carries a control code: a control byte written verbatim would reach
-    * the terminal as if the application had emitted it, so the column is claimed and nothing is smuggled through.
+  /** The OSC 8 open for `url`. An OSC string ends at BEL or ST, so a control character inside the URL would end the
+    * link early and let the rest execute as terminal commands; [[stripOscControls]] drops all controls (including tab
+    * and bidi overrides). Link targets come from untrusted text, so this is a security boundary, and RFC 3986 §2
+    * forbids these bytes in a URI anyway.
+    */
+  def linkOpen(url: String): String = s"$Esc]8;;${stripOscControls(url)}$Esc\\"
+
+  /** `symbol`, or a single blank if it is empty or carries a control or bidi-override code: a control byte written
+    * verbatim would reach the terminal as if the application had emitted it, so the column is claimed and nothing is
+    * smuggled through.
     */
   def guardedSymbol(symbol: String): String =
     if symbol.isEmpty then " "
     else if CharWidth.isPrintableAscii(symbol) then symbol
-    else if containsControl(symbol) then " "
+    else if containsUnsafeChar(symbol) then " "
     else symbol
 
-  private def isSafeText(c: Char): Boolean = c == '\t' || !isControl(c)
+  private def isSafeText(c: Char): Boolean = c == '\t' || isSafeOscText(c)
+
+  private def isSafeOscText(c: Char): Boolean = !isControl(c) && !isBidiControl(c.toInt)
 
   /** A plain `charAt` loop rather than `codePoints().anyMatch(...)`: this runs for every non-ASCII cell of every frame,
     * and the stream that view allocates per call is a real cost on the render hot path.
     */
-  private def containsControl(symbol: String): Boolean =
+  private def containsUnsafeChar(symbol: String): Boolean =
     var index = 0
     var found = false
     while !found && index < symbol.length do
-      if isControl(symbol.charAt(index)) then found = true
+      val c = symbol.charAt(index)
+      if isControl(c) || isBidiControl(c.toInt) then found = true
       index += 1
     found
 end TerminalText

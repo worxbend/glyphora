@@ -60,7 +60,18 @@ object KittyGraphics:
       rows: Int,
       source: Option[Rect] = None,
   ): String =
-    val crop = source.fold("")(r => s"x=${r.x},y=${r.y},w=${r.width},h=${r.height},")
+    require(
+      io.worxbend.tui.core.GraphicPayload.isBase64(encoded),
+      "Kitty graphics payload must contain only base64 characters ([A-Za-z0-9+/=])",
+    )
+    require(
+      width >= 0 && height >= 0 && columns >= 0 && rows >= 0 && id >= 0,
+      "Kitty graphics parameters must be non-negative",
+    )
+    val crop = source.fold("") { r =>
+      require(r.x >= 0 && r.y >= 0 && r.width >= 0 && r.height >= 0, "Kitty graphics source rect must be non-negative")
+      s"x=${r.x},y=${r.y},w=${r.width},h=${r.height},"
+    }
     val keys = s"a=T,f=32,s=$width,v=$height,${crop}i=$id,c=$columns,r=$rows,C=1,q=2"
     if encoded.length <= ChunkSize then s"${Esc}_G$keys;$encoded$Esc\\"
     else

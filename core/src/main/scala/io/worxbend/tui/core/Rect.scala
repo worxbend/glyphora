@@ -51,10 +51,10 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     val top  = math.max(y, other.y)
     if isEmpty || other.isEmpty then Rect(left, top, 0, 0)
     else
-      val overlapRight  = math.min(right, other.right)
-      val overlapBottom = math.min(bottom, other.bottom)
-      if overlapRight <= left || overlapBottom <= top then Rect(left, top, 0, 0)
-      else Rect(left, top, overlapRight - left, overlapBottom - top)
+      val overlapRight  = math.min(x.toLong + width.toLong, other.x.toLong + other.width.toLong)
+      val overlapBottom = math.min(y.toLong + height.toLong, other.y.toLong + other.height.toLong)
+      if overlapRight <= left.toLong || overlapBottom <= top.toLong then Rect(left, top, 0, 0)
+      else Rect(left, top, (overlapRight - left.toLong).toInt, (overlapBottom - top.toLong).toInt)
 
   /** Whether the cell at `(x, y)` lies inside this rectangle. The coordinate pair overload is the primitive: rendering
     * bounds-checks per cell, and building a [[Position]] only to compare its two fields allocates on the hottest path
@@ -197,9 +197,11 @@ final case class Rect(x: Int, y: Int, width: Int, height: Int):
     else
       val left        = math.min(x, other.x)
       val top         = math.min(y, other.y)
-      val unionRight  = math.max(right, other.right)
-      val unionBottom = math.max(bottom, other.bottom)
-      Rect(left, top, unionRight - left, unionBottom - top)
+      val unionRight  = math.max(x.toLong + width.toLong, other.x.toLong + other.width.toLong)
+      val unionBottom = math.max(y.toLong + height.toLong, other.y.toLong + other.height.toLong)
+      val unionWidth  = math.min(Int.MaxValue.toLong, unionRight - left.toLong).toInt
+      val unionHeight = math.min(Int.MaxValue.toLong, unionBottom - top.toLong).toInt
+      Rect(left, top, unionWidth, unionHeight)
 
 object Rect:
   val Zero: Rect = Rect(0, 0, 0, 0)

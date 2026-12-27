@@ -341,12 +341,18 @@ private[terminal] final class InputDecoder(
   private def captureControlString(skip: ControlStringSkip): Unit =
     replies.captureControlString(skip.payload.result())
 
-  /** Continues `skip` until the terminator, the length cap, a timeout, or the next wake — see [[skipControlString]]. */
+  /** Continues `skip` until the terminator, the length cap, a timeout, or the next wake — see [[skipControlString]].
+    *
+    * A truncated control string whose `ESC` opens another control string (`ESC ]`, `ESC P`, `ESC _`) restarts the loop
+    * iteratively rather than recursing through [[decodeEscapeBody]], so repeated malformed introducers cannot overflow
+    * the call stack.
+    */
   private def resumeControlString(skip: ControlStringSkip): Option[Event] =
+    var active                = skip
     var result: Option[Event] = None
     try
-      while controlString.contains(skip) && (skip.afterEsc || skip.consumed < MaxControlStringLength) do
-        if skip.afterEsc then
+      while controlString.contains(active) && (active.afterEsc || active.consumed < MaxControlStringLength) do
+        if active.afterEsc then
           val terminator = nextInSequence()
           controlString = None
           // `ESC \` ends the string and means nothing else; anything else after the ESC is a new sequence that has to be
@@ -354,7 +360,10 @@ private[terminal] final class InputDecoder(
           // invented keypress this class promises never to report. A wake inside *that* sequence has re-queued what it
           // consumed by the time it reaches here; the `ESC` that opened it goes back in front, and the next decode
           // re-parses it whole.
-          if terminator == '\\' then captureControlString(skip)
+          if terminator == '\\' then captureControlString(active)
+          else if terminator == ']' || terminator == 'P' || terminator == '_' then
+            active = ControlStringSkip()
+            controlString = Some(active)
           else if terminator >= 0 then
             result =
               try decodeEscapeBody(terminator)
@@ -365,14 +374,14 @@ private[terminal] final class InputDecoder(
                   None
         else
           val c = nextInSequence()
-          skip.consumed += 1
+          active.consumed += 1
           if c == Bel then
             controlString = None
-            captureControlString(skip)
+            captureControlString(active)
           else if c < 0 then controlString = None
-          else if c == Esc then skip.afterEsc = true
-          else if skip.payload.length < MaxCapturedControlString then skip.payload.append(c.toChar)
-      if skip.consumed >= MaxControlStringLength && controlString.contains(skip) then controlString = None
+          else if c == Esc then active.afterEsc = true
+          else if active.payload.length < MaxCapturedControlString then active.payload.append(c.toChar)
+      if active.consumed >= MaxControlStringLength && controlString.contains(active) then controlString = None
       result
     catch
       // the wake consumed no character: the skip, its terminator state and its length budget stay exactly as they are,
@@ -543,16 +552,20 @@ private[terminal] final class InputDecoder(
     */
   private def decodeWindowReport(params: String): Option[Event] =
     parameterNumbers(parameterFields(params)).flatMap {
-      case Seq(TextAreaReport, height, width) if height >= 0 && width >= 0            =>
+      case Seq(TextAreaReport, height, width)
+          if height >= 0 && width >= 0 && height <= MaxPixelDimension && width <= MaxPixelDimension =>
         replies.captureTextAreaReport(Size(width, height))
         None
-      case InBandResizeReport +: rows +: columns +: pixels if rows > 0 && columns > 0 =>
+      case InBandResizeReport +: rows +: columns +: pixels
+          if rows > 0 && columns > 0 && rows <= MaxWindowDimension && columns <= MaxWindowDimension =>
         val pixelSize = pixels match
-          case height +: width +: _ if height > 0 && width > 0 => Some(Size(width, height))
-          case _                                               => None
+          case height +: width +: _
+              if height > 0 && width > 0 && height <= MaxPixelDimension && width <= MaxPixelDimension =>
+            Some(Size(width, height))
+          case _ => None
         replies.captureInBandPixels(pixelSize)
         Some(Event.Resize(Size(columns, rows)))
-      case _                                                                          => None
+      case _ => None
     }
 
   /** A CSI key sequence: the modifier, when the sequence carries one, is the second parameter. */
@@ -949,6 +962,14 @@ private[terminal] object InputDecoder:
 
   /** How long to wait for the rest of an escape sequence — and therefore how long a lone `ESC` takes to report. */
   val DefaultEscapeTimeoutMillis: Long = 50L
+
+  /** Maximum rows/columns accepted from an in-band resize report (`CSI 48 ; rows ; cols t`), matching `Console`'s
+    * `COLUMNS`/`LINES` ceiling so a crafted stdin sequence cannot trigger gigabyte frame allocations.
+    */
+  private[terminal] val MaxWindowDimension: Int = 10_000
+
+  /** Maximum pixel width/height accepted from XTWINOPS 14 or mode 2048 pixel reports. */
+  private[terminal] val MaxPixelDimension: Int = 100_000
 
   /** How a CSI sequence ended, as read off the wire by `InputDecoder.scanCsi`.
     *

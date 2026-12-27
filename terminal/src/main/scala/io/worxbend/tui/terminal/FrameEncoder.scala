@@ -251,7 +251,11 @@ object FrameEncoder:
       val row = StringBuilder()
       var x   = buffer.area.x
       while x < buffer.area.right do
-        if !buffer.isContinuation(x, y) then row ++= guarded(buffer.get(x, y).symbol)
+        if !buffer.isContinuation(x, y) then
+          val cell = buffer.get(x, y)
+          // Plain output drops SGR styling, so `Modifiers.Hidden` cells must be blanked rather than printed in clear.
+          if cell.style.modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden) then row += ' '
+          else row ++= guarded(cell.symbol)
         x += 1
       rows += trimRightBlanks(row.result())
       y += 1

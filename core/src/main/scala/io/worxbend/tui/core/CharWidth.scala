@@ -367,7 +367,10 @@ object CharWidth:
     else clusterWidth(cluster, WidthMode.Narrow)
 
   private def isControlCluster(cluster: String): Boolean =
-    cluster.nonEmpty && Character.isISOControl(cluster.codePointAt(0))
+    if cluster.isEmpty then false
+    else
+      val cp = cluster.codePointAt(0)
+      Character.isISOControl(cp) || TerminalText.isBidiControl(cp)
 
   private[core] def clusterWidth(cluster: String, mode: WidthMode): Int =
     if cluster.isEmpty then 0
@@ -457,7 +460,7 @@ object CharWidth:
     next < cluster.length && isRegionalIndicator(cluster.codePointAt(next))
 
   private def isClusterContinuation(cp: Int): Boolean =
-    isZeroWidth(cp) || isEmojiModifier(cp)
+    !TerminalText.isBidiControl(cp) && (isZeroWidth(cp) || isEmojiModifier(cp))
 
   private def isZeroWidth(cp: Int): Boolean =
     val category = Character.getType(cp)

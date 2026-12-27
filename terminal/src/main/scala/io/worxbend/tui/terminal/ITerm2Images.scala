@@ -31,7 +31,12 @@ object ITerm2Images:
 
   /** [[display]] with the payload already computed by [[payload]]. */
   def display(encoded: String, columns: Int, rows: Int): String =
+    require(
+      io.worxbend.tui.core.GraphicPayload.isBase64(encoded),
+      "iTerm2 image payload must contain only base64 characters ([A-Za-z0-9+/=])",
+    )
+    require(columns >= 0 && rows >= 0, "iTerm2 image dimensions must be non-negative")
     // base64 of n bytes is 4 * ceil(n / 3) characters, minus the padding; recovering n avoids decoding to count it
     val padding = encoded.reverseIterator.takeWhile(_ == '=').size
-    val size    = encoded.length / 4 * 3 - padding
+    val size    = math.max(0L, encoded.length.toLong / 4L * 3L - padding.toLong)
     s"$Esc]1337;File=inline=1;size=$size;width=$columns;height=$rows;preserveAspectRatio=0;doNotMoveCursor=1:$encoded$Bel"

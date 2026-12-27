@@ -914,11 +914,12 @@ object Buffer:
 
   /** The largest number of cells one buffer can hold.
     *
-    * Every plane of a buffer is a single flat array indexed by `(row * width) + column`, and a JVM array is indexed by
-    * an `Int`, so `Int.MaxValue` cells is the hard ceiling of that representation. A rectangle above it is rejected by
-    * the constructor. For scale, a 1000x1000 terminal is one million cells, four thousand times under this limit.
+    * Every plane of a buffer is a single flat array indexed by `(row * width) + column`, and HotSpot reserves up to
+    * eight words for array headers (`Int.MaxValue - 8`), matching [[RgbaImage]]. A rectangle above this ceiling is
+    * rejected by the constructor rather than failing with a VM array-limit `OutOfMemoryError`. For scale, a 1000x1000
+    * terminal is one million cells, two thousand times under this limit.
     */
-  val MaxCells: Long = Int.MaxValue.toLong
+  val MaxCells: Long = (Int.MaxValue - 8).toLong
 
   /** The [[DiffDirective]] ordinals the diff loop compares against, resolved once rather than per cell. */
   private val DefaultCode: Byte            = DiffDirective.Default.ordinal.toByte

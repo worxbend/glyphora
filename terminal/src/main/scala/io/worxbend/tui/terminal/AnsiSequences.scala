@@ -231,7 +231,7 @@ private[terminal] object AnsiSequences:
     * commands. Titles come from the same untrusted places link targets do — a filename, a branch name, a fetched page's
     * `<title>`.
     */
-  def setTitle(title: String): String = s"$Esc]2;${stripControls(title)}$Esc\\"
+  def setTitle(title: String): String = s"$Esc]2;${TerminalText.stripOscControls(title)}$Esc\\"
 
   /** XTerm `CSI 22;2t` — pushes the terminal's current window title onto its own title stack.
     *
@@ -344,8 +344,8 @@ private[terminal] object AnsiSequences:
     * notifications.
     */
   def desktopNotification(protocol: DesktopNotificationProtocol, title: String, body: String): String =
-    val safeTitle = stripControls(title).replace(";", ",")
-    val safeBody  = stripControls(body)
+    val safeTitle = TerminalText.stripOscControls(title).replace(";", ",")
+    val safeBody  = TerminalText.stripOscControls(body)
     protocol match
       case DesktopNotificationProtocol.Osc9   =>
         val text = if safeTitle.isEmpty then safeBody else s"$safeTitle: $safeBody"

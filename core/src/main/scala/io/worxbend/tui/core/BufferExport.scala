@@ -57,22 +57,24 @@ object BufferExport:
     * every linked run. The picture is `area.width * cellWidth` by `area.height * cellHeight` pixels.
     */
   def svg(buffer: Buffer, options: ExportOptions = ExportOptions()): String =
-    val width    = buffer.area.width * options.cellWidth
-    val height   = buffer.area.height * options.cellHeight
-    val fontSize = math.max(1, math.round(options.cellHeight * 0.72).toInt)
-    val layout   = SvgLayout(
+    val cellWidth  = math.max(1, options.cellWidth)
+    val cellHeight = math.max(1, options.cellHeight)
+    val width      = buffer.area.width.toLong * cellWidth.toLong
+    val height     = buffer.area.height.toLong * cellHeight.toLong
+    val fontSize   = math.max(1L, math.round(cellHeight * 0.72))
+    val layout     = SvgLayout(
       buffer.area,
-      options.cellWidth,
-      options.cellHeight,
-      math.round(options.cellHeight * 0.75).toInt,
+      cellWidth.toLong,
+      cellHeight.toLong,
+      math.round(cellHeight * 0.75),
     )
-    val out      = StringBuilder()
+    val out        = StringBuilder()
     out ++= s"""<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height" viewBox="0 0 $width $height""""
-    out ++= s""" font-family="${escapeXml(options.font)}" font-size="$fontSize">\n"""
+    out ++= s""" font-family="${escapeXml(sanitizeCssFont(options.font))}" font-size="$fontSize">\n"""
     if options.title.nonEmpty then out ++= s"  <title>${escapeXml(options.title)}</title>\n"
     out ++= s"""  <rect width="100%" height="100%" fill="${hex(resolveBackground(options))}"/>\n"""
-    val rects    = StringBuilder()
-    val texts    = StringBuilder()
+    val rects      = StringBuilder()
+    val texts      = StringBuilder()
     segments(buffer).foreach { run =>
       val painted = Painted(run.style, options)
       appendSvgBackground(rects, run, painted, layout)
@@ -82,9 +84,9 @@ object BufferExport:
     out ++= "  <g>\n" ++= texts ++= "  </g>\n</svg>\n"
     out.result()
 
-  private final case class SvgLayout(area: Rect, cellWidth: Int, cellHeight: Int, baseline: Int):
-    def xOf(column: Int): Int = (column - area.x) * cellWidth
-    def yOf(row: Int): Int    = (row - area.y) * cellHeight
+  private final case class SvgLayout(area: Rect, cellWidth: Long, cellHeight: Long, baseline: Long):
+    def xOf(column: Int): Long = (column.toLong - area.x.toLong) * cellWidth
+    def yOf(row: Int): Long    = (row.toLong - area.y.toLong) * cellHeight
 
   private def appendSvgBackground(
       out: StringBuilder,
@@ -95,7 +97,7 @@ object BufferExport:
     painted.background.foreach { color =>
       val x     = layout.xOf(run.x)
       val y     = layout.yOf(run.y)
-      val width = run.columns * layout.cellWidth
+      val width = run.columns.toLong * layout.cellWidth
       out ++= s"""  <rect x="$x" y="$y" width="$width" height="${layout.cellHeight}" fill="${hex(color)}"/>\n"""
     }
 
@@ -109,7 +111,7 @@ object BufferExport:
     if shown.nonEmpty && !painted.hidden then
       val x          = layout.xOf(run.x)
       val y          = layout.yOf(run.y) + layout.baseline
-      val textWidth  = CharWidth.of(shown) * layout.cellWidth
+      val textWidth  = CharWidth.of(shown).toLong * layout.cellWidth
       val attributes = StringBuilder()
       attributes ++= s""" x="$x" y="$y" textLength="$textWidth" lengthAdjust="spacingAndGlyphs""""
       attributes ++= s""" fill="${hex(painted.foreground)}" xml:space="preserve""""
@@ -129,7 +131,7 @@ object BufferExport:
     if options.title.nonEmpty then out ++= s"<title>${escapeXml(options.title)}</title>\n"
     out ++= "</head>\n<body>\n"
     out ++= s"""<pre style="background:${hex(resolveBackground(options))};"""
-    out ++= s"""color:${hex(resolveForeground(options))};font-family:${escapeXml(options.font)};"""
+    out ++= s"""color:${hex(resolveForeground(options))};font-family:${escapeXml(sanitizeCssFont(options.font))};"""
     out ++= s"""line-height:1.2;padding:1em;margin:0">"""
     var y   = buffer.area.y
     segments(buffer).foreach { run =>
@@ -378,14 +380,43 @@ object BufferExport:
       catch case _: URISyntaxException => None
     scheme.filter(name => name.equalsIgnoreCase("http") || name.equalsIgnoreCase("https")).map(_ => url)
 
-  private def escapeXml(text: String): String =
-    val out = StringBuilder()
-    text.foreach {
-      case '&'   => out ++= "&amp;"
-      case '<'   => out ++= "&lt;"
-      case '>'   => out ++= "&gt;"
-      case '"'   => out ++= "&quot;"
-      case '\''  => out ++= "&#39;"
-      case other => out += other
+  /** Validates a `font-family` stack for inline CSS context, falling back to [[ExportOptions.DefaultFont]] when it
+    * contains CSS declaration/rule delimiters or control characters that could inject extra properties (`url(...)`).
+    */
+  private def sanitizeCssFont(font: String): String =
+    val trimmed = font.trim
+    val safe    = trimmed.nonEmpty && trimmed.forall { c =>
+      !TerminalText.isControl(c) && !TerminalText.isBidiControl(c.toInt) &&
+      c != ';' && c != ':' && c != '{' && c != '}' && c != '(' && c != ')' && c != '\\' && c != '<' && c != '>'
     }
+    if safe then trimmed else ExportOptions.DefaultFont
+
+  /** Escapes XML special characters and drops code points that XML 1.0 forbids (C0 controls other than tab/LF/CR,
+    * unpaired surrogates, `U+FFFE`, `U+FFFF`) and Unicode bidi overrides so exports always parse as valid XML/SVG.
+    */
+  private def escapeXml(text: String): String =
+    val out   = StringBuilder()
+    var index = 0
+    while index < text.length do
+      val c = text.charAt(index)
+      if Character.isHighSurrogate(c) then
+        if index + 1 < text.length && Character.isLowSurrogate(text.charAt(index + 1)) then
+          out += c
+          out += text.charAt(index + 1)
+          index += 2
+        else index += 1
+      else if Character.isLowSurrogate(c) then index += 1
+      else
+        c match
+          case '&'                                                                        => out ++= "&amp;"
+          case '<'                                                                        => out ++= "&lt;"
+          case '>'                                                                        => out ++= "&gt;"
+          case '"'                                                                        => out ++= "&quot;"
+          case '\''                                                                       => out ++= "&#39;"
+          case other if isValidXmlChar(other) && !TerminalText.isBidiControl(other.toInt) => out += other
+          case _                                                                          => ()
+        index += 1
     out.result()
+
+  private def isValidXmlChar(c: Char): Boolean =
+    c == '\t' || c == '\n' || c == '\r' || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd)

@@ -51,8 +51,9 @@ private[terminal] object MouseReports:
     */
   def sgr(params: Seq[Int], isPress: Boolean): Option[Event] =
     params match
-      case Seq(button, column, row) => event(button, column - 1, row - 1, isPress)
-      case _                        => None
+      case Seq(button, column, row) if button >= 0 =>
+        event(button, zeroBased(column), zeroBased(row), isPress)
+      case _                                       => None
 
   /** urxvt mouse report `CSI b ; x ; y M` (DEC mode 1015).
     *
@@ -71,8 +72,11 @@ private[terminal] object MouseReports:
     params match
       case Seq(button, column, row) if button >= X10Bias =>
         val bits = button - X10Bias
-        event(bits, column - 1, row - 1, isPressFromBits(bits))
+        event(bits, zeroBased(column), zeroBased(row), isPressFromBits(bits))
       case _                                             => None
+
+  /** Clamps a one-based wire coordinate to a non-negative zero-based index without underflowing `Int.MinValue`. */
+  private def zeroBased(oneBased: Int): Int = if oneBased <= 1 then 0 else oneBased - 1
 
   /** Legacy X10 mouse report `CSI M b x y`: three raw bytes, each the value biased by 32.
     *

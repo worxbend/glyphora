@@ -77,16 +77,20 @@ object KeyEvent:
     */
   def parse(spec: String): Either[String, KeyEvent] =
     @annotation.tailrec
-    def stripModifiers(rest: String, modifiers: KeyModifiers): (String, KeyModifiers) =
+    def stripModifiers(text: String, offset: Int, modifiers: KeyModifiers): (String, KeyModifiers) =
       ModifierNames.collectFirst {
-        case (name, modifier) if rest.regionMatches(true, 0, s"$name+", 0, name.length + 1) => (name, modifier)
+        case (name, modifier)
+            if offset + name.length < text.length &&
+              text.charAt(offset + name.length) == '+' &&
+              text.regionMatches(true, offset, name, 0, name.length) =>
+          (name, modifier)
       } match
-        case Some((name, modifier)) => stripModifiers(rest.drop(name.length + 1), modifiers | modifier)
-        case None                   => (rest, modifiers)
+        case Some((name, modifier)) => stripModifiers(text, offset + name.length + 1, modifiers | modifier)
+        case None                   => (if offset == 0 then text else text.drop(offset), modifiers)
 
     if spec.isEmpty then Left("empty spec")
     else
-      val (rawKeyName, modifiers) = stripModifiers(dropLeadingPadding(spec), KeyModifiers.None)
+      val (rawKeyName, modifiers) = stripModifiers(dropLeadingPadding(spec), 0, KeyModifiers.None)
       val keyName                 = dropSurroundingPadding(rawKeyName)
       if keyName.isEmpty then Left("no key name (only modifiers)")
       else

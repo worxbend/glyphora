@@ -7,6 +7,7 @@ import org.jline.utils.InfoCmp
 
 import java.io.{FileDescriptor, FileOutputStream, IOException, PrintWriter}
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.{Duration, FiniteDuration}
 import scala.concurrent.duration.DurationInt
@@ -418,10 +419,11 @@ final class JLine3Backend private (
   override def reserveInlineRows(rows: Int): Either[BackendError, Unit] =
     if rows <= 0 then Right(())
     else
+      val bounded = math.min(rows, InputDecoder.MaxWindowDimension)
       Backend.attempt {
         screenOwnership.synchronized {
-          write("\n".repeat(rows))
-          inlineRows = rows
+          write("\n".repeat(bounded))
+          inlineRows = bounded
           requestFullRedraw()
         }
       }
@@ -1002,11 +1004,16 @@ object JLine3Backend:
     */
   private[terminal] def stopSelf(): Unit =
     try
-      val pid     = ProcessHandle.current().pid()
-      val stopped = ProcessBuilder("kill", "-STOP", pid.toString).start()
-      // bounded, not forever: this runs on a signal-handler thread holding no monitor, and a wedged `kill` child would
-      // otherwise park it for good. The child is destroyed rather than reaped once it outlives the wait; the SIGSTOP it
-      // was sent either already landed or was never going to.
-      if !stopped.waitFor(1L, TimeUnit.SECONDS) then
-        val _ = stopped.destroyForcibly()
+      resolveKillBinary().foreach { killBinary =>
+        val pid     = ProcessHandle.current().pid()
+        val stopped = ProcessBuilder(killBinary, "-STOP", pid.toString).start()
+        // bounded, not forever: this runs on a signal-handler thread holding no monitor, and a wedged `kill` child
+        // would otherwise park it for good. The child is destroyed rather than reaped once it outlives the wait; the
+        // SIGSTOP it was sent either already landed or was never going to.
+        if !stopped.waitFor(1L, TimeUnit.SECONDS) then
+          val _ = stopped.destroyForcibly()
+      }
     catch case NonFatal(_) => ()
+
+  private def resolveKillBinary(): Option[String] =
+    Seq("/bin/kill", "/usr/bin/kill").find(path => Files.isExecutable(Path.of(path)))
