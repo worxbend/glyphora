@@ -174,6 +174,7 @@ export io.worxbend.tui.core.{
   Effect,
   Flex,
   GlyphSupport,
+  Interpolable,
   KeyCode,
   KeyEvent,
   Line,

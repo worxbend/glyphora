@@ -1,14 +1,15 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Easing, Tween}
+import io.worxbend.tui.core.{Easing, Interpolable, Spring, Tween}
 import io.worxbend.tui.runtime.{Cancelable, RenderThread, Signal}
 
 import java.util.concurrent.ConcurrentHashMap
 import scala.collection.mutable
 import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration}
 
-/** Moves a numeric signal from its current value to `target` over `duration`, easing with `easing`, on the ticks the
-  * run already has — sugar over [[Tween]] for the value a view consumes, with no `onTick` and no elapsed counter.
+/** Moves an [[Interpolable]] signal from its current value to `target` over `duration`, easing with `easing`, on the
+  * ticks the run already has — sugar over [[Tween]] for the value a view consumes, with no `onTick` and no elapsed
+  * counter.
   *
   * {{{
   * private val ratio = Signal(0.0)
@@ -16,12 +17,13 @@ import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration}
   * gauge(ratio.get)
   * }}}
   *
-  * Each tick samples the tween at the time elapsed since the start and `set`s the signal, so the view repaints through
-  * the ordinary reactive path; the last sample is exactly `target`. Starting another `animateTo` on the same signal
-  * replaces the motion in flight from wherever the value has got to. The returned handle stops the motion where it is.
+  * Each tick samples the tween at the time elapsed since the start and `set`s the signal through `interp.interpolate`,
+  * so the view repaints through the ordinary reactive path; the last sample writes `target` itself. Starting another
+  * `animateTo` or `springTo` on the same signal replaces the motion in flight from wherever the value has got to. The
+  * returned handle stops the motion where it is.
   *
-  * Defined for `Signal[Double]` and `Signal[Int]` through [[AnimatedValue]] — an `Int` signal rounds each sample half
-  * up, so a scroll offset or a column width moves in whole cells and lands exactly on `target`.
+  * Defined for any type with an [[Interpolable]] instance — built-in instances cover `Double`, `Int`, `Color`,
+  * `Position`, and `Rect`.
   *
   * Time is the run's own clock — the `nanoTime` handed to `TuiApp.runWith`, so a `ManualClock` steps it in tests — and
   * ticks come from a configured `tickRate` when the app has one, and from the ambient ticker (the one that spins a
@@ -31,20 +33,31 @@ import scala.concurrent.duration.{Duration, DurationLong, FiniteDuration}
   * Render-thread only, like `Signal.set` itself: start it from a handler, a timer body or `onStart`, and cancel it from
   * the same thread. Motions belong to the run that started them and are dropped when it ends.
   */
-extension [A](signal: Signal[A])(using value: AnimatedValue[A])
+extension [A](signal: Signal[A])(using interp: Interpolable[A])
   def animateTo(target: A, duration: FiniteDuration, easing: Easing = Easing.QuadOut): Cancelable =
-    SignalMotion.start(
-      signal,
-      value.toDouble(signal.peek),
-      value.toDouble(target),
-      duration,
-      easing,
-      sample => signal.set(value.fromDouble(sample)),
-    )
+    SignalMotion.startTween(signal, signal.peek, target, duration, easing, interp)
 
-/** The numeric types [[animateTo]] is defined for: how a value becomes the `Double` a [[Tween]] moves, and how a sample
-  * becomes a value again. `Double` is the identity; `Int` rounds half up. Sealed, because a tween over anything else is
-  * a different feature — interpolating a `Color` or a `Rect` is not a rounding rule.
+  /** Moves an [[Interpolable]] signal from its current value to `target` using a damped [[Spring]] integrator driven
+    * across normalized progress `0.0 -> 1.0`.
+    *
+    * {{{
+    * private val pos = Signal(Position(0, 0))
+    * button("move")(pos.springTo(Position(20, 4), frequency = 12.0, damping = 0.75))
+    * }}}
+    *
+    * Unlike [[animateTo]], a spring has no fixed duration: each tick advances the spring by the run's clock delta
+    * (sub-stepped automatically for numerical stability and clamped against huge pauses). Once the spring settles
+    * (`Spring.settled`), it writes `target` itself and removes the motion so the ambient ticker stands down. Starting
+    * another `springTo` or `animateTo` on the same signal replaces the motion in flight from its current value.
+    *
+    * `frequency` and `damping` must be positive and finite (matching [[Spring]]); invalid values throw
+    * `IllegalArgumentException` without disturbing any motion already in flight. Render-thread only, like `Signal.set`.
+    */
+  def springTo(target: A, frequency: Double = 12.0, damping: Double = 0.75): Cancelable =
+    SignalMotion.startSpring(signal, signal.peek, target, frequency, damping, interp)
+
+/** Retained for source compatibility with callers that name the numeric adapter directly. [[animateTo]] and
+  * [[springTo]] now resolve through [[io.worxbend.tui.core.Interpolable Interpolable]].
   */
 sealed trait AnimatedValue[A]:
   def toDouble(value: A): Double
@@ -66,14 +79,64 @@ object AnimatedValue:
   * Per loop for the same reason `AnimationClock` is: a motion `set`s a signal, which is confined to the render thread
   * that owns it, and two runners in one JVM are two such threads. The map is concurrent only so that a loop can be
   * looked up from any thread; each loop's own entry — its motions, its clock — is touched by that loop's render thread
-  * alone, which `start` and its handle enforce with `RenderThread.checkRenderThread`. `TuiApp` attaches a run's clock
+  * alone, which `start*` and its handle enforce with `RenderThread.checkRenderThread`. `TuiApp` attaches a run's clock
   * and wake-up in `onStart` and releases the entry on exit; a caller belonging to no attached run gets the system clock
   * and no wake-up, which is enough for a unit test that steps motions itself.
   */
 private[dsl] object SignalMotion:
 
-  private final class Motion(val startNanos: Long, val tween: Tween, val apply: Double => Unit):
+  private val MaxSpringDt: Double      = 0.25
+  private val DefaultSubStep: Double   = 1.0 / 60.0
+  private val MaxSubSteps: Int         = 256
+  private val RemainderEpsilon: Double = 1e-9
+
+  private enum MotionStep:
+    case Running(apply: () => Unit)
+    case Done(apply: () => Unit)
+    case Hold
+
+  private sealed trait Motion:
     var cancelled: Boolean = false
+    def step(nowNanos: Long): MotionStep
+
+  private final class TweenMotion(
+      val startNanos: Long,
+      val tween: Tween,
+      val applySample: Double => Unit,
+      val applyTarget: () => Unit,
+  ) extends Motion:
+    def step(nowNanos: Long): MotionStep =
+      val elapsed = (nowNanos - startNanos).nanos
+      // the finishing tick writes `target` itself: `from + (to - from) * 1` can round off it, and stays NaN from NaN
+      if tween.isDone(elapsed) then MotionStep.Done(applyTarget)
+      else MotionStep.Running(() => applySample(tween.at(elapsed)))
+
+  private final class SpringMotion(
+      private var lastNanos: Long,
+      val spring: Spring,
+      val applySample: Double => Unit,
+      val applyTarget: () => Unit,
+  ) extends Motion:
+    private var state: Spring.State = Spring.State(0.0, 0.0)
+
+    def step(nowNanos: Long): MotionStep =
+      val rawDt = (nowNanos - lastNanos) / 1e9
+      lastNanos = nowNanos
+      if rawDt <= 0.0 then MotionStep.Hold
+      else
+        val dt        = math.min(rawDt, MaxSpringDt)
+        val rawFull   = math.floor(dt / spring.deltaTime)
+        val fullSteps =
+          if rawFull.isFinite && rawFull > 0.0 then math.min(MaxSubSteps.toDouble, rawFull).toInt else 0
+        var i         = 0
+        while i < fullSteps && !spring.settled(state, 1.0) do
+          state = spring.step(state, 1.0)
+          i += 1
+        val remainder = dt - fullSteps * spring.deltaTime
+        if !spring.settled(state, 1.0) && fullSteps < MaxSubSteps && remainder > RemainderEpsilon then
+          state = Spring(spring.frequency, spring.damping, remainder).step(state, 1.0)
+        if spring.settled(state, 1.0) then MotionStep.Done(applyTarget)
+        else MotionStep.Running(() => applySample(state.position))
 
   private final class Loop(val clock: () => Long, val wake: () => Unit):
     val motions: mutable.LinkedHashMap[Signal[?], Motion] = mutable.LinkedHashMap.empty
@@ -83,6 +146,15 @@ private[dsl] object SignalMotion:
   private def loop: Loop =
     val key = RenderThread.capture()
     Option(loops.get(key)).getOrElse(loops.computeIfAbsent(key, _ => Loop(() => System.nanoTime(), () => ())))
+
+  private def removeIfCurrent(current: Loop, signal: Signal[?], motion: Motion): Unit =
+    if current.motions.get(signal).exists(_ eq motion) then
+      val _ = current.motions.remove(signal)
+
+  /** Half the semi-implicit Euler stability limit (`h_max = 2 / (d + sqrt(d^2 + 1))`), capped at 60 Hz. */
+  private def stableSubStep(frequency: Double, damping: Double): Double =
+    val safeStepSize = 1.0 / (damping + math.sqrt(damping * damping + 1.0))
+    math.min(DefaultSubStep, safeStepSize / frequency)
 
   /** Binds the calling thread's render loop to `clock` (the run's `nanoTime`) and `wake` (its redraw request). */
   private[dsl] def attachToCurrentLoop(clock: () => Long, wake: () => Unit): Unit =
@@ -103,44 +175,76 @@ private[dsl] object SignalMotion:
         val now      = current.clock()
         val snapshot = current.motions.toVector
         snapshot.foreach { case (signal, motion) =>
-          if motion.cancelled then
-            if current.motions.get(signal).exists(_ eq motion) then
-              val _ = current.motions.remove(signal)
+          if motion.cancelled then removeIfCurrent(current, signal, motion)
           else
-            val elapsed = (now - motion.startNanos).nanos
-            // the finishing tick writes `to` itself: `from + (to - from) * 1` can round off it, and stays NaN from NaN
-            if motion.tween.isDone(elapsed) then
-              if current.motions.get(signal).exists(_ eq motion) then
-                val _ = current.motions.remove(signal)
-              motion.apply(motion.tween.to)
-            else motion.apply(motion.tween.at(elapsed))
+            motion.step(now) match
+              case MotionStep.Done(apply)    =>
+                removeIfCurrent(current, signal, motion)
+                apply()
+              case MotionStep.Running(apply) =>
+                apply()
+              case MotionStep.Hold           =>
+                ()
         }
     }
 
-  private[dsl] def start(
-      signal: Signal[?],
-      from: Double,
-      to: Double,
+  private def snap[A](signal: Signal[A], target: A): Cancelable =
+    // still replaces the motion in flight, or its next sample would overwrite `target`; a lookup, not `loop`, so a
+    // call outside any run allocates no Loop
+    Option(loops.get(RenderThread.capture())).foreach(_.motions.remove(signal))
+    signal.set(target)
+    () => ()
+
+  private def register(signal: Signal[?], motion: Motion): Cancelable =
+    val current = loop
+    current.motions.update(signal, motion)
+    // the ambient ticker is retargeted after a frame, so a run with no tick rate owes one frame before it ticks
+    current.wake()
+    () =>
+      RenderThread.checkRenderThread()
+      motion.cancelled = true
+      removeIfCurrent(current, signal, motion)
+
+  private[dsl] def startTween[A](
+      signal: Signal[A],
+      from: A,
+      target: A,
       duration: FiniteDuration,
       easing: Easing,
-      apply: Double => Unit,
+      interp: Interpolable[A],
   ): Cancelable =
     // before any `loops` access: off the render thread `capture()` still finds the sole loop, whose map is unguarded
     RenderThread.checkRenderThread()
-    if duration <= Duration.Zero || from == to then
-      // still replaces the motion in flight, or its next sample would overwrite `to`; a lookup, not `loop`, so a call
-      // outside any run allocates no Loop
-      Option(loops.get(RenderThread.capture())).foreach(_.motions.remove(signal))
-      apply(to)
-      () => ()
+    if duration <= Duration.Zero || from == target then snap(signal, target)
     else
       val current = loop
-      val motion  = Motion(current.clock(), Tween(from, to, duration, easing), apply)
-      current.motions.update(signal, motion)
-      // the ambient ticker is retargeted after a frame, so a run with no tick rate owes one frame before it ticks
-      current.wake()
-      () =>
-        RenderThread.checkRenderThread()
-        motion.cancelled = true
-        if current.motions.get(signal).exists(_ eq motion) then
-          val _ = current.motions.remove(signal)
+      val motion  = TweenMotion(
+        current.clock(),
+        Tween(0.0, 1.0, duration, easing),
+        sample => signal.set(interp.interpolate(from, target, sample)),
+        () => signal.set(target),
+      )
+      register(signal, motion)
+
+  private[dsl] def startSpring[A](
+      signal: Signal[A],
+      from: A,
+      target: A,
+      frequency: Double,
+      damping: Double,
+      interp: Interpolable[A],
+  ): Cancelable =
+    RenderThread.checkRenderThread()
+    require(frequency > 0 && !frequency.isInfinite, s"a spring needs a positive finite frequency, got $frequency")
+    require(damping > 0 && !damping.isInfinite, s"a spring needs positive finite damping, got $damping")
+    val spring = Spring(frequency, damping, stableSubStep(frequency, damping))
+    if from == target then snap(signal, target)
+    else
+      val current = loop
+      val motion  = SpringMotion(
+        current.clock(),
+        spring,
+        sample => signal.set(interp.interpolate(from, target, sample)),
+        () => signal.set(target),
+      )
+      register(signal, motion)

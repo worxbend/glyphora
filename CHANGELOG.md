@@ -17,6 +17,9 @@ note in [Versioning & releases](website/docs/versioning.md).
 - Translucent buffer compositing and general z-ordering:
   - `core`: `Buffer.applyTint(region, color, alpha)` and `Buffer.blitComposite(source, destination, opacity, tint)` (with a 1-arg overload defaulting to `source.area.position`), clamping alpha/opacity to `0.0..1.0` (`NaN` -> `0.0`), preserving underneath glyphs for unstyled blanks, and sharing wide-grapheme seam blanking with `blit`.
   - `dsl`: `.opacity(alpha)`, `.tint(color, alpha)`, and `.zIndex(z)` fluent builders backed by `ElementProps`, offscreen scratch-buffer compositing via `CompositeElement` in `FocusPass` and `PortalElement`, and stable `zIndex` sorting in `LayersElement` and `PortalQueue`.
+- Generalized signal interpolation and spring motion:
+  - `core`: `Interpolable[A]` typeclass with built-in instances for `Double`, `Int` (saturating half-up rounding), `Color` (via `Color.mix` with exact endpoints), `Position`, and `Rect` (non-negative clamped extents).
+  - `dsl`: generalized `signal.animateTo` to any `Interpolable[A]`, exported `Interpolable` from `io.worxbend.tui.dsl`, kept `AnimatedValue` for source compatibility, and added `signal.springTo(target, frequency = 12.0, damping = 0.75)` backed by a normalized, automatically sub-stepped `core.Spring` that settles cleanly onto `target` and disarms the ambient ticker.
 
 ## 0.21.2
 

@@ -329,6 +329,44 @@ The integrator is stable only while `h * (h + 4 * damping) < 4`, where
 or a heavily overdamped one would never settle, so construction throws an
 `IllegalArgumentException` instead; shorten `deltaTime` to fix it.
 
+## Animate any interpolable signal
+
+For values your view reads from a `Signal`, `animateTo` and `springTo` drive the
+motion directly on the runtime's ticks without writing `onTick`:
+
+```scala
+private val accent = Signal[Color](Color.Cyan)
+private val offset = Signal(Position(0, 0))
+private val box    = Signal(Rect(0, 0, 10, 4))
+
+button("focus") {
+  val _ = accent.animateTo(Color.Yellow, 250.millis, Easing.CubicOut)
+  val _ = offset.springTo(Position(12, 3), frequency = 12.0, damping = 0.75)
+  val _ = box.springTo(Rect(4, 2, 24, 8))
+}
+```
+
+Both extensions resolve through `Interpolable[A]`, exported from `io.worxbend.tui.dsl.*`.
+Built-in instances exist for `Double`, `Int` (half-up rounding, saturating on overflow),
+`Color` (RGB blending via `Color.mix`, clamped to `0.0..1.0` with exact endpoints
+preserved), `Position`, and `Rect` (rounding coordinates and keeping `width`/`height`
+non-negative). Define a custom instance as a single-abstract-method `given`:
+
+```scala
+final case class Camera(x: Double, zoom: Double)
+
+given Interpolable[Camera] = (from, to, t) =>
+  val d = summon[Interpolable[Double]]
+  Camera(d.interpolate(from.x, to.x, t), d.interpolate(from.zoom, to.zoom, t))
+```
+
+`springTo(target, frequency = 12.0, damping = 0.75)` drives a normalized `Spring` from
+`0.0` to `1.0` using the run's clock delta, automatically sub-stepping for numerical
+stability and clamping large pauses. Once `Spring.settled` holds, it writes the exact
+`target` and removes the motion so the ambient ticker stands down. Calling `animateTo`
+or `springTo` again on the same signal replaces the motion in flight from its current
+value; both return a `Cancelable` and are render-thread only.
+
 ## Build a skippable splash
 
 ```scala

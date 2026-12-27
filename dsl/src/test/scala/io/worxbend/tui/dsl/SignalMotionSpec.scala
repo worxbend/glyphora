@@ -212,3 +212,212 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
 
   test("a Double motion that starts from NaN still lands on its target"):
     assert(landedValue(Double.NaN, 1.0) == 1.0)
+
+  test("animateTo interpolates Color, Position, Rect, and custom Interpolable signals"):
+    final case class Marker(x: Double)
+    given Interpolable[Marker] = (from, to, t) => Marker(summon[Interpolable[Double]].interpolate(from.x, to.x, t))
+
+    val color  = Signal[Color](Color.Red)
+    val pos    = Signal(Position(0, 0))
+    val rect   = Signal(Rect(0, 0, 10, 10))
+    val marker = Signal(Marker(0.0))
+    var nanos  = 0L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = color.animateTo(Color.Blue, 400.millis, Easing.Linear)
+      val _ = pos.animateTo(Position(10, 20), 400.millis, Easing.Linear)
+      val _ = rect.animateTo(Rect(10, 20, 0, 0), 400.millis, Easing.BackOut)
+      val _ = marker.animateTo(Marker(8.0), 400.millis, Easing.Linear)
+
+      nanos = 200.millis.toNanos
+      SignalMotion.step()
+      assert(color.peek == Color.mix(Color.Red, Color.Blue, 0.5))
+      assert(pos.peek == Position(5, 10))
+      assert(rect.peek.width >= 0 && rect.peek.height >= 0)
+      assert(marker.peek == Marker(4.0))
+
+      // BackOut overshoots > 1.0 near t = 0.75; Rect dimensions must remain non-negative
+      nanos = 300.millis.toNanos
+      SignalMotion.step()
+      assert(rect.peek.width >= 0 && rect.peek.height >= 0)
+
+      nanos = 400.millis.toNanos
+      SignalMotion.step()
+      assert(!SignalMotion.isActive)
+      assert(color.peek == Color.Blue)
+      assert(pos.peek == Position(10, 20))
+      assert(rect.peek == Rect(10, 20, 0, 0))
+      assert(marker.peek == Marker(8.0))
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("springTo settles deterministically under a manual clock and stands down once at rest"):
+    val backend = HeadlessBackend(Size(20, 3))
+    val clock   = ManualClock()
+    val value   = Signal(0.0)
+    val app     = new TuiApp:
+      override def config: RunnerConfig             = RunnerConfig(tickRate = Some(50.millis))
+      override def bindings: KeyBindings            =
+        KeyBindings(binding("s", "spring") { val _ = value.springTo(100.0, frequency = 12.0, damping = 0.75) })
+      def view(using ReactiveScope, Theme): Element = text(f"${value.get}%.2f")
+    val pilot   = startPilot(backend)(app.runWith(backend, clock.reading))
+    pilot.waitForIdle()
+    pilot.press("s").waitForIdle()
+    assert(pilot.screenLines.head.trim == "0.00")
+
+    var ticks = 0
+    while pilot.readOnRenderThread(SignalMotion.isActive) && ticks < 40 do
+      pilot.advanceClock(clock, 50.millis)
+      ticks += 1
+
+    assert(!pilot.readOnRenderThread(SignalMotion.isActive), "spring should have settled within 2s")
+    assert(ticks > 1)
+    assert(pilot.screenLines.head.trim == "100.00")
+    // Settled: a further tick paints nothing new and leaves the value exact
+    pilot.advanceClock(clock, 50.millis, draws = 0)
+    pilot.waitForIdle()
+    assert(pilot.screenLines.head.trim == "100.00")
+    pilot.interrupt()
+    val _ = pilot.awaitTermination()
+
+  test("an underdamped springTo overshoots its target before settling"):
+    val value = Signal(0.0)
+    var nanos = 0L
+    var peak  = 0.0
+    var steps = 0
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = value.springTo(100.0, frequency = 12.0, damping = 0.2)
+      while SignalMotion.isActive && steps < 400 do
+        nanos += 20.millis.toNanos
+        SignalMotion.step()
+        peak = math.max(peak, value.peek)
+        steps += 1
+      assert(!SignalMotion.isActive, "underdamped spring should settle")
+      assert(peak > 100.0, s"expected overshoot past 100.0, got peak=$peak")
+      assert(value.peek == 100.0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("springTo settles Color, Position, and Rect signals"):
+    val color = Signal[Color](Color.Red)
+    val pos   = Signal(Position(0, 0))
+    val rect  = Signal(Rect(0, 0, 4, 4))
+    var nanos = 0L
+    var steps = 0
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = color.springTo(Color.Green, frequency = 12.0, damping = 0.75)
+      val _ = pos.springTo(Position(20, 10), frequency = 12.0, damping = 0.75)
+      val _ = rect.springTo(Rect(10, 5, 20, 12), frequency = 12.0, damping = 0.75)
+      while SignalMotion.isActive && steps < 200 do
+        nanos += 50.millis.toNanos
+        SignalMotion.step()
+        assert(rect.peek.width >= 0 && rect.peek.height >= 0)
+        steps += 1
+      assert(!SignalMotion.isActive)
+      assert(color.peek == Color.Green)
+      assert(pos.peek == Position(20, 10))
+      assert(rect.peek == Rect(10, 5, 20, 12))
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("springTo off the render thread fails fast and leaves no motion registered"):
+    val value = Signal(0.0)
+    withTickingApp(value)(KeyBindings()) { (pilot, _) =>
+      val _ = intercept[IllegalStateException](value.springTo(1.0))
+      assert(!pilot.readOnRenderThread(SignalMotion.isActive))
+    }
+
+  test("springTo rejects invalid frequency or damping without disturbing an active motion"):
+    val value = Signal(0.0)
+    var nanos = 0L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = value.springTo(100.0, frequency = 12.0, damping = 0.75)
+      assertThrows[IllegalArgumentException](value.springTo(50.0, frequency = 0.0))
+      assertThrows[IllegalArgumentException](value.springTo(50.0, frequency = Double.NaN))
+      assertThrows[IllegalArgumentException](value.springTo(50.0, frequency = Double.PositiveInfinity))
+      assertThrows[IllegalArgumentException](value.springTo(50.0, damping = 0.0))
+      assertThrows[IllegalArgumentException](value.springTo(50.0, damping = -1.0))
+      assertThrows[IllegalArgumentException](value.springTo(50.0, damping = Double.PositiveInfinity))
+      assert(SignalMotion.isActive)
+      nanos = 50.millis.toNanos
+      SignalMotion.step()
+      assert(value.peek > 0.0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("springTo holds on non-positive clock deltas and remains stable across huge deltas"):
+    val value = Signal(0.0)
+    var nanos = 1_000_000_000L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = value.springTo(100.0, frequency = 12.0, damping = 0.75)
+      // Same timestamp: holds without moving
+      SignalMotion.step()
+      assert(value.peek == 0.0)
+      assert(SignalMotion.isActive)
+      // Clock moved backward: holds without moving
+      nanos = 500_000_000L
+      SignalMotion.step()
+      assert(value.peek == 0.0)
+      assert(SignalMotion.isActive)
+      // Huge forward jump: clamped safely, finite progress, no exception
+      nanos = 10_000_000_000L
+      SignalMotion.step()
+      assert(value.peek.isFinite && value.peek > 0.0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("springTo replaces in-flight motions, snaps when already at target, and honors cancel"):
+    val value = Signal(0.0)
+    var nanos = 0L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val first = value.springTo(100.0, frequency = 12.0, damping = 0.75)
+      nanos = 100.millis.toNanos
+      SignalMotion.step()
+      val mid   = value.peek
+      assert(mid > 0.0 && mid < 100.0)
+
+      // Replace with opposite spring; cancelling the old handle must not stop the new one
+      val second = value.springTo(0.0, frequency = 12.0, damping = 0.75)
+      first.cancel()
+      assert(SignalMotion.isActive)
+      nanos = 200.millis.toNanos
+      SignalMotion.step()
+      val after  = value.peek
+      assert(after < mid)
+
+      // Cancel stops the active spring in place
+      second.cancel()
+      assert(!SignalMotion.isActive)
+      nanos = 400.millis.toNanos
+      SignalMotion.step()
+      assert(value.peek == after)
+
+      // Start again and snap immediately by springing to the current value
+      val _       = value.springTo(100.0)
+      assert(SignalMotion.isActive)
+      val current = value.peek
+      val _       = value.springTo(current)
+      assert(!SignalMotion.isActive)
+      assert(value.peek == current)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("with no tick rate configured, springTo drives through the ambient ticker and stands down"):
+    val backend = HeadlessBackend(Size(20, 3))
+    val value   = Signal(0.0)
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            =
+        KeyBindings(binding("s", "spring") { val _ = value.springTo(1.0, frequency = 18.0, damping = 0.85) })
+      def view(using ReactiveScope, Theme): Element = text(value.get.toString)
+    val pilot   = startPilot(backend)(app.runWith(backend))
+    pilot.waitForIdle()
+    pilot.press("s")
+    pilot.waitUntil("the spring motion to settle on its target")(pilot.screenLines.head.trim == "1.0")
+    pilot.waitForIdle()
+    val settled = backend.drawCount
+    Thread.sleep(300)
+    assert(
+      backend.drawCount == settled,
+      s"redraws kept coming after the spring settled: $settled -> ${backend.drawCount}",
+    )
+    pilot.interrupt()
+    val _       = pilot.awaitTermination()
