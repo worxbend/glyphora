@@ -2,7 +2,9 @@ package io.worxbend.tui.runtime
 
 import org.scalatest.funsuite.AnyFunSuite
 
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 
 /** Security hardening regressions for `tui-runtime`: bounded stdio print-above queue and persisted file-size caps. */
 final class RuntimeSecuritySpec extends AnyFunSuite:
@@ -29,4 +31,25 @@ final class RuntimeSecuritySpec extends AnyFunSuite:
       assert(signal.peek == "default")
     finally
       val _ = Files.deleteIfExists(file)
+      val _ = Files.deleteIfExists(dir)
+
+  test("AsciicastRecorder.toFile creates owner-only files and refuses symbolic links"):
+    val dir     = Files.createTempDirectory("glyphora-cast-sec")
+    val target  = dir.resolve("session.cast")
+    val outside = dir.resolve("outside.txt")
+    val link    = dir.resolve("link.cast")
+    try
+      val recorder = AsciicastRecorder.toFile(target)
+      recorder.close()
+      val perms    = PosixFilePermissions.toString(Files.getPosixFilePermissions(target))
+      assert(perms == "rw-------")
+
+      Files.writeString(outside, "untouched")
+      Files.createSymbolicLink(link, outside)
+      assertThrows[IOException](AsciicastRecorder.toFile(link))
+      assert(Files.readString(outside) == "untouched")
+    finally
+      val _ = Files.deleteIfExists(link)
+      val _ = Files.deleteIfExists(outside)
+      val _ = Files.deleteIfExists(target)
       val _ = Files.deleteIfExists(dir)

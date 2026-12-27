@@ -13,5 +13,5 @@ final case class Link(
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty then
-      val renderedStyle = MarkdownParser.safeLinkUrl(url).fold(style)(style.withLink)
+      val renderedStyle = MarkdownParser.safeLinkUrl(url).fold(style.withoutLink)(style.withLink)
       buffer.setString(area.x, area.y, CharWidth.substringByWidth(label, area.width), renderedStyle)

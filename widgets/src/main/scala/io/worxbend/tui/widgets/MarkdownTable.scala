@@ -32,11 +32,22 @@ private[widgets] object MarkdownTable:
       recordWidths(headerIndexed, maxWidths)
       normalizedRows.foreach(recordWidths(_, maxWidths))
       val widths            = shrunk(maxWidths, width.toLong - Separator.length.toLong * (columns.toLong - 1L))
+      // Slice to columns that start within `width` before wrapping cells so off-screen columns cannot amplify work.
+      var visibleColumns    = 0
+      var usedWidth         = 0L
+      while visibleColumns < widths.size && usedWidth < width.toLong do
+        val step = widths(visibleColumns).toLong + (if visibleColumns > 0 then Separator.length.toLong else 0L)
+        visibleColumns += 1
+        usedWidth += step
+      val visibleWidths     = widths.take(visibleColumns)
+      val visibleAlignments = alignmentsIndexed.take(visibleColumns)
       val border            = theme.tableBorder
-      val styled            = headerIndexed.map(_.under(theme.tableHeader))
-      val rule              = Line(Seq(Span(widths.map("─" * _).mkString("─┼─"), border)))
-      val rendered          = tableRow(styled, widths, alignmentsIndexed, border, overflow) ++ Seq(rule) ++
-        normalizedRows.flatMap(row => tableRow(row, widths, alignmentsIndexed, border, overflow))
+      val styled            = headerIndexed.take(visibleColumns).map(_.under(theme.tableHeader))
+      val rule              = Line(Seq(Span(visibleWidths.map("─" * _).mkString("─┼─"), border)))
+      val rendered          = tableRow(styled, visibleWidths, visibleAlignments, border, overflow) ++ Seq(rule) ++
+        normalizedRows.flatMap(row =>
+          tableRow(row.take(visibleColumns), visibleWidths, visibleAlignments, border, overflow)
+        )
       rendered.map(line => truncated(line, width, ellipsis = false))
 
   private def recordWidths(cells: IndexedSeq[Line], maxWidths: Array[Int]): Unit =

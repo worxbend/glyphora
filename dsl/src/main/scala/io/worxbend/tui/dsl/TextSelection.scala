@@ -275,7 +275,10 @@ private[dsl] final class TextSelection:
         while col < nextWidth do
           val bx = area.x + shown.x + col
           nextGrid(rowBase + col) =
-            if !buffer.area.contains(bx, by) || buffer.isContinuation(bx, by) then "" else buffer.get(bx, by).symbol
+            if !buffer.area.contains(bx, by) || buffer.isContinuation(bx, by) then ""
+            else
+              val cell = buffer.get(bx, by)
+              if cell.style.modifiers.hasAny(Modifiers.Hidden) then " " else cell.symbol
           col += 1
         row += 1
       // These widgets own internal row offsets/revisions which cannot be mapped from the outer layout rectangle.

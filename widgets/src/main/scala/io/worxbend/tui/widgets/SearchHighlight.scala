@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, CharWidth, Color, Rect, Style}
+import io.worxbend.tui.core.{Buffer, CharWidth, Color, Modifiers, Rect, Style}
 
 import java.text.Normalizer
 import java.util.Locale
@@ -37,15 +37,32 @@ private[widgets] object SearchHighlight:
   ): Vector[(Int, Int)] =
     if needle.isEmpty || clusters.size < needle.size then Vector.empty
     else
-      val folded = clusters.map(fold(_, sensitive))
-      val found  = Vector.newBuilder[(Int, Int)]
-      var start  = 0
-      while start + needle.size <= folded.size do
-        if needle.indices.forall(offset => folded(start + offset) == needle(offset)) then
-          found += ((start, start + needle.size))
-          start += needle.size
-        else start += 1
+      val lps   = prefixTable(needle)
+      val found = Vector.newBuilder[(Int, Int)]
+      var idx   = 0
+      var j     = 0
+      while idx < clusters.size do
+        val current = fold(clusters(idx), sensitive)
+        while j > 0 && current != needle(j) do j = lps(j - 1)
+        if current == needle(j) then j += 1
+        if j == needle.size then
+          val end = idx + 1
+          found += ((end - needle.size, end))
+          j = 0
+        idx += 1
       found.result()
+
+  private def prefixTable(needle: Vector[String]): Array[Int] =
+    val lps = new Array[Int](needle.size)
+    var len = 0
+    var i   = 1
+    while i < needle.size do
+      while len > 0 && needle(i) != needle(len) do len = lps(len - 1)
+      if needle(i) == needle(len) then
+        len += 1
+        lps(i) = len
+      i += 1
+    lps
 
   /** Every match of `query` over `rows`, row `i` of the result being row `i` of the input. */
   def find(rows: IndexedSeq[IndexedSeq[Glyph]], query: String): Vector[SearchMatch] =
@@ -89,7 +106,8 @@ private[widgets] object SearchHighlight:
         (drawn.x until drawn.right).iterator
           .filterNot(x => buffer.isContinuation(x, y))
           .map { x =>
-            val symbol = buffer.get(x, y).symbol
+            val cell   = buffer.get(x, y)
+            val symbol = if cell.style.modifiers.hasAny(Modifiers.Hidden) then " " else cell.symbol
             Glyph(symbol, x - region.x, math.max(1, CharWidth.of(symbol)))
           }
           .toIndexedSeq

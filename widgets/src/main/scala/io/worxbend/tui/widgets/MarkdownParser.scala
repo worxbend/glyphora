@@ -152,21 +152,32 @@ private[widgets] object MarkdownParser:
 
   private val AlignmentCell = """:?-+:?""".r
 
+  /** Upper bounds for GFM table parsing so small untrusted inputs cannot cause massive empty-row cell amplification. */
+  private[widgets] val MaxTableColumns: Int = 256
+  private[widgets] val MaxTableCells: Int   = 100_000
+
   /** A table whose header row is at `index`, with how many source lines it spans, or `None` when there is none. */
   private def tableAt(raw: IndexedSeq[String], index: Int, theme: MarkdownTheme): Option[(MarkdownBlock, Int)] =
     if index + 1 >= raw.size || !raw(index).contains('|') then None
     else
       val header     = cells(raw(index))
       val alignments = cells(raw(index + 1))
-      val isTable    = alignments.size == header.size && alignments.forall(AlignmentCell.matches)
+      val columns    = header.size
+      val isTable    =
+        columns > 0 && columns <= MaxTableColumns &&
+          alignments.size == columns && alignments.forall(AlignmentCell.matches)
       if !isTable then None
       else
-        val body    = raw.drop(index + 2).takeWhile(line => line.contains('|') && line.trim.nonEmpty)
-        val columns = header.size
-        def row(source: Seq[String]): Seq[Line] =
-          source.padTo(columns, "").take(columns).map(cell => Line(inlineSpans(cell, theme)))
-        val table = MarkdownBlock.Table(row(header), alignments.map(alignmentOf), body.map(line => row(cells(line))))
-        Some((table, 2 + body.size))
+        var bodyEnd   = index + 2
+        while bodyEnd < raw.size && raw(bodyEnd).contains('|') && raw(bodyEnd).trim.nonEmpty do bodyEnd += 1
+        val bodyCount = bodyEnd - (index + 2)
+        if columns.toLong * (bodyCount.toLong + 1L) > MaxTableCells.toLong then None
+        else
+          def row(source: Seq[String]): Seq[Line] =
+            source.padTo(columns, "").take(columns).map(cell => Line(inlineSpans(cell, theme)))
+          val body                                = (index + 2 until bodyEnd).map(i => row(cells(raw(i))))
+          val table                               = MarkdownBlock.Table(row(header), alignments.map(alignmentOf), body)
+          Some((table, 2 + bodyCount))
 
   private def alignmentOf(cell: String): Alignment =
     if cell.startsWith(":") && cell.endsWith(":") && cell.length > 1 then Alignment.Center
@@ -224,6 +235,7 @@ private[widgets] object MarkdownParser:
 
   /** Monotonic forward-search cursors for one line so repeated unclosed markers stay O(N). */
   private[widgets] final class InlineCursor(text: String):
+    val openBracket: ForwardSearch  = ForwardSearch(text, "[")
     val closeBracket: ForwardSearch = ForwardSearch(text, "]")
     val linkMiddle: ForwardSearch   = ForwardSearch(text, "](")
     val closeParen: ForwardSearch   = ForwardSearch(text, ")")
@@ -289,14 +301,14 @@ private[widgets] object MarkdownParser:
       val closeBracket = cursor.closeBracket.from(index + 1)
       val close        = cursor.linkMiddle.from(index + 1)
       val end          = if close < 0 || closeBracket != close then -1 else cursor.closeParen.from(close + 2)
-      if close < 0 || closeBracket != close || end < 0 then None
+      val nextOpen     = if close <= index + 1 then -1 else cursor.openBracket.from(index + 1)
+      if close <= index + 1 || closeBracket != close || end <= close + 2 || (nextOpen >= 0 && nextOpen < close) then
+        None
       else
         val label = text.slice(index + 1, close)
         val url   = text.slice(close + 2, end)
-        if label.isEmpty || url.isEmpty || label.contains('[') then None
-        else
-          val style = safeLinkUrl(url).fold(theme.link)(theme.link.withLink)
-          Some((Span(label, style), end + 1 - index))
+        val style = safeLinkUrl(url).fold(theme.link.withoutLink)(theme.link.withLink)
+        Some((Span(label, style), end + 1 - index))
 
   /** Non-empty text between `marker` at `index` and its next occurrence. */
   private def delimited(text: String, index: Int, marker: String, search: ForwardSearch): Option[(String, Int)] =

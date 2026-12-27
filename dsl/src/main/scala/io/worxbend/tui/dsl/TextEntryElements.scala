@@ -509,7 +509,7 @@ final case class TextAreaElement(
     componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
 
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = Some { text =>
-    if props.focused && state.search.isDefined then
+    if !isSecret && props.focused && state.search.isDefined then
       state.updateSearch(state.search.getOrElse("") + w.PasteText.firstLine(text))
       true
     else if props.focused && editable then
@@ -535,10 +535,12 @@ final case class TextAreaElement(
   private[dsl] def withProps(props: ElementProps): TextAreaElement           = copy(props = props)
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
     Some(event =>
-      search match
-        case Some(found)                    => sharedSearchKey(found, event) || editKey(event)
-        case None if state.search.isDefined => searchPromptKey(event)
-        case None                           => searchKey(event) || editKey(event)
+      if isSecret then editKey(event)
+      else
+        search match
+          case Some(found)                    => sharedSearchKey(found, event) || editKey(event)
+          case None if state.search.isDefined => searchPromptKey(event)
+          case None                           => searchKey(event) || editKey(event)
     )
 
   /** The step keys of a [[searchable]] area: they move the shared search, whose next frame moves the caret. */

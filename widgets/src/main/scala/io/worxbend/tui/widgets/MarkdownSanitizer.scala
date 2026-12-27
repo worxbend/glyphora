@@ -30,19 +30,20 @@ object MarkdownSanitizer:
 
   /** Scans from `from` the way the parser does; the first marker it cannot close is the one being written. */
   private def closeInline(line: String): String =
-    val cursor = MarkdownParser.InlineCursor(line)
-    var index  = 0
-    var result = Option.empty[String]
+    val cursor       = MarkdownParser.InlineCursor(line)
+    val lastNonBlank = line.lastIndexWhere(!_.isWhitespace)
+    var index        = 0
+    var result       = Option.empty[String]
     while result.isEmpty && index < line.length do
       MarkdownParser.runLengthAt(line, index, cursor) match
         case Some(consumed) => index += consumed
         case None           =>
           val opened =
-            if line.startsWith("**", index) then delimiter(line, index, "**")
+            if line.startsWith("**", index) then delimiter(line, index, "**", lastNonBlank)
             else
               line.charAt(index) match
-                case '*'                            => delimiter(line, index, "*")
-                case '`'                            => delimiter(line, index, "`")
+                case '*'                            => delimiter(line, index, "*", lastNonBlank)
+                case '`'                            => delimiter(line, index, "`", lastNonBlank)
                 case '[' if atBoundary(line, index) => link(line, index, cursor)
                 case _                              => None
           opened match
@@ -51,12 +52,15 @@ object MarkdownSanitizer:
     result.getOrElse(line)
 
   /** An unclosed `marker` at `index`: closed when text follows it directly, dropped when nothing follows it yet. */
-  private def delimiter(line: String, index: Int, marker: String): Option[String] =
-    val content = line.drop(index + marker.length)
+  private def delimiter(line: String, index: Int, marker: String, lastNonBlank: Int): Option[String] =
     if marker != "`" && !atBoundary(line, index) then None
-    else if content.isEmpty || content.isBlank then Some(line.take(index).stripTrailing)
-    else if marker != "`" && (content.head.isWhitespace || isPunctuation(content.head)) then None
-    else Some(line + marker)
+    else
+      val contentStart = index + marker.length
+      if contentStart > lastNonBlank then Some(line.take(index).stripTrailing)
+      else
+        val first = line.charAt(contentStart)
+        if marker != "`" && (first.isWhitespace || isPunctuation(first)) then None
+        else Some(line + marker)
 
   private def atBoundary(line: String, index: Int): Boolean =
     index == 0 || line.charAt(index - 1).isWhitespace || isPunctuation(line.charAt(index - 1))
@@ -74,11 +78,6 @@ object MarkdownSanitizer:
     val closeBracket = cursor.closeBracket.from(index + 1)
     val middle       = cursor.linkMiddle.from(index + 1)
     if middle >= 0 && closeBracket != middle then None
-    else
-      val label = if middle < 0 then line.drop(index + 1) else line.slice(index + 1, middle)
-      if middle >= 0 then Option.when(label.nonEmpty)(line.take(index) + label)
-      else if closeBracket < 0 then Some(line.take(index) + label)
-      else
-        Option.when(closeBracket == line.length - 1)(
-          line.take(index) + label.dropRight(1)
-        )
+    else if middle >= 0 then Option.when(middle > index + 1)(line.take(index) + line.slice(index + 1, middle))
+    else if closeBracket < 0 then Some(line.take(index) + line.drop(index + 1))
+    else Option.when(closeBracket == line.length - 1)(line.take(index) + line.slice(index + 1, closeBracket))

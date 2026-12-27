@@ -402,17 +402,21 @@ final case class TextArea(
       matchStyle: Style = SearchHighlight.DefaultMatchStyle,
       currentMatchStyle: Style = SearchHighlight.DefaultCurrentStyle,
   ): Unit =
-    state.followQuery(if search.isActive then search.query else "")
-    val found                               = state.matches
-    val lines                               = state.clusterLines
-    def column(position: TextPosition): Int = ClusterRow.visibleWidth(lines(position.line), 0, position.column)
-    search.record(
-      found.map(hit => SearchMatch(hit.start.line, column(hit.start), column(hit.end) - column(hit.start))),
-      state.caret.line,
-    )
-    search.takeReveal().foreach(_ => search.current.flatMap(found.lift).foreach(hit => state.moveTo(hit.start)))
-    val current                             = search.current.flatMap(found.lift)
-    draw(area, buffer, state, Some(Highlighting(matchStyle, currentMatchStyle, current)))
+    if concealed then
+      search.record(Vector.empty, 0)
+      draw(area, buffer, state, None)
+    else
+      state.followQuery(if search.isActive then search.query else "")
+      val found                               = state.matches
+      val lines                               = state.clusterLines
+      def column(position: TextPosition): Int = ClusterRow.visibleWidth(lines(position.line), 0, position.column)
+      search.record(
+        found.map(hit => SearchMatch(hit.start.line, column(hit.start), column(hit.end) - column(hit.start))),
+        state.caret.line,
+      )
+      search.takeReveal().foreach(_ => search.current.flatMap(found.lift).foreach(hit => state.moveTo(hit.start)))
+      val current                             = search.current.flatMap(found.lift)
+      draw(area, buffer, state, Some(Highlighting(matchStyle, currentMatchStyle, current)))
 
   /** The matches on lines `firstLine` to `lastLine`, grouped by line. `matches` is in document order, so the first one
     * is found by binary search and the walk stops past `lastLine`: a frame costs the visible matches, not every match
@@ -463,11 +467,13 @@ final case class TextArea(
     * growing an editor with its content (a chat composer) measures; the wrap spans come from the state's cache.
     */
   def heightAt(width: Int, state: TextAreaState): Int =
-    val lines = state.clusterLines
-    if !options.wrap then lines.size
+    if concealed then 1
     else
-      val textWidth = math.max(1, width - gutterWidth(lines.size, width))
-      state.rowsAt(textWidth).total + (if state.phantomRow(textWidth) then 1 else 0)
+      val lines = state.clusterLines
+      if !options.wrap then lines.size
+      else
+        val textWidth = math.max(1, width - gutterWidth(lines.size, width))
+        state.rowsAt(textWidth).total + (if state.phantomRow(textWidth) then 1 else 0)
 
   /** The buffer cell the caret occupies when this editor is drawn into `area` for `state` — the counterpart of
     * `TextInput.caretAt`, for a host that parks the terminal's own cursor on the insertion point. While a search is

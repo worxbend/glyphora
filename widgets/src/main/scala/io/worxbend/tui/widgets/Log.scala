@@ -150,13 +150,12 @@ final case class Log(
     if !area.isEmpty then
       state.lastViewportHeight = area.height
       val found =
-        if search.isActive then
-          // keyed on the log's revision, so a frame that only scrolls or steps reuses the matches rather than walking
-          // every line the ring holds again
-          search.matchesFor((state, state.revision)) {
-            SearchHighlight.find(state.lines.toIndexedSeq.map(l => SearchHighlight.glyphsOf(l.plainText)), search.query)
+        if !search.isActive || style.modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden) then Vector.empty
+        else
+          // keyed on the log's revision and base style so toggling hidden never serves stale matches
+          search.matchesFor((state, state.revision, style)) {
+            SearchHighlight.find(state.lines.toIndexedSeq.map(searchableGlyphs), search.query)
           }
-        else Vector.empty
       search.record(found, state.windowTop(area.height))
       search.takeReveal().foreach(hit => state.reveal(hit.row))
       render(area, buffer, state)
@@ -177,3 +176,15 @@ final case class Log(
 
   /** A line's own alignment, `Left` when it names none — a log has no alignment of its own to fall back on. */
   private def alignmentOf(line: Line): Alignment = line.alignment.getOrElse(Alignment.Left)
+
+  private def searchableGlyphs(line: Line): IndexedSeq[SearchHighlight.Glyph] =
+    val glyphs = IndexedSeq.newBuilder[SearchHighlight.Glyph]
+    var column = 0
+    line.styledGraphemes(style).foreach { grapheme =>
+      if grapheme.width > 0 then
+        val cluster =
+          if grapheme.style.modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden) then " " else grapheme.cluster
+        glyphs += SearchHighlight.Glyph(cluster, column, grapheme.width)
+        column += grapheme.width
+    }
+    glyphs.result()

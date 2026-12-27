@@ -3,9 +3,11 @@ package io.worxbend.tui.runtime
 import io.worxbend.tui.core.Buffer
 import io.worxbend.tui.terminal.{ColorDepth, FrameEncoder}
 
-import java.io.Writer
+import java.io.{BufferedWriter, IOException, Writer}
+import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, LinkOption, OpenOption, Path, StandardOpenOption}
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Locale
 import java.util.concurrent.{ArrayBlockingQueue, CountDownLatch, TimeUnit}
 import scala.util.control.NonFatal
@@ -199,13 +201,27 @@ object AsciicastRecorder:
     */
   private val Preamble: String = "\u001b[H\u001b[2J\u001b[?25l"
 
-  /** A recorder writing to `path`, created or truncated, in UTF-8. */
+  /** A recorder writing to `path`, created or truncated with owner-only permissions (0600 on POSIX) without following
+    * symbolic links, in UTF-8.
+    */
   def toFile(
       path: Path,
       nanoTime: () => Long = () => System.nanoTime(),
       epochSeconds: () => Long = () => System.currentTimeMillis() / 1000L,
   ): AsciicastRecorder =
-    AsciicastRecorder(Files.newBufferedWriter(path, StandardCharsets.UTF_8), nanoTime, epochSeconds)
+    if Files.isSymbolicLink(path) then throw IOException(s"refusing to record through symbolic link: $path")
+    val options = java.util.Set.of[OpenOption](
+      StandardOpenOption.CREATE,
+      StandardOpenOption.TRUNCATE_EXISTING,
+      StandardOpenOption.WRITE,
+      LinkOption.NOFOLLOW_LINKS,
+    )
+    val channel =
+      try
+        val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+        Files.newByteChannel(path, options, attrs)
+      catch case _: UnsupportedOperationException => Files.newByteChannel(path, options)
+    AsciicastRecorder(BufferedWriter(Channels.newWriter(channel, StandardCharsets.UTF_8)), nanoTime, epochSeconds)
 
   /** The file `-Dglyphora.record` names, if the property is set to something non-empty. */
   def systemPropertyPath: Option[Path] = sys.props.get(SystemProperty).filter(_.nonEmpty).map(Path.of(_))

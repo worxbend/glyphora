@@ -54,3 +54,28 @@ final class DslSecuritySpec extends AnyFunSuite:
       pilot.press("ctrl+z")
       assert(areaState.value.isEmpty, "Ctrl+Z must not restore a hidden textArea secret")
     }
+
+  test("hidden TextAreaElement disables built-in search and TextSelection blanks Modifiers.Hidden cells"):
+    val areaState = TextAreaState("secret-line")
+    val app       = new TuiApp:
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          text("top-secret").hidden,
+          textArea(areaState).hidden.autofocus,
+        )
+    Pilot.using(Size(30, 5))(app.runWith(_)) { pilot =>
+      pilot.press("ctrl+f")
+      pilot.typeText("secret")
+      assert(areaState.search.isEmpty, "Ctrl+F must not open search on a hidden textArea")
+    }
+
+    val buffer    = Buffer(Rect(0, 0, 12, 1))
+    buffer.setString(0, 0, "ok", Style.Default)
+    buffer.setString(2, 0, "s3cret", Style.Default.hidden)
+    val entry     = NodeBoundsEntry(0, 0, None, layoutOnly = false, buffer.area, buffer.area, anchor = Some("k"))
+    val selection = TextSelection()
+    selection.begin(entry, Position(0, 0), clicks = 1)
+    selection.extend(Position(7, 0))
+    selection.painted(TextSelection.anchorOf(0, Some("k")), buffer.area, buffer, Style.Default.reverse)
+    assert(selection.text.contains("ok"))
+    assert(!selection.text.exists(_.contains("s3cret")))
