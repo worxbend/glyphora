@@ -1,6 +1,7 @@
 package io.worxbend.tui.examples.procmon
 
 import java.io.IOException
+import java.nio.file.{Files, Path}
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
@@ -66,9 +67,10 @@ object PsProcessSource:
     * no rows makes [[ProcessSource.detect]] fall back to synthetic data with no word of why.
     */
   private[procmon] def command: ProcessBuilder =
-    val builder =
-      ProcessBuilder("ps", "-eo", "pid=,user=,pcpu=,pmem=,comm=").redirectError(ProcessBuilder.Redirect.DISCARD)
-    val _       = builder.environment().put("LC_ALL", "C")
+    val psBinary = Seq("/usr/bin/ps", "/bin/ps").find(p => Files.isExecutable(Path.of(p))).getOrElse("/usr/bin/ps")
+    val builder  =
+      ProcessBuilder(psBinary, "-eo", "pid=,user=,pcpu=,pmem=,comm=").redirectError(ProcessBuilder.Redirect.DISCARD)
+    val _        = builder.environment().put("LC_ALL", "C")
     builder
 
   private[procmon] def read(process: Process, timeout: Long, unit: TimeUnit): Seq[ProcessInfo] =

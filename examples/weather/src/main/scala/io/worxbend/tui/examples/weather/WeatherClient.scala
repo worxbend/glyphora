@@ -2,7 +2,9 @@ package io.worxbend.tui.examples.weather
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.charset.StandardCharsets
 import java.time.Duration as JDuration
+import scala.util.Using
 
 enum WeatherError:
   case CityNotFound(query: String)
@@ -85,9 +87,18 @@ final class OpenMeteoClient(
   private def get(url: String): Either[WeatherError, String] =
     try
       val request  = HttpRequest.newBuilder(URI.create(url)).timeout(JDuration.ofSeconds(8)).GET().build()
-      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-      if response.statusCode() == 200 then Right(response.body())
-      else Left(WeatherError.NetworkFailure(s"HTTP ${response.statusCode()}"))
+      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
+      if response.statusCode() != 200 then
+        try Option(response.body()).foreach(_.close())
+        catch case _: UnsupportedOperationException => ()
+        Left(WeatherError.NetworkFailure(s"HTTP ${response.statusCode()}"))
+      else
+        Using.resource(response.body()) { stream =>
+          val bytes = stream.readNBytes(OpenMeteoClient.MaxResponseBytes + 1)
+          if bytes.length > OpenMeteoClient.MaxResponseBytes then
+            Left(WeatherError.UnexpectedResponse(s"response exceeded ${OpenMeteoClient.MaxResponseBytes} bytes"))
+          else Right(String(bytes, StandardCharsets.UTF_8))
+        }
     catch
       case e: java.io.IOException  => Left(WeatherError.NetworkFailure(describeException(e)))
       case e: InterruptedException =>
@@ -102,6 +113,11 @@ final class OpenMeteoClient(
     json.field(name).flatMap(pick).toRight(WeatherError.UnexpectedResponse(missing))
 
   private def describeException(e: Throwable): String = Option(e.getMessage).getOrElse(e.getClass.getSimpleName)
+
+object OpenMeteoClient:
+
+  /** Maximum weather API JSON payload buffered into heap (256 KiB). */
+  private[weather] val MaxResponseBytes: Int = 256 * 1024
 
 /** WMO weather-interpretation codes, as used by Open-Meteo's `weather_code` field. */
 object WmoCode:

@@ -95,24 +95,30 @@ object GoldenFrames:
     * it is not there.
     */
   private def loadFixture(name: String, extension: String): String =
-    val stream = getClass.getResourceAsStream(s"/$FixtureDirectory/$name$extension")
+    val safeName = SafeFixtureName.validate(name)
+    val stream   = getClass.getResourceAsStream(s"/$FixtureDirectory/$safeName$extension")
     if stream == null then // scalafix:ok DisableSyntax; getResourceAsStream returns null when the fixture is absent
       CallSite.fail(
-        s"missing golden fixture $FixtureDirectory/$name$extension" +
+        s"missing golden fixture $FixtureDirectory/$safeName$extension" +
           s" — run once with GLYPHORA_GOLDEN_UPDATE=<absolute test-resources dir>"
       )
     Using.resource(Source.fromInputStream(stream, "UTF-8"))(_.mkString)
 
-  /** Where a styled mismatch writes its report: beside the fixture when the fixture is a file, else the temp dir. */
+  /** Where a styled mismatch writes its report: beside the fixture when the fixture is a file, else a private temp dir.
+    */
   private def reportDirectory(name: String): Path =
-    Option(getClass.getResource(s"/$FixtureDirectory/$name$StyledFixtureExtension"))
+    val safeName = SafeFixtureName.validate(name)
+    Option(getClass.getResource(s"/$FixtureDirectory/$safeName$StyledFixtureExtension"))
       .filter(_.getProtocol == "file")
       .map(url => Path.of(url.toURI).getParent)
-      .getOrElse(Path.of(System.getProperty("java.io.tmpdir")).resolve("glyphora-golden"))
+      .getOrElse(Files.createTempDirectory("glyphora-golden-"))
 
   /** The on-disk location of `name`'s fixture under a test-resources `directory`. */
   private[testsupport] def fixtureFile(directory: Path, name: String): Path =
-    directory.resolve(FixtureDirectory).resolve(s"$name$FixtureExtension")
+    SafeFixtureName.resolveInside(
+      directory.resolve(FixtureDirectory),
+      s"${SafeFixtureName.validate(name)}$FixtureExtension",
+    )
 
   /** Writes `buffer`'s frame text to `name`'s fixture under `directory`, creating parent directories. The bytes are the
     * frame text verbatim — no terminator is appended, so previously recorded fixtures stay byte-identical.
@@ -124,7 +130,10 @@ object GoldenFrames:
 
   /** The on-disk location of `name`'s styled fixture under a test-resources `directory`. */
   private[testsupport] def styledFixtureFile(directory: Path, name: String): Path =
-    directory.resolve(FixtureDirectory).resolve(s"$name$StyledFixtureExtension")
+    SafeFixtureName.resolveInside(
+      directory.resolve(FixtureDirectory),
+      s"${SafeFixtureName.validate(name)}$StyledFixtureExtension",
+    )
 
   /** Writes `buffer`'s ANSI export to `name`'s styled fixture under `directory`, creating parent directories. */
   private[testsupport] def writeStyledFixture(directory: Path, name: String, buffer: Buffer): Unit =

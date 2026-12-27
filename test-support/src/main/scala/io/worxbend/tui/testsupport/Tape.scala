@@ -71,8 +71,7 @@ object Tape:
 
   private val DefaultSize: Size = Size(80, 24)
 
-  private val ScreenshotName: Pattern = Pattern.compile("[A-Za-z0-9._-]+")
-  private val SleepSpec: Pattern      = Pattern.compile("(\\d+(?:\\.\\d+)?)(ms|s)")
+  private val SleepSpec: Pattern = Pattern.compile("(\\d+(?:\\.\\d+)?)(ms|s)")
 
   /** Parses `script`, one command per line, `#` comments and blank lines ignored. `Left` names the first line that is
     * not in the subset and what is wrong with it, so a typo in a tape is reported rather than skipped.
@@ -118,7 +117,7 @@ object Tape:
             .map(_ => TapeCommand.Wait(regex))
         else Left("Wait takes a /regex/")
       case "Screenshot" =>
-        if ScreenshotName.matcher(argument).matches() then Right(TapeCommand.Screenshot(argument))
+        if SafeFixtureName.isValid(argument) then Right(TapeCommand.Screenshot(argument))
         else Left(s"Screenshot takes a file name of letters, digits, '.', '-' and '_', not '$argument'")
       case "Set"        =>
         val (dimension, value) = argument.span(!_.isWhitespace)
@@ -173,13 +172,14 @@ object Tape:
   def run(tape: Tape, directory: Path, name: String, waitTimeout: FiniteDuration = Pilot.DefaultTimeout)(
       app: HeadlessBackend => Either[RunnerError, Unit]
   ): TapeResult =
+    val safeName             = SafeFixtureName.validate(name)
     Files.createDirectories(directory)
     val (leading, remaining) = tape.commands.span {
       case _: TapeCommand.SetWidth | _: TapeCommand.SetHeight => true
       case _                                                  => false
     }
     val size                 = initialSize(leading)
-    val castPath             = directory.resolve(s"$name.cast")
+    val castPath             = SafeFixtureName.resolveInside(directory, s"$safeName.cast")
     val clock                = VirtualClock()
     // `Pilot.using` keeps a failing command's error primary and suppresses a close failure onto it
     val session              = Using.resource(Files.newBufferedWriter(castPath, StandardCharsets.UTF_8)) { writer =>
@@ -259,21 +259,46 @@ object Tape:
       }
 
     private def await(regex: String): Unit =
-      val pattern = Pattern.compile(regex)
-      pilot.waitUntil(s"the screen to match /$regex/", waitTimeout)(pattern.matcher(pilot.screenText).find())
+      val pattern  = Pattern.compile(regex)
+      val deadline = System.nanoTime() + waitTimeout.toNanos
+      pilot.waitUntil(s"the screen to match /$regex/", waitTimeout) {
+        try pattern.matcher(DeadlineCharSequence(pilot.screenText, deadline)).find()
+        catch case _: RegexTimeoutException => false
+      }
       record()
 
     private def screenshot(label: String): Unit =
+      val safeLabel = SafeFixtureName.validate(label)
       record()
-      val frame = pilot.lastFrame
-      val text  = directory.resolve(s"$label.txt")
-      val svg   = directory.resolve(s"$label.svg")
+      val frame     = pilot.lastFrame
+      val text      = SafeFixtureName.resolveInside(directory, s"$safeLabel.txt")
+      val svg       = SafeFixtureName.resolveInside(directory, s"$safeLabel.svg")
       Files.write(text, BufferAssertions.text(frame).getBytes(StandardCharsets.UTF_8))
       Files.write(svg, BufferExport.svg(frame).getBytes(StandardCharsets.UTF_8))
       written += text += svg
-      screenshotFrames = screenshotFrames.updated(label, frame)
+      screenshotFrames = screenshotFrames.updated(safeLabel, frame)
 
     private def resize(next: Size): Unit =
       terminal = next
       pilot.resize(next.width, next.height)
       record()
+
+  private final class RegexTimeoutException extends RuntimeException("regex match exceeded wait timeout")
+
+  /** Bounds regex matching time in `Tape` `Wait /regex/` so catastrophic backtracking cannot hang past `waitTimeout`.
+    */
+  private final class DeadlineCharSequence(delegate: CharSequence, deadlineNanos: Long) extends CharSequence:
+    private var checks = 0
+
+    def length(): Int = delegate.length()
+
+    def charAt(index: Int): Char =
+      checks += 1
+      if (checks & 0x3ff) == 0 && (System.nanoTime() > deadlineNanos || Thread.currentThread().isInterrupted) then
+        throw new RegexTimeoutException
+      delegate.charAt(index)
+
+    def subSequence(start: Int, end: Int): CharSequence =
+      DeadlineCharSequence(delegate.subSequence(start, end), deadlineNanos)
+
+    override def toString: String = delegate.toString

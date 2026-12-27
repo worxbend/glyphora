@@ -383,8 +383,8 @@ object LoadTestApp:
   def fromArgs(args: Array[String]): LoadTestApp =
     val flags  = knownFlags(args.toList, Map.empty)
     val plan   = Plan(
-      requests = intFlag(flags, "--requests", 500),
-      concurrency = intFlag(flags, "--concurrency", 8),
+      requests = intFlag(flags, "--requests", 500, MaxRequests),
+      concurrency = intFlag(flags, "--concurrency", 8, MaxConcurrency),
     )
     val target = flags.get("--url").fold(FakeTarget())(httpTargetOrFake)
     LoadTestApp(target, plan)
@@ -411,11 +411,11 @@ object LoadTestApp:
     }
     if isHttpUrl then HttpTarget(url)
     else
-      System.err.println(s"loadtest: ignoring --url '$url': not an http(s) URL")
+      val safeUrl = url.filter(c => c >= 0x20 && c != 0x7f && (c < 0x80 || c > 0x9f))
+      System.err.println(s"loadtest: ignoring --url '$safeUrl': not an http(s) URL")
       FakeTarget()
 
-  /** An integer flag with a fallback: unparseable values are ignored, and anything that parses is clamped to at least 1
-    * — a one-shot floor for the command line, deliberately simpler than the key handlers' live clamps.
+  /** An integer flag with a fallback: unparseable values are ignored, and anything that parses is clamped to `1..max`.
     */
-  private def intFlag(flags: Map[String, String], name: String, default: Int): Int =
-    flags.get(name).flatMap(_.toIntOption).map(math.max(1, _)).getOrElse(default)
+  private def intFlag(flags: Map[String, String], name: String, default: Int, max: Int): Int =
+    flags.get(name).flatMap(_.toIntOption).map(v => math.max(1, math.min(max, v))).getOrElse(default)

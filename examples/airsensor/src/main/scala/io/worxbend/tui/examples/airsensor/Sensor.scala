@@ -2,8 +2,11 @@ package io.worxbend.tui.examples.airsensor
 
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.charset.StandardCharsets
 import java.time.Duration as JDuration
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import scala.util.Using
 
 /** One complete sample from the sensor: everything the dashboard shows, taken at the same instant.
   *
@@ -67,18 +70,27 @@ final class AirGradientClient(
 ) extends SensorClient:
 
   def read(): Either[String, Reading] =
-    fetch(s"$baseUrl/measures/current").flatMap(AirGradientClient.readingFrom)
+    AirGradientClient.measuresUri(baseUrl).flatMap(fetch).flatMap(AirGradientClient.readingFrom)
 
   // Near-identical to `OpenMeteoClient.get` in examples/weather, on purpose: every example has to read end to end on
   // its own, so a shared "http" helper module would cost more than the twelve lines it saved. The only differences
-  // that mean anything are the timeout (5s here, 8s there, because a device on the LAN should fail fast) and the
-  // error type each one returns.
-  private def fetch(url: String): Either[String, String] =
+  // that mean anything are the timeout (5s here, 8s there, because a device on the LAN should fail fast), the response
+  // byte ceiling, and the error type each one returns.
+  private def fetch(uri: URI): Either[String, String] =
     try
-      val request  = HttpRequest.newBuilder(URI.create(url)).timeout(JDuration.ofSeconds(5)).GET().build()
-      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-      if response.statusCode() == 200 then Right(response.body())
-      else Left(s"sensor returned HTTP ${response.statusCode()}")
+      val request  = HttpRequest.newBuilder(uri).timeout(JDuration.ofSeconds(5)).GET().build()
+      val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
+      if response.statusCode() != 200 then
+        try Option(response.body()).foreach(_.close())
+        catch case _: UnsupportedOperationException => ()
+        Left(s"sensor returned HTTP ${response.statusCode()}")
+      else
+        Using.resource(response.body()) { stream =>
+          val bytes = stream.readNBytes(AirGradientClient.MaxResponseBytes + 1)
+          if bytes.length > AirGradientClient.MaxResponseBytes then
+            Left(s"sensor response exceeded ${AirGradientClient.MaxResponseBytes} bytes")
+          else Right(String(bytes, StandardCharsets.UTF_8))
+        }
     catch
       case e: java.io.IOException      => Left(AirGradientClient.describeThrowable(e))
       // a `baseUrl` that is not a URI, or names a scheme the client cannot speak, is a configuration mistake the
@@ -91,6 +103,24 @@ final class AirGradientClient(
         Left(AirGradientClient.describeThrowable(e))
 
 object AirGradientClient:
+
+  /** Maximum sensor JSON payload buffered from the LAN (64 KiB) to prevent memory exhaustion by a spoofed peer. */
+  private[airsensor] val MaxResponseBytes: Int = 64 * 1024
+
+  /** Validates `baseUrl` as a plain `http`/`https` base with a host and no userinfo/query/fragment before appending
+    * `/measures/current`, preventing `?` or `#` from overriding the endpoint path.
+    */
+  private[airsensor] def measuresUri(baseUrl: String): Either[String, URI] =
+    try
+      val parsed = URI.create(baseUrl.stripSuffix("/"))
+      val scheme = Option(parsed.getScheme).map(_.toLowerCase(Locale.ROOT))
+      if !scheme.exists(s => s == "http" || s == "https") then Left("baseUrl must use http or https")
+      else if Option(parsed.getHost).isEmpty then Left("baseUrl must specify a host")
+      else if Option(parsed.getRawUserInfo).isDefined || Option(parsed.getRawQuery).isDefined ||
+        Option(parsed.getRawFragment).isDefined
+      then Left("baseUrl must not contain credentials, query parameters, or a fragment")
+      else Right(URI.create(s"${baseUrl.stripSuffix("/")}/measures/current"))
+    catch case e: IllegalArgumentException => Left(describeThrowable(e))
 
   /** Turns a throwable into one short line for the banner, for every failure path in this example.
     *

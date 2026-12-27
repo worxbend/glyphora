@@ -49,7 +49,12 @@ final case class RunStats(
         ok = ok + successes.size,
         failed = failed + failures.size,
         latencies = merged,
-        errors = failures.foldLeft(errors)((tally, reason) => tally.updated(reason, tally.getOrElse(reason, 0) + 1)),
+        errors = failures.foldLeft(errors) { (tally, reason) =>
+          val key =
+            if tally.contains(reason) || tally.size < RunStats.MaxErrorCategories then reason
+            else RunStats.OverflowErrorKey
+          tally.updated(key, tally.getOrElse(key, 0) + 1)
+        },
         summary = if successes.isEmpty then summary else LatencySummary.ofSorted(merged),
         histogram = foldHistogram(successes, merged, histogramBuckets),
       )
@@ -99,6 +104,9 @@ final case class RunStats(
     else Histogram.of(merged, buckets)
 
 object RunStats:
+  private[loadtest] val MaxErrorCategories: Int  = 64
+  private[loadtest] val OverflowErrorKey: String = "other errors"
+
   val empty: RunStats = RunStats(
     sent = 0,
     ok = 0,

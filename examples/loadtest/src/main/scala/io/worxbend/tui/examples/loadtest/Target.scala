@@ -88,12 +88,17 @@ final class HttpTarget(url: String, timeout: FiniteDuration = 5.seconds) extends
 
   // Both of these are immutable and safe to share across the worker pool. Building a client per request would also
   // measure connection setup and TLS negotiation, which is not what a load test is asking about.
+  private val uri     = URI.create(url)
   private val client  =
     HttpClient.newBuilder().connectTimeout(java.time.Duration.ofMillis(timeout.toMillis)).build()
   private val request =
-    HttpRequest.newBuilder(URI.create(url)).timeout(java.time.Duration.ofMillis(timeout.toMillis)).GET().build()
+    HttpRequest.newBuilder(uri).timeout(java.time.Duration.ofMillis(timeout.toMillis)).GET().build()
 
-  def describe: String = url
+  /** Omits embedded credentials (`userinfo@`) and query parameters so tokens never appear in the title bar. */
+  def describe: String =
+    val port = if uri.getPort >= 0 then s":${uri.getPort}" else ""
+    val path = Option(uri.getRawPath).getOrElse("")
+    s"${uri.getScheme}://${uri.getHost}$port$path"
 
   def fire(): Either[String, FiniteDuration] =
     val started = System.nanoTime()

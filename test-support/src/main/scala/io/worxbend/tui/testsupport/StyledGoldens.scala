@@ -220,15 +220,16 @@ object StyledGoldens:
     * the two frames cover different areas there is no cell-by-cell answer, and the page says so instead.
     */
   def writeReport(directory: Path, name: String, expected: Buffer, actual: Buffer): Seq[Path] =
+    val safeName    = SafeFixtureName.validate(name)
     Files.createDirectories(directory)
-    val expectedSvg = BufferExport.svg(expected, Options.copy(title = s"$name expected"))
-    val actualSvg   = BufferExport.svg(actual, Options.copy(title = s"$name actual"))
-    val expectedOut = directory.resolve(s"$name.expected.svg")
-    val actualOut   = directory.resolve(s"$name.actual.svg")
-    val reportOut   = directory.resolve(s"$name.diff.html")
+    val expectedSvg = BufferExport.svg(expected, Options.copy(title = s"$safeName expected"))
+    val actualSvg   = BufferExport.svg(actual, Options.copy(title = s"$safeName actual"))
+    val expectedOut = SafeFixtureName.resolveInside(directory, s"$safeName.expected.svg")
+    val actualOut   = SafeFixtureName.resolveInside(directory, s"$safeName.actual.svg")
+    val reportOut   = SafeFixtureName.resolveInside(directory, s"$safeName.diff.html")
     Files.write(expectedOut, expectedSvg.getBytes(StandardCharsets.UTF_8))
     Files.write(actualOut, actualSvg.getBytes(StandardCharsets.UTF_8))
-    Files.write(reportOut, report(name, expected, actual, expectedSvg, actualSvg).getBytes(StandardCharsets.UTF_8))
+    Files.write(reportOut, report(safeName, expected, actual, expectedSvg, actualSvg).getBytes(StandardCharsets.UTF_8))
     Seq(expectedOut, actualOut, reportOut)
 
   private def report(name: String, expected: Buffer, actual: Buffer, expectedSvg: String, actualSvg: String): String =
