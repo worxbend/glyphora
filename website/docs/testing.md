@@ -15,7 +15,7 @@ frame, or drive a complete `TuiApp`.
 
 Everything on this page ships in the **`tui-test`** artifact
 (`com.worxbend::tui-test`), alongside `tui-core`, `tui-terminal`, `tui-widgets`,
-`tui-runtime`, `tui-macros` and `tui-dsl`. Add it as a test-only dependency; the Scala
+`tui-runtime`, `tui-macros`, `tui-dsl` and `tui-zio`. Add it as a test-only dependency; the Scala
 package is `io.worxbend.tui.testsupport`.
 
 ## Focus a control without clicking it
@@ -248,6 +248,33 @@ accidentally inherited the variable is told apart from a real test run.
 Then read the diff before committing it. A golden frame is only as good as the review
 of the change to it: regenerating without looking turns a regression into a
 checked-in expectation.
+
+### Review golden diffs interactively
+
+`GoldenReviewer` provides a pure-buffer terminal reviewer for inspecting mismatches one
+by one without depending on `tui-dsl` or `tui-widgets`. Build a sequence of
+`GoldenDiff(name, fixturePath, expected, actual)` entries and drive them via
+`GoldenReviewSession` or `GoldenReviewer.run`:
+
+```scala
+import io.worxbend.tui.testsupport.{GoldenDiff, GoldenReviewer}
+
+val diffs = IndexedSeq(
+  GoldenDiff("header", baseDir.resolve("golden/header.txt"), expected, actual)
+)
+val summary = GoldenReviewer.run(diffs, baseDir, backend)
+```
+
+Keys inside the reviewer: `j`/`k` (or `↓`/`↑`) navigate, `a` accepts and writes
+`actual` verbatim to `fixturePath`, `r` rejects without modifying disk, `s` skips to
+the next diff, `m` toggles between `DiffViewMode.SideBySide` and `DiffViewMode.Unified`,
+`PgUp`/`PgDn` (or `Ctrl+U`/`Ctrl+D`) scroll, and `q`/`Esc`/`Ctrl+C` quit returning
+`Either[RunnerError, ReviewSummary]`.
+
+Accepting a diff enforces strict path safety: parent traversal (`..`), invalid
+single-segment filenames, symbolic links (on the target or any intermediate directory),
+non-regular files, and paths escaping `baseDirectory` are rejected with a `Left` error
+and leave the destination untouched.
 
 ### Trailing blank rows do not count
 

@@ -29,7 +29,7 @@
   <a href="https://github.com/worxbend/glyphora/wiki"><b>📚 Browse the wiki</b></a> ·
   <a href="website/docs/cookbook.md"><b>🍳 Cookbook</b></a> ·
   <a href="https://worxbend.github.io/glyphora/api/"><b>🔎 Scaladoc</b></a> ·
-  <a href="examples/README.md"><b>🎮 Examples</b></a>
+  <a href="examples/README.md"><b>🎮 Examples (13)</b></a>
 </p>
 
 </div>
@@ -171,8 +171,8 @@ Three ideas carry through the entire toolkit:
 | ⚡ [`tui-runtime`](runtime/README.md) | signals, render thread, loop, async work, timers |
 | 🎨 [`tui-dsl`](dsl/README.md) | element tree, `TuiApp`, focus/mouse routing, themes, shell, screens, toasts, palette |
 | 🪄 [`tui-macros`](macros/README.md) | reflection-free form and action derivation at compile time |
-| 🧬 `tui-zio` | optional ZIO 2 effect, fiber, `ZStream`, and `SubscriptionRef` integration (`ZioTuiApp`, `ZioTui`, hooks) |
-| 🧪 [`tui-test`](test-support/README.md) | `Pilot` app driver, buffer assertions, golden-frame snapshots — a test-only dependency |
+| 🧬 [`tui-zio`](website/docs/zio.md) | optional ZIO 2 effect, fiber, `ZStream`, and `SubscriptionRef` integration (`ZioTuiApp`, `ZioTui`, hooks) — see [`examples/zio-monitor`](examples/zio-monitor) |
+| 🧪 [`tui-test`](test-support/README.md) | `Pilot` app driver, buffer assertions, golden-frame snapshots, `GoldenReviewer` — a test-only dependency |
 
 Use the complete `tui-dsl` stack for applications, or stop at a lower layer for a custom
 backend, renderer, or widget library. **No widget depends on a terminal and no terminal
@@ -282,7 +282,7 @@ text. Buffer helpers skip wide-character continuation cells, so assertions match
 ./mill examples.showcase.nativeImage
 ```
 
-CI compiles every example under `examples/` with GraalVM `--no-fallback`, then launches each
+CI compiles all 13 Mill examples under `examples/` (including `zio-monitor` for `tui-zio`) with GraalVM `--no-fallback`, then launches each
 without a TTY to verify a safe exit. The list is derived from the directory, so adding an example
 adds a native-image build. Reflection and dynamic class loading are rejected in main Scala sources.
 

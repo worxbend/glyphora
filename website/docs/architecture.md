@@ -15,6 +15,9 @@ and the terminal never knows about signals.
 
 ```mermaid
 flowchart LR
+  ZIO["tui-zio<br/>ZIO 2 · ZStream · SubscriptionRef"] --> DSL
+  ZIO --> Runtime
+  ZIO --> Terminal
   DSL["tui-dsl<br/>elements · focus · chrome"] --> Widgets["tui-widgets<br/>render · layout · input"]
   DSL --> Runtime["tui-runtime<br/>signals · loop"]
   DSL --> Terminal["tui-terminal<br/>diff → ANSI"]
@@ -24,6 +27,9 @@ flowchart LR
   Runtime --> Core
   Runtime --> Terminal
   Terminal --> Core
+  Test["tui-test<br/>Pilot · goldens · GoldenReviewer"] --> Runtime
+  Test --> Terminal
+  Test --> Core
 ```
 
 Each arrow in the module graph is a real Mill dependency — nothing above `tui-core` reaches back
@@ -39,7 +45,7 @@ example, `tui-widgets` with a backend of your own, skipping the DSL entirely).
 | `tui-dsl` | `TuiApp`, `Element` tree, focus/mouse routing, chrome presets, screens/toasts/palette | [tui-dsl](pathname:///api/dsl/) |
 | `tui-macros` | `deriveForm`/`FormFieldType` — compile-time only, keeps native-image reflect-config-free | [tui-macros](pathname:///api/macros/) |
 | `tui-zio` | optional ZIO 2 integration (`ZioTuiApp`, `ZioTui`, `ZioBridge`, `ZStream` & `SubscriptionRef` adapters, hooks) | [tui-zio](pathname:///api/zio/) |
-| `tui-test` | `Pilot` driver, buffer assertions, golden frames, `FuzzHarness` — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
+| `tui-test` | `Pilot` driver, buffer assertions, golden frames, `GoldenReviewer`, `FuzzHarness` — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
 
 ## tui-core
 

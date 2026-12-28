@@ -1,11 +1,11 @@
 ---
 title: Examples
-description: Run twelve complete glyphora applications and learn which source to read for state, focus, dashboards, forms, async work, tables, live data, and app chrome.
+description: Run thirteen complete glyphora applications and learn which source to read for state, focus, dashboards, forms, async work, tables, live data, app chrome, and ZIO 2 integration.
 ---
 
 # Learn from complete apps
 
-The repository includes twelve runnable applications. Each uses the same public APIs
+The repository includes thirteen runnable applications. Each uses the same public APIs
 described in this guide and has a headless end-to-end test. Start with the behavior
 closest to your app and read its source beside the running terminal.
 
@@ -34,6 +34,7 @@ cd glyphora
 | `loadtest` | `./mill examples.loadtest.run` | concurrent work off the render thread, histogram and percentiles — [guide](./build-a-load-generator) |
 | `doctor` | `./mill examples.doctor.run` | what glyphora detected about your terminal, then every decoded key and mouse event — [troubleshooting](./troubleshooting#run-the-doctor) |
 | `gallery` | `./mill examples.gallery.run` | every exported factory on its own page, grouped by family — the visual index of the toolkit, and a golden frame per factory; pages whose factory takes simple values (`gauge`, `sparkline`, `barChart`, `progressBar`, `spinner`, `badge`) have a Props panel that edits them live |
+| `zio-monitor` | `./mill examples.zio-monitor.run` | optional `tui-zio` integration: `ZioTuiApp[R]` over a scoped `ZLayer`, sampled `ZStream`/`SubscriptionRef` adapters, `useZStreamSampled`, and `useZStreamStatus` — [guide](./zio) |
 
 Every app exits with `q` or `Esc` (`doctor` only with `q`: it echoes `Esc` like any other key; `gallery` with `Ctrl+Q`,
 because its pages include text fields that take `q`); the source comment above each app lists its full
@@ -228,6 +229,15 @@ The showcase combines:
 Use it as the manual PTY test bed and the fastest tour of app-level features.
 
 [Read showcase source](https://github.com/worxbend/glyphora/blob/main/examples/showcase/src/main/scala/io/worxbend/tui/examples/showcase/Main.scala)
+
+## zio-monitor: optional ZIO 2 integration
+
+`zio-monitor` depends on `tui-zio` instead of bare `tui-dsl` and runs a `ZioTuiApp[MonitorService]`
+backed by a scoped `ZLayer`. It demonstrates `syncSubscriptionRefSampled`, `pipeStreamSampled`,
+`useZStreamSampled`, and `useZStreamStatus` against high-frequency synthetic telemetry, and builds
+with GraalVM `--no-fallback` in CI. See [ZIO 2 integration](./zio) for the full API walkthrough.
+
+[Read zio-monitor source](https://github.com/worxbend/glyphora/blob/main/examples/zio-monitor/src/main/scala/io/worxbend/tui/examples/ziomonitor/Main.scala)
 
 ## Run tests and native builds
 
