@@ -122,3 +122,19 @@ final class ZioPromptSpec extends AnyFunSuite:
     }
     assert(exit.isInterrupted)
     assert(interrupted.get())
+
+  test("ZioPrompt rapid cancellation does not leak interrupt status to blocking pool threads"):
+    val leaked = AtomicBoolean(false)
+    val layer  = ZioPrompt.scripted(Seq.empty, _ => ())
+    val round  = ZioPrompt
+      .task("fast")(_ => ())
+      .provideLayer(layer)
+      .fork
+      .flatMap { fiber =>
+        fiber.interrupt.unit *>
+          ZIO.attemptBlocking {
+            if Thread.currentThread().isInterrupted then leaked.set(true)
+          }
+      }
+    runZio(ZIO.foreachDiscard(1 to 500)(_ => round))
+    assert(!leaked.get())

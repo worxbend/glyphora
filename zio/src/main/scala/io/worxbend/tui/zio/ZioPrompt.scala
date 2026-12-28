@@ -112,8 +112,9 @@ object ZioPrompt:
 
   private def runPrompt[A](block: PromptSession ?=> Option[A]): ZIO[PromptSession, Throwable, Option[A]] =
     ZIO.serviceWithZIO[PromptSession] { session =>
+      val lock                                     = new AnyRef
       val cancelled                                = AtomicBoolean(false)
-      val worker                                   = AtomicReference[Option[Thread]](None)
+      var worker                                   = Option.empty[Thread]
       val loopRef                                  = AtomicReference[Option[RenderThread.RenderLoop]](None)
       val observe: RenderThread.RenderLoop => Unit = loop =>
         loopRef.set(Some(loop))
@@ -121,15 +122,20 @@ object ZioPrompt:
       val cancel                                   = ZIO.succeed {
         cancelled.set(true)
         loopRef.get().foreach(_.requestStop())
-        worker.get().foreach(_.interrupt())
+        lock.synchronized(worker.foreach(_.interrupt()))
       }
       ZIO.attemptBlockingCancelable {
-        worker.set(Some(Thread.currentThread()))
         try
-          if cancelled.get() then None
+          val isCancelled = lock.synchronized {
+            worker = Some(Thread.currentThread())
+            cancelled.get()
+          }
+          if isCancelled then None
           else RenderThread.observingRegistration(observe)(block(using session))
         finally
-          worker.set(None)
-          val _ = Thread.interrupted()
+          lock.synchronized {
+            worker = None
+            val _ = Thread.interrupted()
+          }
       }(cancel)
     }

@@ -119,12 +119,17 @@ object GraphicPayload:
   /** Maximum carriage-return (`$`) passes per 6-row Sixel band (`0..255` palette registers = 256 passes). */
   private[tui] val MaxPassesPerBand: Int = MaxSixelPaletteIndex + 1
 
-  /** Maximum total expanded column writes across an entire Sixel body, derived from [[MaxSixelPixels]],
-    * [[MaxSixelDimension]], and [[MaxPassesPerBand]] so every valid bounded encoding fits while `!4096~$` floods fail
-    * fast.
+  /** Maximum `maxColSeen * bands` product matching [[MaxSixelPixels]] with 6-row band rounding, so no-raster and
+    * width-only-raster bodies cannot exceed the pixel budget.
+    */
+  private[tui] val MaxSixelColumnBands: Long =
+    (MaxSixelPixels + 5L * MaxSixelDimension.toLong) / 6L
+
+  /** Maximum total expanded column writes across an entire Sixel body, derived from [[MaxSixelColumnBands]] and
+    * [[MaxPassesPerBand]] so every valid bounded encoding fits while `!4096~$` floods fail fast.
     */
   private[tui] val MaxSixelExpandedColumns: Long =
-    ((MaxSixelPixels + 5L * MaxSixelDimension.toLong) / 6L) * MaxPassesPerBand.toLong
+    MaxSixelColumnBands * MaxPassesPerBand.toLong
 
   private val MaxRasterAspectParam: Int = 1000
   private val MaxRgbParam: Int          = 100
@@ -160,9 +165,11 @@ object GraphicPayload:
 
   /** Validates a Sixel body against the safe character alphabet as well as bounded length, at most one raster directive
     * with well-formed dimensions (`1..MaxSixelDimension`, total pixels `<= MaxSixelPixels`), well-formed palette
-    * definitions (`0..255`), RLE repeat counts (`1..maxWidth`), per-band `$` passes (`<= MaxPassesPerBand`), total
-    * expanded column writes (`<= MaxSixelExpandedColumns`), band width (`<= declaredWidth` or `MaxSixelDimension`), and
-    * band count (`<= (declaredHeight + 5) / 6` or `MaxSixelBands`).
+    * definitions (`0..255`), RLE repeat counts (`1..maxWidth`), per-band `$` passes (`<= MaxPassesPerBand`), canvas
+    * column-bands (`maxColSeen * bands <= MaxSixelColumnBands`), total expanded column writes (`<=
+    * MaxSixelExpandedColumns`), band width (`<= declaredWidth` or `MaxSixelDimension`), and band count (`<=
+    * (declaredHeight + 5) / 6`, `<= ((MaxSixelPixels / declaredWidth) + 5) / 6` for width-only rasters, or
+    * `MaxSixelBands`).
     */
   private[tui] def validateSixelBody(text: String): Either[String, Unit] =
     val len = text.length
@@ -226,10 +233,14 @@ object GraphicPayload:
                 maxWidth = width
                 if maxColSeen > maxWidth then
                   err = Some(s"Sixel band width exceeds declared raster width $maxWidth columns")
-              if err.isEmpty && height > 0 then
-                maxBands = (height + 5) / 6
-                if bands > maxBands then
-                  err = Some(s"Sixel band count exceeds declared raster height limit of $maxBands bands")
+                else if height == 0 then
+                  maxBands = math.min(maxBands, ((MaxSixelPixels / width.toLong) + 5L) / 6L).toInt
+              if err.isEmpty && height > 0 then maxBands = (height + 5) / 6
+              if err.isEmpty && bands > maxBands then
+                val limitLabel =
+                  if height > 0 then s"declared raster height limit of $maxBands bands"
+                  else s"maximum $maxBands bands for declared raster width $maxWidth"
+                err = Some(s"Sixel band count exceeds $limitLabel")
         else if c == '#' then
           i += 1
           val start = i
@@ -289,6 +300,8 @@ object GraphicPayload:
             expandedCols += acc
             i += 1
             if col > maxWidth then err = Some(s"Sixel band width exceeds maximum $maxWidth columns")
+            else if maxColSeen.toLong * bands.toLong > MaxSixelColumnBands then
+              err = Some(s"Sixel canvas area exceeds maximum $MaxSixelColumnBands column-bands")
             else if expandedCols > MaxSixelExpandedColumns then
               err = Some(s"Sixel expanded column count exceeds maximum $MaxSixelExpandedColumns")
         else if c == '$' then
@@ -303,12 +316,16 @@ object GraphicPayload:
           bands += 1
           i += 1
           if bands > maxBands then err = Some(s"Sixel band count exceeds maximum $maxBands bands")
+          else if maxColSeen.toLong * bands.toLong > MaxSixelColumnBands then
+            err = Some(s"Sixel canvas area exceeds maximum $MaxSixelColumnBands column-bands")
         else if c >= '?' && c <= '~' then
           col += 1
           if col > maxColSeen then maxColSeen = col
           expandedCols += 1L
           i += 1
           if col > maxWidth then err = Some(s"Sixel band width exceeds maximum $maxWidth columns")
+          else if maxColSeen.toLong * bands.toLong > MaxSixelColumnBands then
+            err = Some(s"Sixel canvas area exceeds maximum $MaxSixelColumnBands column-bands")
           else if expandedCols > MaxSixelExpandedColumns then
             err = Some(s"Sixel expanded column count exceeds maximum $MaxSixelExpandedColumns")
         else err = Some("GraphicPayload.data for sixel must contain only valid Sixel protocol tokens (no controls)")

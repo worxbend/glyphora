@@ -214,3 +214,34 @@ final class GraphicPlacementSpec extends AnyFunSuite:
     assert(GraphicPayload.validateSixelBody("#0~").isRight)
     assert(GraphicPayload.validateSixelBody("#0;2;100;0;0~").isRight)
     assert(GraphicPayload.validateSixelBody("#0;1;360;100;100~").isRight)
+
+  test("validateSixelBody rejects no-raster and width-only-raster canvases exceeding MaxSixelPixels"):
+    assert(GraphicPayload.MaxSixelColumnBands == 702_464L)
+
+    // No raster directive: 683 single-pass bands of 4096 columns = 4096×4098 (16,785,408 px).
+    val noRasterBomb = ("!4096~-" * 682) + "!4096~"
+    assert(noRasterBomb.length < GraphicPayload.MaxSixelBytes)
+    assert(GraphicPayload.validateSixelBody(noRasterBomb).isLeft)
+
+    // No raster directive: bands emitted before wide RLE token.
+    val bandsThenWide = ("-" * 682) + "!4096~"
+    assert(GraphicPayload.validateSixelBody(bandsThenWide).isLeft)
+
+    // No raster directive: exact MaxSixelColumnBands boundary on wide RLE and data tokens.
+    assert(GraphicPayload.validateSixelBody(("!4096~-" * 170) + "!4096~").isRight)
+    assert(GraphicPayload.validateSixelBody(("!4096~-" * 171) + "!4096~").isLeft)
+    assert(GraphicPayload.validateSixelBody(("-" * 682) + ("~" * 1028)).isRight)
+    assert(GraphicPayload.validateSixelBody(("-" * 682) + ("~" * 1029)).isLeft)
+
+    // Width-only raster directive (height omitted): 4096×4098 and 172 bands rejected, 171 bands allowed.
+    val widthOnlyBomb = "\"1;1;4096" + ("!4096~-" * 682) + "!4096~"
+    assert(GraphicPayload.validateSixelBody(widthOnlyBomb).isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;4096" + ("~-" * 171) + "~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;4096" + ("!4096~-" * 170) + "!4096~").isRight)
+
+    // Late width-only raster directive must also reject prior band count exceeding tightened maxBands.
+    assert(GraphicPayload.validateSixelBody(("~-" * 171) + "~\"1;1;4096").isLeft)
+    assert(GraphicPayload.validateSixelBody(("~-" * 170) + "~\"1;1;4096").isRight)
+
+    // Pan;Pad-only raster (no width or height) still enforces MaxSixelColumnBands.
+    assert(GraphicPayload.validateSixelBody("\"1;1" + ("!4096~-" * 682) + "!4096~").isLeft)
