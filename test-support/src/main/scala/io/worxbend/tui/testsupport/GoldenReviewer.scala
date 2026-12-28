@@ -28,9 +28,11 @@ final case class ReviewSummary(accepted: Int, rejected: Int, pending: Int):
   * Depends only on `tui-core`, `tui-terminal`, and `tui-runtime` so `tui-test` stays free of `tui-dsl` and
   * `tui-widgets`.
   *
-  * Accepting a diff writes [[GoldenDiff.actual]] verbatim through [[SafeFixtureName.writeUtf8NoFollow]] after checking
-  * for parent traversal (`..`), symbolic links along the path, and canonical containment inside `baseDirectory` (when
-  * provided) or the fixture's own parent directory.
+  * Accepting a diff writes [[GoldenDiff.actual]] verbatim through [[SafeFixtureName.writeUtf8ContainedNoFollow]] using
+  * a temporary file and atomic rename after checking for parent traversal (`..`), symbolic links along every segment
+  * below the trusted root (`baseDirectory` when provided; otherwise `cwd` for relative paths, the system temporary
+  * directory when inside it, or the filesystem root), and canonical containment. Passing `baseDirectory` is strongly
+  * recommended.
   *
   * Ownership and threading: mutable session state is confined to the caller's thread (or the runner's render thread
   * during [[run]]). Not thread-safe.
@@ -401,8 +403,9 @@ object GoldenReviewSession:
     builder.result()
 
   /** Writes `content` to `fixturePath` only after verifying it contains no `..`, has a valid single-segment filename,
-    * traverses no symbolic link, is not an existing directory, and resolves strictly within `baseDirectory` (when
-    * supplied).
+    * traverses no symbolic link below the trusted root (`baseDirectory` when supplied; otherwise `cwd` for relative
+    * paths, the system temporary directory when inside it, or the filesystem root), is not an existing non-regular
+    * file, and writes atomically via a temporary file and rename.
     */
   private[testsupport] def writeFixtureSafely(
       fixturePath: Path,
@@ -420,7 +423,7 @@ object GoldenReviewSession:
         case (Some(parent), Some(fileName))                          =>
           baseDirectory match
             case Some(base) => writeInsideBase(base, normalizedTarget, parent, fileName, content)
-            case None       => writeInsideParent(normalizedTarget, parent, fileName, content)
+            case None       => writeInsideParent(fixturePath, normalizedTarget, parent, fileName, content)
 
   private def writeInsideBase(
       baseDirectory: Path,
@@ -432,59 +435,68 @@ object GoldenReviewSession:
     val normalizedBase = baseDirectory.toAbsolutePath.normalize
     if !target.startsWith(normalizedBase) || target == normalizedBase then
       Left(s"fixture path escapes base directory: $target")
-    else if hasSymlinkBelow(normalizedBase, target) then Left(s"refusing to write through symbolic link: $target")
-    else if Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-    then Left(s"fixture target is not a regular file: $target")
     else
       try
-        Files.createDirectories(parent)
-        val realBase   = normalizedBase.toRealPath()
-        val realParent = parent.toRealPath()
-        if realParent != realBase && !realParent.startsWith(realBase) then
-          Left(s"fixture parent escapes base directory: $target")
-        else
-          val _ = SafeFixtureName.writeUtf8NoFollow(realParent, fileName, content)
-          Right(())
+        if !Files.exists(normalizedBase, LinkOption.NOFOLLOW_LINKS) then
+          val _ = Files.createDirectories(normalizedBase)
+        val _ = SafeFixtureName.writeUtf8ContainedNoFollow(
+          normalizedBase,
+          relativeSegments(normalizedBase, parent),
+          fileName,
+          content,
+        )
+        Right(())
       catch
-        case error: (IOException | SecurityException) =>
+        case error: (IOException | SecurityException | IllegalArgumentException) =>
           Left(s"failed to write fixture $target: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}")
 
   private def writeInsideParent(
+      originalPath: Path,
       target: Path,
       parent: Path,
       fileName: String,
       content: String,
   ): Either[String, Unit] =
-    if Files.isSymbolicLink(parent) || Files.isSymbolicLink(target) then
-      Left(s"refusing to write through symbolic link: $target")
-    else if Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-    then Left(s"fixture target is not a regular file: $target")
+    implicitAnchor(originalPath, target) match
+      case None         => Left(s"invalid fixture path: $originalPath")
+      case Some(anchor) =>
+        try
+          val _ = SafeFixtureName.writeUtf8ContainedNoFollow(
+            anchor,
+            relativeSegments(anchor, parent),
+            fileName,
+            content,
+          )
+          Right(())
+        catch
+          case error: (IOException | SecurityException | IllegalArgumentException) =>
+            Left(
+              s"failed to write fixture $target: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}"
+            )
+
+  private def implicitAnchor(originalPath: Path, normalizedTarget: Path): Option[Path] =
+    val cwd = Path.of("").toAbsolutePath.normalize
+    if !originalPath.isAbsolute then
+      Some(cwd).filter(root => normalizedTarget.startsWith(root) && normalizedTarget != root)
     else
-      try
-        Files.createDirectories(parent)
-        val realParent = parent.toRealPath()
-        val _          = SafeFixtureName.writeUtf8NoFollow(realParent, fileName, content)
-        Right(())
-      catch
-        case error: (IOException | SecurityException) =>
-          Left(s"failed to write fixture $target: ${Option(error.getMessage).getOrElse(error.getClass.getSimpleName)}")
+      val tmpDir = Option(System.getProperty("java.io.tmpdir"))
+        .filter(_.nonEmpty)
+        .map(path => Path.of(path).toAbsolutePath.normalize)
+      tmpDir
+        .filter(root => normalizedTarget.startsWith(root) && normalizedTarget != root)
+        .orElse(Option(normalizedTarget.getRoot))
+
+  private def relativeSegments(anchor: Path, parent: Path): Seq[String] =
+    if parent == anchor then Seq.empty
+    else
+      val rel = anchor.relativize(parent)
+      (0 until rel.getNameCount).map(i => rel.getName(i).toString)
 
   private def hasParentTraversal(path: Path): Boolean =
     var i     = 0
     var found = false
     while !found && i < path.getNameCount do
       if path.getName(i).toString == ".." then found = true
-      i += 1
-    found
-
-  private def hasSymlinkBelow(base: Path, target: Path): Boolean =
-    val relative = base.relativize(target)
-    var current  = base
-    var i        = 0
-    var found    = false
-    while !found && i < relative.getNameCount do
-      current = current.resolve(relative.getName(i))
-      if Files.isSymbolicLink(current) then found = true
       i += 1
     found
 

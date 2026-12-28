@@ -104,26 +104,64 @@ final class GoldenReviewerSpec extends AnyFunSuite:
       assert(!Files.exists(hiddenName))
     }
 
-  test("acceptCurrent without baseDirectory still refuses symlinks and parent traversal"):
+  test("acceptCurrent without baseDirectory still refuses symlinks, nested symlink ancestors, and parent traversal"):
     TempWorkspace.withWorkspace("glyphora-reviewer-nobase") { root =>
-      val base    = root.resolve("base")
-      val outside = root.resolve("outside.txt")
+      val base       = root.resolve("base")
+      val outside    = root.resolve("outside.txt")
+      val outsideDir = root.resolve("outside-dir")
       Files.createDirectories(base)
+      Files.createDirectories(outsideDir)
       Files.writeString(outside, "safe")
 
-      val link = base.resolve("sym.txt")
+      val link            = base.resolve("sym.txt")
       Files.createSymbolicLink(link, outside)
+      val dirLink         = base.resolve("linked-dir")
+      Files.createSymbolicLink(dirLink, outsideDir)
+      val nestedTarget    = dirLink.resolve("sub/fixture.txt")
+      val existingSub     = outsideDir.resolve("existing")
+      Files.createDirectories(existingSub)
+      val existingOutside = existingSub.resolve("fixture.txt")
+      Files.writeString(existingOutside, "safe-existing")
+      val validNoBase     = base.resolve("ok/fixture.txt")
 
       val session = GoldenReviewSession(
         IndexedSeq(
           GoldenDiff("sym", link, "old", "bad"),
+          GoldenDiff("nested-dir-link", nestedTarget, "old", "bad"),
+          GoldenDiff("nested-existing", dirLink.resolve("existing/fixture.txt"), "old", "bad"),
           GoldenDiff("dotdot", base.resolve("../outside.txt"), "old", "bad"),
+          GoldenDiff("valid", validNoBase, "old", "good"),
         )
       )
       assert(session.acceptCurrent().isLeft)
       session.next()
       assert(session.acceptCurrent().isLeft)
+      session.next()
+      assert(session.acceptCurrent().isLeft)
+      session.next()
+      assert(session.acceptCurrent().isLeft)
+      session.next()
+      assert(session.acceptCurrent() == Right(()))
+      assert(Files.readString(validNoBase) == "good")
       assert(Files.readString(outside) == "safe")
+      assert(Files.readString(existingOutside) == "safe-existing")
+      assert(!Files.exists(outsideDir.resolve("sub")))
+    }
+
+  test("acceptCurrent replaces a hard link atomically without overwriting its linked target"):
+    TempWorkspace.withWorkspace("glyphora-reviewer-hardlink") { root =>
+      val base    = root.resolve("base")
+      val outside = root.resolve("outside.txt")
+      Files.createDirectories(base.resolve("golden"))
+      Files.writeString(outside, "untouched")
+
+      val hardLink = base.resolve("golden/hard.txt")
+      Files.createLink(hardLink, outside)
+
+      val session = GoldenReviewSession(IndexedSeq(GoldenDiff("hard", hardLink, "untouched", "updated")), Some(base))
+      assert(session.acceptCurrent() == Right(()))
+      assert(Files.readString(hardLink) == "updated")
+      assert(Files.readString(outside) == "untouched")
     }
 
   test("toggleMode switches between SideBySide and Unified and updates rendered diff"):

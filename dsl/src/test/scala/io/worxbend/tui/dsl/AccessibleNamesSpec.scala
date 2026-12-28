@@ -228,6 +228,7 @@ final class AccessibleNamesSpec extends AnyFunSuite with PilotFixture:
         selectionList(Seq("A", "B", "C"), multiSel, multiSt).key("multi"),
         dataTable(table, tblState).key("table"),
         tree(treeNodes, treeState).key("tree"),
+        tree(treeNodes, treeState).hidden.key("tree-hidden"),
         tabs(Seq("One", "Two"), selected = 1).key("tabs"),
         tabbedContent("One" -> text("1"), "Two" -> text("2"))(tabIdx).key("tabbed"),
         collapsible("Details", collOpen)(text("body")).key("coll-open"),
@@ -240,13 +241,16 @@ final class AccessibleNamesSpec extends AnyFunSuite with PilotFixture:
       Size(60, 40),
     )
 
-    val listLabel = labelOf(app, pilot, "list").get
+    val listLabel       = labelOf(app, pilot, "list").get
     assert(listLabel == "list user, 2 of 3, focused", listLabel)
     assert(!listLabel.contains(SecretToken))
     assert(labelOf(app, pilot, "list-empty") == Some("list, empty"))
     assert(labelOf(app, pilot, "multi") == Some("selection list C, checked, 3 of 3, 2 selected"))
     assert(labelOf(app, pilot, "table") == Some("data table, 2 rows, 2 columns, row 1 selected"))
     assert(labelOf(app, pilot, "tree") == Some("tree App.scala, 4 rows"))
+    val treeHiddenLabel = labelOf(app, pilot, "tree-hidden").get
+    assert(treeHiddenLabel == "tree, hidden", treeHiddenLabel)
+    assert(!treeHiddenLabel.contains("App.scala"))
     assert(labelOf(app, pilot, "tabs") == Some("tabs Two, 2 of 2"))
     assert(labelOf(app, pilot, "tabbed") == Some("tabs Two, 2 of 2"))
     assert(labelOf(app, pilot, "coll-open") == Some("collapsible Details, expanded"))

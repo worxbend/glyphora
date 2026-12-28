@@ -112,12 +112,14 @@ final case class TreeElement(
   override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
   override def debugName: String                                             = "tree"
   override def accessibleName: String                                        =
-    val total = state.visibleCount(nodes)
-    if total == 0 then "tree, empty"
+    if isHiddenStyled(props) then "tree, hidden"
     else
-      state.selectedLabel(nodes) match
-        case Some(label) => s"tree $label, ${countWord(total, "row")}"
-        case None        => s"tree, ${countWord(total, "row")}"
+      val total = state.visibleCount(nodes)
+      if total == 0 then "tree, empty"
+      else
+        state.selectedLabel(nodes) match
+          case Some(label) => s"tree $label, ${countWord(total, "row")}"
+          case None        => s"tree, ${countWord(total, "row")}"
   private[dsl] override def componentRole: Option[ComponentRole]             = Some(ListRole)
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some(wheelScrolls(() => state.selectPrevious(nodes), () => state.selectNext(nodes)))

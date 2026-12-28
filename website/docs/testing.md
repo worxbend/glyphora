@@ -272,9 +272,13 @@ the next diff, `m` toggles between `DiffViewMode.SideBySide` and `DiffViewMode.U
 `Either[RunnerError, ReviewSummary]`.
 
 Accepting a diff enforces strict path safety: parent traversal (`..`), invalid
-single-segment filenames, symbolic links (on the target or any intermediate directory),
+single-segment filenames, symbolic links (on the target or any intermediate directory
+below the trusted root — `baseDirectory` when provided; otherwise `cwd` for relative
+paths, the system temporary directory when inside it, or the filesystem root),
 non-regular files, and paths escaping `baseDirectory` are rejected with a `Left` error
-and leave the destination untouched.
+and leave the destination untouched. Accepted writes go through a temporary file in the
+verified directory and atomic rename, preserving the previous fixture on failure and
+unlinking any pre-existing hard link instead of overwriting its target.
 
 ### Trailing blank rows do not count
 
