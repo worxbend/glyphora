@@ -32,25 +32,50 @@ ARTIFACT_EDGES = {
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
+_GITHUB_PACKAGES_HOST = "maven.pkg.github.com"
+_GITHUB_PACKAGES_BLOB_SUFFIXES = (".githubusercontent.com", ".blob.core.windows.net")
+_HOSTNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+
+
 def authenticated_opener(url: str) -> urllib.request.OpenerDirector:
-    """Keep authenticated downloads on their initial HTTPS origin, at every hop."""
-    def origin(value):
+    """Keep authenticated downloads on their initial HTTPS origin; strip auth on GitHub Packages blob redirects."""
+    def origin(value: str) -> tuple[str, str, int]:
         parsed = urllib.parse.urlsplit(value)
-        if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+        if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None or not parsed.hostname:
             raise ValueError("unsafe authenticated redirect")
-        return parsed.hostname, 443 if parsed.port is None else parsed.port
+        return parsed.scheme, parsed.hostname, 443 if parsed.port is None else parsed.port
+
+    def is_github_blob_target(target: tuple[str, str, int]) -> bool:
+        scheme, hostname, port = target
+        return (
+            expected == ("https", _GITHUB_PACKAGES_HOST, 443)
+            and scheme == "https"
+            and port == 443
+            and _HOSTNAME_RE.fullmatch(hostname) is not None
+            and any(hostname.endswith(suffix) for suffix in _GITHUB_PACKAGES_BLOB_SUFFIXES)
+        )
 
     expected = origin(url)
 
     class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             try:
-                if origin(newurl) != expected:
+                target = origin(newurl)
+                same_origin = target == expected
+                if not same_origin and not is_github_blob_target(target):
                     raise ValueError("unsafe authenticated redirect")
             except ValueError:
                 fp.close()
                 raise
-            return super().redirect_request(req, fp, code, msg, headers, newurl)
+            new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if new_req is not None and not same_origin:
+                # Strip Authorization so GitHub credentials are never forwarded to blob storage hosts.
+                new_req.remove_header("Authorization")
+                new_req.headers = {k: v for k, v in new_req.headers.items() if k.lower() != "authorization"}
+                new_req.unredirected_hdrs = {
+                    k: v for k, v in new_req.unredirected_hdrs.items() if k.lower() != "authorization"
+                }
+            return new_req
 
     return urllib.request.build_opener(SameOriginRedirect())
 
