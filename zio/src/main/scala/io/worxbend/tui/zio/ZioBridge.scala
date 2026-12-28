@@ -85,6 +85,11 @@ final class ZioBridge[+R](
         }
     }
 
+  /** Forwards a non-interruption cause to the bridge's `onCause` callback on the render thread (best-effort). */
+  private[zio] def reportCause(cause: Cause[Throwable]): UIO[Unit] =
+    if cause.isInterruptedOnly then ZIO.unit
+    else onRenderThread(onCause(cause)).catchAllDefect(_ => ZIO.unit)
+
   /** Shared fork/track/cleanup helper ensuring fast-completing fibers are never leaked in `activeFibers`. */
   private def forkTracked(
       scope: Scope,
@@ -113,10 +118,7 @@ final class ZioBridge[+R](
             }
           )
           .sandbox
-          .catchAll { cause =>
-            if cause.isInterruptedOnly then ZIO.unit
-            else onRenderThread(onCause(cause)).catchAllDefect(_ => ZIO.unit)
-          }
+          .catchAll(reportCause)
           .unit
 
       val fiber = Unsafe.unsafe { implicit unsafe =>

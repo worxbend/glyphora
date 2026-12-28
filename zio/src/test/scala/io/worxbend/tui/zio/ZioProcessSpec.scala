@@ -3,10 +3,11 @@ package io.worxbend.tui.zio
 import io.worxbend.tui.dsl.*
 import io.worxbend.tui.testsupport.Pilot
 import org.scalatest.funsuite.AnyFunSuite
-import zio.{Runtime, Scope, Unsafe, ZIO, durationInt}
+import zio.{Duration, Runtime, Scope, Semaphore, Unsafe, ZIO, durationInt}
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 import scala.jdk.OptionConverters.*
 
 final class ZioProcessSpec extends AnyFunSuite:
@@ -60,10 +61,18 @@ final class ZioProcessSpec extends AnyFunSuite:
         ZioProcessConfig(command = Seq("echo", "bad\u0000arg")),
         ZioProcessConfig(command = Seq("echo", "ok"), chunkSize = 0),
         ZioProcessConfig(command = Seq("echo", "ok"), chunkSize = -16),
+        ZioProcessConfig(command = Seq("echo", "ok"), chunkSize = 1024 * 1024 + 1),
         ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = 0.millis),
         ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = (-10).millis),
+        ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = Duration.Infinity),
+        ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = 61.seconds),
         ZioProcessConfig(command = Seq("echo", "ok"), shutdownGrace = (-1).millis),
+        ZioProcessConfig(command = Seq("echo", "ok"), shutdownGrace = Duration.Infinity),
+        ZioProcessConfig(command = Seq("echo", "ok"), shutdownGrace = 6.minutes),
         ZioProcessConfig(command = Seq("echo", "ok"), inputQueueCapacity = 0),
+        ZioProcessConfig(command = Seq("echo", "ok"), inputQueueCapacity = 65_537),
+        ZioProcessConfig(command = Seq("echo", "ok"), maxPendingChars = 0),
+        ZioProcessConfig(command = Seq("echo", "ok"), maxPendingChars = 16 * 1024 * 1024 + 1),
       )
       invalidConfigs.foreach { cfg =>
         val exit = runZio(ZIO.scoped(spawn(cfg, emu)).exit)
@@ -404,3 +413,244 @@ final class ZioProcessSpec extends AnyFunSuite:
     }
 
     waitUntil(!ProcessHandle.of(pidRef.get()).toScala.exists(_.isAlive))
+
+  test("OutputCoalescer enforces backpressure bound, O(1) requeue ordering, exact-once ack, and close unblock"):
+    val coalescer = new OutputCoalescer(maxPendingChars = 4)
+    coalescer.append("😀") // 2 UTF-16 code units
+    coalescer.append("ab")
+
+    val appended = AtomicBoolean(false)
+    val started  = CountDownLatch(1)
+    val writer   = new Thread(() =>
+      started.countDown()
+      coalescer.append("cd")
+      appended.set(true)
+    )
+    writer.setDaemon(true)
+    writer.start()
+    started.await()
+    Thread.sleep(40L)
+    assert(!appended.get(), "append should block when pendingChars reaches maxPendingChars")
+
+    val batch1 = coalescer.drain().getOrElse(fail("expected first batch"))
+    assert(batch1.text == "😀ab")
+    // Still blocked while batch1 is in flight (pendingChars + inFlightChars == maxPendingChars).
+    Thread.sleep(40L)
+    assert(!appended.get(), "append should remain blocked while drained batch is in flight")
+
+    // Requeue restores batch1 at the front without losing order; double-requeue / ack after requeue are no-ops.
+    coalescer.requeueFront(batch1)
+    coalescer.requeueFront(batch1)
+    coalescer.ack(batch1)
+    val batch2 = coalescer.drain().getOrElse(fail("expected requeued batch"))
+    assert(batch2.text == "😀ab")
+    coalescer.ack(batch2)
+    waitUntil(appended.get(), timeoutMs = 2000L)
+    writer.join(2000L)
+
+    val batch3 = coalescer.drain().getOrElse(fail("expected unblocked batch"))
+    assert(batch3.text == "cd")
+    coalescer.ack(batch3)
+
+    // Oversized chunk slices cleanly without splitting a surrogate pair.
+    val small  = new OutputCoalescer(maxPendingChars = 3)
+    val out    = new StringBuilder()
+    val stop   = AtomicBoolean(false)
+    val reader = new Thread(() =>
+      while !stop.get() do
+        small.drain().foreach { b =>
+          out.synchronized { val _ = out.append(b.text) }
+          assert(b.text.length <= 3, s"chunk exceeded bound: ${b.text.length}")
+          if b.text.nonEmpty then assert(!Character.isHighSurrogate(b.text.last), s"split surrogate pair: ${b.text}")
+          small.ack(b)
+        }
+        Thread.sleep(2L)
+    )
+    reader.setDaemon(true)
+    reader.start()
+    try
+      small.append("a😀b😀c")
+      waitUntil(out.synchronized(out.toString()) == "a😀b😀c", timeoutMs = 2000L)
+    finally
+      stop.set(true)
+      small.close()
+      reader.join(2000L)
+
+    // close() unblocks a thread parked in append().
+    val capped  = new OutputCoalescer(maxPendingChars = 2)
+    capped.append("xy")
+    val exited  = CountDownLatch(1)
+    val blocked = new Thread(() =>
+      capped.append("z")
+      exited.countDown()
+    )
+    blocked.setDaemon(true)
+    blocked.start()
+    Thread.sleep(30L)
+    assert(exited.getCount == 1L)
+    capped.close()
+    assert(exited.await(2L, java.util.concurrent.TimeUnit.SECONDS), "close() must unblock append()")
+
+  test("makeFlushOnce never duplicates output when interrupted concurrently with render-thread delivery"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val coalescer        = new OutputCoalescer(maxPendingChars = 64)
+      val flushLock        = runZio(Semaphore.make(1))
+      val seen             = new StringBuilder()
+      val flushOnce        =
+        ZioProcess.makeFlushOnce(coalescer, flushLock, chunk => seen.synchronized { val _ = seen.append(chunk) })
+
+      (0 until 40).foreach { i =>
+        val token = s"M$i|"
+        coalescer.append(token)
+        val fiber = runZio(flushOnce.forkDaemon)
+        RenderThread.drainPending(loop)
+        runZio(fiber.interrupt)
+        RenderThread.drainPending(loop)
+        runZio(flushOnce)
+        RenderThread.drainPending(loop)
+      }
+
+      val expected = (0 until 40).map(i => s"M$i|").mkString
+      val actual   = seen.synchronized(seen.toString())
+      assert(actual == expected, s"expected exact delivery without duplication or loss, got: $actual")
+    }
+
+  test("flushOnce defects from target or queue saturation do not deadlock awaitExit or kill tickerFiber"):
+    val reported = AtomicInteger(0)
+    val scope    = runZio(Scope.make)
+    val loop     = RenderThread.register(Thread.currentThread())
+    val bridge   = new ZioBridge[Any](
+      loop,
+      Runtime.default,
+      zio.ZEnvironment.empty,
+      scope,
+      _ => { val _ = reported.incrementAndGet() },
+    )
+    try
+      given ZioBridge[Any] = bridge
+      val attempts         = AtomicInteger(0)
+      val received         = new StringBuilder()
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", "printf 'FIRST\\n'; sleep 0.08; printf 'SECOND\\n'"),
+        flushInterval = 15.millis,
+      )
+
+      val exitCode = AtomicInteger(-1)
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawnWith(
+            config,
+            batch =>
+              if attempts.incrementAndGet() == 1 then throw new IllegalStateException("boom")
+              else received.synchronized { val _ = received.append(batch) },
+          )
+          code <- proc.awaitExit
+          _    <- ZIO.succeed(exitCode.set(code))
+        yield (),
+        timeoutMs = 5000L,
+      )
+
+      assert(exitCode.get() == 0)
+      assert(reported.get() >= 1, "expected defect to be reported via bridge onCause")
+      assert(
+        received.synchronized(received.toString()).contains("SECOND"),
+        "tickerFiber should stay alive after defect",
+      )
+
+      // Transient render-queue saturation (RejectedExecutionException) must requeue and recover without deadlock.
+      val satReceived = new StringBuilder()
+      val satConfig   = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", "printf 'RECOVER_OK\\n'"),
+        flushInterval = 15.millis,
+      )
+      val satFiber    = runZio(
+        ZIO.scoped {
+          for
+            proc <- ZioProcess.spawnWith(
+              satConfig,
+              chunk => satReceived.synchronized { val _ = satReceived.append(chunk) },
+            )
+            // Fill OwnedQueueLimit (1024) from a background thread while flush tries to enqueue.
+            _    <- ZIO.attemptBlocking {
+              try (0 until 1024).foreach(_ => { val _ = loop.execute(()) })
+              catch case _: java.util.concurrent.RejectedExecutionException => ()
+            }
+            _    <- ZIO.sleep(40.millis)
+            _    <- ZIO.succeed(RenderThread.drainPending(loop))
+            code <- proc.awaitExit
+          yield code
+        }.forkDaemon
+      )
+      drainUntil(loop, 5000L)(runZio(satFiber.poll).isDefined)
+      assert(runZio(satFiber.join) == 0)
+      assert(satReceived.synchronized(satReceived.toString()).contains("RECOVER_OK"))
+    finally
+      bridge.close()
+      RenderThread.unregister()
+
+  test("orphaned grandchild holding stdin full or stdout open cannot hang awaitExit, terminate, or Scope exit"):
+    // Case 1: grandchild inherits stdin, parent exits without reading, stdin pipe is full.
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val pidFile          = java.nio.file.Files.createTempFile("glyphora-stdin-gc", ".pid")
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", s"sleep 30 >/dev/null 2>&1 & echo $$! > '${pidFile.toAbsolutePath}'; exit 0"),
+        inputQueueCapacity = 4,
+        shutdownGrace = 100.millis,
+      )
+      val payload          = Array.fill[Byte](64 * 1024)('x'.toByte)
+
+      try
+        runScopedAndDrain(
+          loop,
+          for
+            proc <- ZioProcess.spawn(config, emu)
+            _    <- ZIO.iterate(0)(_ < 8)(i => proc.sendInput(payload).as(i + 1))
+            code <- proc.awaitExit
+            _    <- ZIO.succeed(assert(code == 0))
+          yield (),
+          timeoutMs = 5000L,
+        )
+      finally
+        try
+          val pidText = java.nio.file.Files.readString(pidFile).trim
+          if pidText.nonEmpty then ProcessHandle.of(pidText.toLong).toScala.foreach(_.destroyForcibly())
+        catch case _: Throwable => ()
+        val _ = java.nio.file.Files.deleteIfExists(pidFile)
+    }
+
+    // Case 2: parent exits naturally while grandchild keeps stdout open; terminate / Scope exit must unblock.
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val pidFile          = java.nio.file.Files.createTempFile("glyphora-stdout-gc", ".pid")
+      val config           = ZioProcessConfig(
+        command = Seq(
+          "/bin/sh",
+          "-c",
+          s"printf 'PARENT_DONE\\n'; sleep 30 </dev/null & echo $$! > '${pidFile.toAbsolutePath}'; exit 0",
+        ),
+        shutdownGrace = 100.millis,
+      )
+
+      try
+        runScopedAndDrain(
+          loop,
+          for
+            proc <- ZioProcess.spawn(config, emu)
+            _    <- ZIO.sleep(150.millis)
+            code <- proc.terminate
+            _    <- ZIO.succeed(assert(code == 0))
+          yield (),
+          timeoutMs = 5000L,
+        )
+      finally
+        try
+          val pidText = java.nio.file.Files.readString(pidFile).trim
+          if pidText.nonEmpty then ProcessHandle.of(pidText.toLong).toScala.foreach(_.destroyForcibly())
+        catch case _: Throwable => ()
+        val _ = java.nio.file.Files.deleteIfExists(pidFile)
+    }

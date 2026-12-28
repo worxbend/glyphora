@@ -6,6 +6,7 @@ import java.io.{Closeable, IOException, InputStream, OutputStream}
 import java.nio.{ByteBuffer, CharBuffer}
 import java.nio.charset.{CharsetDecoder, CodingErrorAction, StandardCharsets}
 import java.nio.file.Path
+import java.util.ArrayDeque
 import java.util.concurrent.{ArrayBlockingQueue, CountDownLatch, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.jdk.CollectionConverters.*
@@ -19,8 +20,8 @@ enum ProcessStatus:
 /** Configuration for spawning a subprocess via [[ZioProcess.spawn]].
   *
   * `command` is passed directly to `ProcessBuilder` as explicit argv — it is never shell-interpolated. Boundary
-  * constraints (`command`, `chunkSize`, `flushInterval`, `shutdownGrace`, `inputQueueCapacity`) are validated when
-  * spawning before any OS process is created.
+  * constraints (`command`, `chunkSize`, `flushInterval`, `shutdownGrace`, `inputQueueCapacity`, `maxPendingChars`) are
+  * validated when spawning before any OS process is created.
   */
 final case class ZioProcessConfig(
     command: Seq[String],
@@ -32,6 +33,7 @@ final case class ZioProcessConfig(
     flushInterval: Duration = 16.millis,
     shutdownGrace: Duration = 2.seconds,
     inputQueueCapacity: Int = 256,
+    maxPendingChars: Int = ZioProcess.DefaultMaxPendingChars,
 )
 
 /** Handle to a scoped subprocess whose stdout (and stderr when unmerged) is decoded incrementally as UTF-8 and fed in
@@ -54,6 +56,7 @@ final class ZioProcess private[zio] (
     private val terminatedFlag: AtomicBoolean,
     private val terminateStarted: AtomicBoolean,
     private val terminateDone: Promise[Nothing, Int],
+    private val abortSignal: Promise[Nothing, Unit],
 ):
 
   /** Operating-system process identifier. */
@@ -117,6 +120,8 @@ final class ZioProcess private[zio] (
                       true
                     else false
                   }
+                  // Always signal bounded reader draining (even when parent already exited) so inherited FDs cannot hang.
+                  _      <- abortSignal.succeed(())
                   result <-
                     if !alive then exitPromise.await
                     else
@@ -145,8 +150,14 @@ final class ZioProcess private[zio] (
   */
 object ZioProcess:
 
-  private val StdinCloseSentinel: Array[Byte] = Array.emptyByteArray
-  private val MinTerminatedDrainNanos: Long   = 250_000_000L
+  private[zio] val DefaultMaxPendingChars: Int = 1024 * 1024
+  private val MaxChunkSize: Int                = 1024 * 1024
+  private val MaxInputQueueCapacity: Int       = 65_536
+  private val MaxPendingCharsLimit: Int        = 16 * 1024 * 1024
+  private val MaxFlushInterval: Duration       = 1.minute
+  private val MaxShutdownGrace: Duration       = 5.minutes
+  private val StdinCloseSentinel: Array[Byte]  = Array.emptyByteArray
+  private val MinTerminatedDrainNanos: Long    = 250_000_000L
 
   /** Spawns a scoped subprocess whose decoded output is fed into `target` on the bridge's render thread. */
   def spawn(
@@ -168,14 +179,34 @@ object ZioProcess:
     else if argv.head.isEmpty then Left(IllegalArgumentException("command executable must not be empty"))
     else if argv.exists(_.indexOf('\u0000') >= 0) then
       Left(IllegalArgumentException("command arguments must not contain NUL bytes"))
-    else if config.chunkSize <= 0 then
-      Left(IllegalArgumentException(s"chunkSize must be positive, got ${config.chunkSize}"))
-    else if config.flushInterval.isZero || config.flushInterval.isNegative then
-      Left(IllegalArgumentException(s"flushInterval must be positive, got ${config.flushInterval}"))
-    else if config.shutdownGrace.isNegative then
-      Left(IllegalArgumentException(s"shutdownGrace must not be negative, got ${config.shutdownGrace}"))
-    else if config.inputQueueCapacity <= 0 then
-      Left(IllegalArgumentException(s"inputQueueCapacity must be positive, got ${config.inputQueueCapacity}"))
+    else if config.chunkSize <= 0 || config.chunkSize > MaxChunkSize then
+      Left(IllegalArgumentException(s"chunkSize must be in 1..$MaxChunkSize, got ${config.chunkSize}"))
+    else if config.flushInterval.isZero || config.flushInterval.isNegative ||
+      config.flushInterval.compareTo(MaxFlushInterval) > 0
+    then
+      Left(
+        IllegalArgumentException(
+          s"flushInterval must be positive and at most $MaxFlushInterval, got ${config.flushInterval}"
+        )
+      )
+    else if config.shutdownGrace.isNegative || config.shutdownGrace.compareTo(MaxShutdownGrace) > 0 then
+      Left(
+        IllegalArgumentException(
+          s"shutdownGrace must be between 0 and $MaxShutdownGrace, got ${config.shutdownGrace}"
+        )
+      )
+    else if config.inputQueueCapacity <= 0 || config.inputQueueCapacity > MaxInputQueueCapacity then
+      Left(
+        IllegalArgumentException(
+          s"inputQueueCapacity must be in 1..$MaxInputQueueCapacity, got ${config.inputQueueCapacity}"
+        )
+      )
+    else if config.maxPendingChars <= 0 || config.maxPendingChars > MaxPendingCharsLimit then
+      Left(
+        IllegalArgumentException(
+          s"maxPendingChars must be in 1..$MaxPendingCharsLimit, got ${config.maxPendingChars}"
+        )
+      )
     else Right(argv)
 
   private def buildProcessBuilder(config: ZioProcessConfig, argv: Vector[String]): ProcessBuilder =
@@ -187,7 +218,7 @@ object ZioProcess:
     config.environment.foreach { case (key, value) => val _ = env.put(key, value) }
     builder
 
-  private def spawnWith(
+  private[zio] def spawnWith(
       config: ZioProcessConfig,
       feedTarget: String => Unit,
   )(using bridge: ZioBridge[Any]): ZIO[Scope, Throwable, ZioProcess] =
@@ -208,13 +239,40 @@ object ZioProcess:
       monitorFiber: Fiber.Runtime[Nothing, Unit],
   )
 
+  private final class StartedFibers:
+    private val ref = AtomicReference[List[Fiber.Runtime[Nothing, Unit]]](Nil)
+
+    def track(fiber: Fiber.Runtime[Nothing, Unit]): fiber.type =
+      val _ = ref.updateAndGet(fiber :: _)
+      fiber
+
+    def interruptAllFork: UIO[Unit] =
+      ZIO.foreachDiscard(ref.getAndSet(Nil))(_.interruptFork.unit)
+
+  private final case class ProcessState(
+      statusRef: AtomicReference[ProcessStatus],
+      exitPromise: Promise[Nothing, Int],
+      stdinClosed: AtomicBoolean,
+      inputQueue: ArrayBlockingQueue[Array[Byte]],
+      terminatedFlag: AtomicBoolean,
+      terminateStarted: AtomicBoolean,
+      terminateDone: Promise[Nothing, Int],
+      abortSignal: Promise[Nothing, Unit],
+      coalescer: OutputCoalescer,
+      flushLock: Semaphore,
+      stdoutDone: CountDownLatch,
+      stderrDone: CountDownLatch,
+      writerDone: CountDownLatch,
+      stdinLock: AnyRef,
+  )
+
   private def acquireProcess(
       config: ZioProcessConfig,
       argv: Vector[String],
       feedTarget: String => Unit,
   )(using bridge: ZioBridge[Any]): ZIO[Any, Throwable, RunningProcess] =
     for
-      process          <- ZIO.attemptBlocking(buildProcessBuilder(config, argv).start())
+      // Allocate bounded JVM structures before spawning so allocation failure never leaks an OS process.
       statusRef        <- ZIO.succeed(AtomicReference[ProcessStatus](ProcessStatus.Running))
       exitPromise      <- Promise.make[Nothing, Int]
       stdinClosed      <- ZIO.succeed(AtomicBoolean(false))
@@ -222,90 +280,146 @@ object ZioProcess:
       terminatedFlag   <- ZIO.succeed(AtomicBoolean(false))
       terminateStarted <- ZIO.succeed(AtomicBoolean(false))
       terminateDone    <- Promise.make[Nothing, Int]
-      coalescer        <- ZIO.succeed(new OutputCoalescer)
+      abortSignal      <- Promise.make[Nothing, Unit]
+      coalescer        <- ZIO.succeed(new OutputCoalescer(config.maxPendingChars))
       flushLock        <- Semaphore.make(1)
       stdoutDone       <- ZIO.succeed(CountDownLatch(1))
       stderrDone       <- ZIO.succeed(CountDownLatch(1))
+      writerDone       <- ZIO.succeed(CountDownLatch(1))
       stdinLock        <- ZIO.succeed(new AnyRef)
-      // ZIO.acquireRelease executes acquire uninterruptibly; opt child fibers back in so teardown interrupts work.
-      writerFiber      <- startStdinWriter(
-        process.getOutputStream,
-        inputQueue,
-        stdinClosed,
-        stdinLock,
-      ).interruptible.forkDaemon
-      stdoutFiber      <- startReader(
-        process.getInputStream,
-        config.chunkSize,
-        coalescer,
-        stdoutDone,
-      ).interruptible.forkDaemon
-      stderrFiber      <-
-        if config.redirectErrorStream then
-          ZIO.succeed(closeQuietly(process.getErrorStream)) *>
-            ZIO.succeed(stderrDone.countDown()).as(Option.empty[Fiber.Runtime[Nothing, Unit]])
-        else
-          startReader(process.getErrorStream, config.chunkSize, coalescer, stderrDone).interruptible.forkDaemon
-            .map(Some(_))
-      flushOnce = makeFlushOnce(coalescer, flushLock, feedTarget)
-      tickerFiber <- (ZIO.sleep(config.flushInterval) *> flushOnce).forever.interruptible.forkDaemon
-      closeStdinAction = ZIO.uninterruptible {
-        ZIO.succeed {
-          stdinLock.synchronized {
-            stdinClosed.set(true)
-            inputQueue.clear()
-            val _ = inputQueue.offer(StdinCloseSentinel)
-          }
-        } *> writerFiber.join
-      }
-      monitorFiber <- startMonitor(
-        process = process,
-        config = config,
-        statusRef = statusRef,
-        exitPromise = exitPromise,
-        terminatedFlag = terminatedFlag,
-        closeStdinAction = closeStdinAction,
-        stdoutStream = process.getInputStream,
-        stdoutFiber = stdoutFiber,
-        stdoutDone = stdoutDone,
-        stderrStream = process.getErrorStream,
-        stderrFiber = stderrFiber,
-        stderrDone = stderrDone,
-        tickerFiber = tickerFiber,
-        flushOnce = flushOnce,
-      ).interruptible.forkDaemon
-      handle           = new ZioProcess(
-        process = process,
-        config = config,
+      state = ProcessState(
         statusRef = statusRef,
         exitPromise = exitPromise,
         stdinClosed = stdinClosed,
-        stdinLock = stdinLock,
         inputQueue = inputQueue,
         terminatedFlag = terminatedFlag,
         terminateStarted = terminateStarted,
         terminateDone = terminateDone,
+        abortSignal = abortSignal,
+        coalescer = coalescer,
+        flushLock = flushLock,
+        stdoutDone = stdoutDone,
+        stderrDone = stderrDone,
+        writerDone = writerDone,
+        stdinLock = stdinLock,
+      )
+      process <- ZIO.attemptBlocking(buildProcessBuilder(config, argv).start())
+      started <- ZIO.succeed(new StartedFibers)
+      running <- startRunningProcess(process, config, state, started, feedTarget).catchAllCause { cause =>
+        started.interruptAllFork *>
+          ZIO.succeed(cleanupFailedStart(process, coalescer)) *>
+          ZIO.refailCause(cause)
+      }
+    yield running
+
+  private def cleanupFailedStart(process: Process, coalescer: OutputCoalescer): Unit =
+    coalescer.close()
+    closeQuietly(process.getOutputStream)
+    closeQuietly(process.getInputStream)
+    closeQuietly(process.getErrorStream)
+    val _ = process.destroyForcibly()
+
+  private def startRunningProcess(
+      process: Process,
+      config: ZioProcessConfig,
+      state: ProcessState,
+      started: StartedFibers,
+      feedTarget: String => Unit,
+  )(using bridge: ZioBridge[Any]): UIO[RunningProcess] =
+    for
+      // ZIO.acquireRelease executes acquire uninterruptibly; opt child fibers back in so teardown interrupts work.
+      writerFiber <- startStdinWriter(
+        process.getOutputStream,
+        state.inputQueue,
+        state.stdinClosed,
+        state.stdinLock,
+        state.writerDone,
+      ).interruptible.forkDaemon.map(started.track)
+      stdoutFiber <- startReader(
+        process.getInputStream,
+        config.chunkSize,
+        state.coalescer,
+        state.stdoutDone,
+      ).interruptible.forkDaemon.map(started.track)
+      stderrFiber <-
+        if config.redirectErrorStream then
+          ZIO.succeed(closeQuietly(process.getErrorStream)) *>
+            ZIO.succeed(state.stderrDone.countDown()).as(Option.empty[Fiber.Runtime[Nothing, Unit]])
+        else
+          startReader(
+            process.getErrorStream,
+            config.chunkSize,
+            state.coalescer,
+            state.stderrDone,
+          ).interruptible.forkDaemon
+            .map(fiber => Some(started.track(fiber)))
+      flushOnce = makeFlushOnce(state.coalescer, state.flushLock, feedTarget)
+      tickerFiber <- (ZIO.sleep(config.flushInterval) *> flushOnce).forever.interruptible.forkDaemon.map(started.track)
+      closeStdinAction = ZIO.uninterruptible {
+        ZIO.succeed {
+          state.stdinLock.synchronized {
+            state.stdinClosed.set(true)
+            state.inputQueue.clear()
+            val _ = state.inputQueue.offer(StdinCloseSentinel)
+          }
+        } *> awaitBoundedClose(process.getOutputStream, writerFiber, state.writerDone, config.shutdownGrace)
+      }
+      monitorFiber <- startMonitor(
+        process = process,
+        config = config,
+        state = state,
+        closeStdinAction = closeStdinAction,
+        stdoutStream = process.getInputStream,
+        stdoutFiber = stdoutFiber,
+        stderrStream = process.getErrorStream,
+        stderrFiber = stderrFiber,
+        tickerFiber = tickerFiber,
+        flushOnce = flushOnce,
+      ).interruptible.forkDaemon.map(started.track)
+      handle           = new ZioProcess(
+        process = process,
+        config = config,
+        statusRef = state.statusRef,
+        exitPromise = state.exitPromise,
+        stdinClosed = state.stdinClosed,
+        stdinLock = state.stdinLock,
+        inputQueue = state.inputQueue,
+        terminatedFlag = state.terminatedFlag,
+        terminateStarted = state.terminateStarted,
+        terminateDone = state.terminateDone,
+        abortSignal = state.abortSignal,
       )
     yield RunningProcess(handle, monitorFiber)
 
-  private def makeFlushOnce(
+  private[zio] def makeFlushOnce(
       coalescer: OutputCoalescer,
       flushLock: Semaphore,
       feedTarget: String => Unit,
   )(using bridge: ZioBridge[Any]): UIO[Unit] =
     flushLock.withPermit {
       ZIO.uninterruptibleMask { restore =>
-        ZIO.succeed(coalescer.drain()).flatMap { batch =>
-          if batch.isEmpty then ZIO.unit
-          else
+        ZIO.succeed(coalescer.drain()).flatMap {
+          case None        => ZIO.unit
+          case Some(batch) =>
             val delivered = AtomicBoolean(false)
             restore(
               bridge.onRenderThread {
-                if delivered.compareAndSet(false, true) then feedTarget(batch)
+                if delivered.compareAndSet(false, true) then
+                  try feedTarget(batch.text)
+                  finally coalescer.ack(batch)
               }
-            ).onInterrupt(ZIO.succeed {
-              if !delivered.get() then coalescer.requeueFront(batch)
-            })
+            ).catchAllCause { cause =>
+              if cause.isInterruptedOnly then
+                ZIO.succeed {
+                  // CAS guarantees at most one of render-thread delivery or requeue can win.
+                  if delivered.compareAndSet(false, true) then coalescer.requeueFront(batch)
+                } *> ZIO.refailCause(cause)
+              else
+                ZIO.succeed {
+                  if delivered.compareAndSet(false, true) then coalescer.requeueFront(batch)
+                  else coalescer.ack(batch)
+                } *> bridge.reportCause(cause)
+            }
         }
       }
     }
@@ -315,6 +429,7 @@ object ZioProcess:
       queue: ArrayBlockingQueue[Array[Byte]],
       stdinClosed: AtomicBoolean,
       stdinLock: AnyRef,
+      done: CountDownLatch,
   ): UIO[Unit] =
     def writeLoop: UIO[Unit] =
       ZIO
@@ -344,7 +459,12 @@ object ZioProcess:
             }
           }
         }
-    writeLoop.ensuring(ZIO.succeed(closeQuietly(out)))
+    writeLoop.ensuring(
+      ZIO.succeed {
+        closeQuietly(out)
+        done.countDown()
+      }
+    )
 
   private def startReader(
       stream: InputStream,
@@ -352,120 +472,194 @@ object ZioProcess:
       coalescer: OutputCoalescer,
       done: CountDownLatch,
   ): UIO[Unit] =
-    ZIO.suspendSucceed {
-      val buffer  = Array.ofDim[Byte](chunkSize)
-      val decoder = new IncrementalUtf8Decoder
+    ZIO
+      .suspendSucceed {
+        val buffer  = Array.ofDim[Byte](chunkSize)
+        val decoder = new IncrementalUtf8Decoder
 
-      def readLoop: UIO[Unit] =
-        ZIO
-          .attemptBlockingInterrupt(stream.read(buffer))
-          .flatMap { count =>
-            if count < 0 then
-              val tail = decoder.finish()
-              if tail.nonEmpty then ZIO.succeed(coalescer.append(tail)) else ZIO.unit
-            else if count == 0 then readLoop
-            else
-              val decoded = decoder.decodeChunk(buffer, count)
-              val append  = if decoded.nonEmpty then ZIO.succeed(coalescer.append(decoded)) else ZIO.unit
-              append *> readLoop
-          }
-          .catchAll { _ =>
-            val tail = decoder.finish()
-            if tail.nonEmpty then ZIO.succeed(coalescer.append(tail)) else ZIO.unit
-          }
+        def appendDecoded(text: String): UIO[Unit] =
+          if text.isEmpty then ZIO.unit
+          else ZIO.attemptBlockingInterrupt(coalescer.append(text)).catchAll(_ => ZIO.unit)
 
-      readLoop.ensuring(
+        def readLoop: UIO[Unit] =
+          ZIO
+            .attemptBlockingInterrupt(stream.read(buffer))
+            .flatMap { count =>
+              if count < 0 then appendDecoded(decoder.finish())
+              else if count == 0 then readLoop
+              else appendDecoded(decoder.decodeChunk(buffer, count)) *> readLoop
+            }
+            .catchAll(_ => appendDecoded(decoder.finish()))
+
+        readLoop
+      }
+      .ensuring(
         ZIO.succeed {
           closeQuietly(stream)
           done.countDown()
         }
       )
-    }
 
   private def startMonitor(
       process: Process,
       config: ZioProcessConfig,
-      statusRef: AtomicReference[ProcessStatus],
-      exitPromise: Promise[Nothing, Int],
-      terminatedFlag: AtomicBoolean,
+      state: ProcessState,
       closeStdinAction: UIO[Unit],
       stdoutStream: InputStream,
       stdoutFiber: Fiber.Runtime[Nothing, Unit],
-      stdoutDone: CountDownLatch,
       stderrStream: InputStream,
       stderrFiber: Option[Fiber.Runtime[Nothing, Unit]],
-      stderrDone: CountDownLatch,
       tickerFiber: Fiber.Runtime[Nothing, Unit],
       flushOnce: UIO[Unit],
   ): UIO[Unit] =
     val waitForExit: UIO[Int] =
       ZIO
         .attemptBlockingInterrupt(process.waitFor())
-        .catchAll(_ => ZIO.succeed(if process.isAlive then -1 else process.exitValue()))
+        .catchAllCause(_ => ZIO.succeed(if process.isAlive then -1 else process.exitValue()))
 
     for
       exitCode <- waitForExit
-      _        <- closeStdinAction
-      _        <- awaitReader(stdoutStream, stdoutFiber, stdoutDone, terminatedFlag, config.shutdownGrace)
-      _        <- stderrFiber match
-        case Some(fiber) => awaitReader(stderrStream, fiber, stderrDone, terminatedFlag, config.shutdownGrace)
-        case None        => ZIO.unit
-      _        <- tickerFiber.interrupt
-      // If the render bridge is already stopping or retired, onRenderThread interrupts; exit cleanly without hanging.
-      _        <- flushOnce.catchAllCause(cause => if cause.isInterruptedOnly then ZIO.unit else ZIO.refailCause(cause))
-      _        <- ZIO.succeed {
-        val next =
-          if terminatedFlag.get() then ProcessStatus.Terminated(exitCode)
-          else ProcessStatus.Exited(exitCode)
-        val _    = statusRef.compareAndSet(ProcessStatus.Running, next)
-      }
-      _        <- exitPromise.succeed(exitCode)
+      _        <- (
+        for
+          _ <- closeStdinAction
+          _ <- awaitReader(stdoutStream, stdoutFiber, state.stdoutDone, state.abortSignal, config.shutdownGrace)
+          _ <- stderrFiber match
+            case Some(fiber) =>
+              awaitReader(stderrStream, fiber, state.stderrDone, state.abortSignal, config.shutdownGrace)
+            case None        => ZIO.unit
+          _ <- tickerFiber.interrupt
+          // If the render bridge is stopping, saturated, or target throws, still finalize cleanly without hanging.
+          _ <- flushOnce.catchAllCause(_ => ZIO.unit)
+        yield ()
+      ).ensuring(
+        ZIO.succeed {
+          state.coalescer.close()
+          val next =
+            if state.terminatedFlag.get() then ProcessStatus.Terminated(exitCode)
+            else ProcessStatus.Exited(exitCode)
+          val _    = state.statusRef.compareAndSet(ProcessStatus.Running, next)
+        } *> state.exitPromise.succeed(exitCode).unit
+      )
     yield ()
+
+  private def boundedDrainNanos(grace: Duration): Long =
+    math.max(MinTerminatedDrainNanos, grace.toNanos)
+
+  private def awaitBoundedClose(
+      resource: Closeable,
+      fiber: Fiber.Runtime[Nothing, Unit],
+      done: CountDownLatch,
+      grace: Duration,
+  ): UIO[Unit] =
+    val waitNanos = boundedDrainNanos(grace)
+    ZIO
+      .attemptBlockingInterrupt(done.await(waitNanos, TimeUnit.NANOSECONDS))
+      .catchAll(_ => ZIO.succeed(false))
+      .flatMap { finished =>
+        if finished then fiber.join
+        else ZIO.succeed(closeQuietly(resource)) *> fiber.interruptFork.unit
+      }
 
   private def awaitReader(
       stream: InputStream,
       fiber: Fiber.Runtime[Nothing, Unit],
       done: CountDownLatch,
-      terminatedFlag: AtomicBoolean,
+      abortSignal: Promise[Nothing, Unit],
       grace: Duration,
   ): UIO[Unit] =
-    if !terminatedFlag.get() then fiber.join
-    else
-      val waitNanos = math.max(MinTerminatedDrainNanos, grace.toNanos)
-      ZIO
-        .attemptBlockingInterrupt(done.await(waitNanos, TimeUnit.NANOSECONDS))
-        .catchAll(_ => ZIO.succeed(false))
-        .flatMap { finished =>
-          if finished then fiber.join
-          else ZIO.succeed(closeQuietly(stream)) *> fiber.interrupt.unit
-        }
+    val waitDone = ZIO.attemptBlockingInterrupt(done.await()).catchAll(_ => ZIO.unit) *> fiber.join
+    abortSignal.isDone.flatMap { aborted =>
+      if aborted then awaitBoundedClose(stream, fiber, done, grace)
+      else waitDone.raceFirst(abortSignal.await *> awaitBoundedClose(stream, fiber, done, grace))
+    }
 
   private def closeQuietly(resource: Closeable): Unit =
     try resource.close()
     catch case _: IOException => ()
 
-/** Synchronized decoded-output buffer shared between reader fibers and the periodic/final flusher. */
-private final class OutputCoalescer:
-  private val lock    = new AnyRef
-  private val pending = new StringBuilder()
+/** Synchronized bounded decoded-output buffer shared between reader fibers and the periodic/final flusher.
+  *
+  * Enforces `pendingChars + inFlightChars <= maxPendingChars` so fast producers block on backpressure rather than
+  * exhausting heap memory, and stores requeued batches in an `ArrayDeque` for O(1) front requeue.
+  */
+private[zio] final class OutputCoalescer(private val maxPendingChars: Int):
+  final class Batch private[OutputCoalescer] (val text: String):
+    private val settled                           = AtomicBoolean(false)
+    private[OutputCoalescer] def claim(): Boolean = settled.compareAndSet(false, true)
+
+  private val lock          = new AnyRef
+  private val requeued      = new ArrayDeque[String]()
+  private val pending       = new java.lang.StringBuilder()
+  private var pendingChars  = 0
+  private var inFlightChars = 0
+  private var closed        = false
 
   def append(chunk: String): Unit =
-    lock.synchronized {
-      val _ = pending.append(chunk)
-    }
+    if chunk.nonEmpty then
+      lock.synchronized {
+        var offset = 0
+        while offset < chunk.length && !closed do
+          val space = maxPendingChars - pendingChars - inFlightChars
+          if space <= 0 then lock.wait()
+          else
+            val remaining = chunk.length - offset
+            if remaining <= space then
+              val _ = pending.append(chunk, offset, chunk.length)
+              pendingChars += remaining
+              offset = chunk.length
+            else
+              var take = space
+              if take > 1 && Character.isHighSurrogate(chunk.charAt(offset + take - 1)) then take -= 1
+              val end  = offset + take
+              val _    = pending.append(chunk, offset, end)
+              pendingChars += take
+              offset = end
+      }
 
-  def requeueFront(batch: String): Unit =
-    lock.synchronized {
-      val _ = pending.insert(0, batch)
-    }
+  def requeueFront(batch: Batch): Unit =
+    if batch.claim() then
+      lock.synchronized {
+        inFlightChars = math.max(0, inFlightChars - batch.text.length)
+        if !closed && batch.text.nonEmpty then
+          requeued.addFirst(batch.text)
+          pendingChars += batch.text.length
+        else lock.notifyAll()
+      }
 
-  def drain(): String =
+  def ack(batch: Batch): Unit =
+    if batch.claim() then
+      lock.synchronized {
+        inFlightChars = math.max(0, inFlightChars - batch.text.length)
+        lock.notifyAll()
+      }
+
+  def drain(): Option[Batch] =
     lock.synchronized {
-      if pending.isEmpty then ""
+      if pendingChars == 0 then None
       else
-        val batch = pending.toString()
+        val text =
+          if requeued.isEmpty then pending.toString()
+          else
+            val out = new StringBuilder(pendingChars)
+            while !requeued.isEmpty do
+              val _ = out.append(requeued.pollFirst())
+            if !pending.isEmpty then
+              val _ = out.append(pending)
+            out.toString()
+        requeued.clear()
         pending.setLength(0)
-        batch
+        pendingChars = 0
+        inFlightChars += text.length
+        Some(new Batch(text))
+    }
+
+  def close(): Unit =
+    lock.synchronized {
+      closed = true
+      requeued.clear()
+      pending.setLength(0)
+      pendingChars = 0
+      lock.notifyAll()
     }
 
 /** Single-threaded incremental UTF-8 decoder preserving incomplete trailing multi-byte sequences across read chunks and
