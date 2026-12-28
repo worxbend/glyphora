@@ -38,6 +38,9 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `core`: allowed validated Sixel bodies (no `ESC`/`BEL`/`NUL`/controls) in `GraphicPayload` when `protocol == "sixel"`, keeping strict Base64 validation for Kitty, iTerm2, and all other tags.
   - `terminal`: added `KittyGraphics.pngPayload` and `KittyGraphics.transmitPng` (`f=100` chunked PNG transfer) sharing validation and chunking with `f=32` `display`.
   - `terminal`: added `AnsiSequences.tmuxPassthrough` (doubling every `ESC`, rejecting empty/`NUL`/payloads over `16 MiB`) and opt-in `GLYPHORA_TMUX_PASSTHROUGH=1` in `EnvironmentOverrides` (requires `set -g allow-passthrough on` in `tmux.conf`; applies only to `tmux`, not GNU `screen`).
+- High-resolution `SubCellBlitter` and `ImageBlitter` for raster `Image` and `PixelImage` fallback rendering:
+  - `widgets`: added `ImageBlitter` (`Auto`, `HalfBlock`, `Quadrant`, `Sextant`, `Octant`, exported from `dsl`) and `SubCellBlitter` reusing `SubCell`'s Unicode glyph tables with `Long`/`BigInt`-safe scaling, `alpha < 128` transparency, uniform-tile space+`bg` handling, two-color channel-range partitioning, and `GlyphSupport` degradation (`Ascii` density ramp, `BoxDrawing` -> `HalfBlock`/`Quadrant`, `Full` -> chosen mode with `Auto` defaulting to `Sextant`).
+  - `widgets`: wired defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock` into `Image` and `PixelImageOptions` (preserving existing default half-block rendering and golden fixtures).
 
 ### Breaking
 

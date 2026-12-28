@@ -827,6 +827,21 @@ row, the columns) that keep the picture's shape at a cell twice as tall as it is
 room. `ImageFit.Stretch` fills the area instead. Translucent pixels are blended over
 `PixelImageOptions(background = …)` in the fallback.
 
+For higher-resolution terminal fallbacks (and on `Image(pixels, blitter)`), pick an
+`ImageBlitter`:
+
+- `ImageBlitter.HalfBlock` (default on `Image` and `PixelImageOptions`) — 1×2 pixels per
+  cell using `▀`, universally supported;
+- `ImageBlitter.Quadrant` — 2×2 pixels per cell using Unicode block quadrants;
+- `ImageBlitter.Sextant` — 2×3 pixels per cell using Unicode 13 legacy-computing sextants;
+- `ImageBlitter.Octant` — 2×4 pixels per cell using Unicode 16 legacy-computing octants;
+- `ImageBlitter.Auto` — selects `Sextant` under `GlyphSupport.Full`, degrades to `Quadrant`
+  under `GlyphSupport.BoxDrawing`, and uses an ASCII density ramp under `GlyphSupport.Ascii`.
+
+`SubCellBlitter.render(image, area, buffer, blitter, glyphSupport)` renders an `RgbaImage`
+directly with `alpha < 128` treated as transparent, and partitions opaque tiles into two
+representative RGB colours (uniform tiles emit a space with `bg`).
+
 What happens between frames is the backend's job, not the app's:
 
 - the picture is sent once, when it first appears; frames that leave it where it was write

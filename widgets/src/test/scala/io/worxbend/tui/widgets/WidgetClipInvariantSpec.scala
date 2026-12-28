@@ -84,6 +84,8 @@ final class WidgetClipInvariantSpec extends AnyFunSuite:
     "MultiProgress"       -> (() => MultiProgress(Seq(ProgressTask("下载 files", Some(10L)), ProgressTask("idle")))),
     "PixelImage contain"  -> (() => PixelImage(image)),
     "PixelImage stretch"  -> (() => PixelImage(image, PixelImageOptions(fit = ImageFit.Stretch))),
+    "PixelImage sextant"  -> (() => PixelImage(image, PixelImageOptions(blitter = ImageBlitter.Sextant))),
+    "PixelImage octant"   -> (() => PixelImage(image, PixelImageOptions(blitter = ImageBlitter.Octant))),
     "Placeholder"         -> (() => Placeholder("Sidebar 漢字")),
     "QrCode"              -> (() => QrCode("https://example.com")),
     "QrCode too long"     -> (() => QrCode("x" * 400, QrEcc.High)),
@@ -110,6 +112,7 @@ final class WidgetClipInvariantSpec extends AnyFunSuite:
     "Wizard"                  -> (() => Wizard(Seq("Account", "Profile 漢字", "Confirm"), 1)),
     "Markdown"        -> (() => MarkdownStream("# T\n\n| a | 漢字 |\n|---|---:|\n| 1 | 2 |\n\n- long item\n").markdown()),
     "Image"           -> (() => Image(Vector(Vector(Color.Rgb(1, 2, 3), Color.Rgb(4, 5, 6))))),
+    "Image octant"    -> (() => Image(Vector(Vector(Color.Rgb(1, 2, 3), Color.Rgb(4, 5, 6))), ImageBlitter.Octant)),
     "ListView prefix" -> bind(ListView(Seq("漢字", "next"), itemPrefix = _ => "[x] "), ListState(Some(1))),
     "ScrollView 2D"   -> bind(
       ScrollView(paragraph("漢字漢字漢字漢字\nrow 1 wide 漢字\nrow 2\nrow 3\nrow 4"), 5, contentWidth = Some(20)),

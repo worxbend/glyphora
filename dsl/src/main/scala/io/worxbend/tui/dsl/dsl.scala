@@ -499,6 +499,7 @@ export io.worxbend.tui.widgets.{
   DiffViewState,
   PixelImage,
   PixelImageOptions,
+  ImageBlitter,
   ImageFit,
   ImageLoader,
 }
