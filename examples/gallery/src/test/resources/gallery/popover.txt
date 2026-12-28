@@ -1,0 +1,5 @@
+[ Actions ]
+╭Menu──────╮
+│[ Rename ]│
+│[ Delete ]│
+╰──────────╯

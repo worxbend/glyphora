@@ -132,12 +132,14 @@ object InteractionPages:
     )
 
   def windows(): Vector[GalleryPage] =
-    val family = "Dialogs & windows"
-    val choice = Signal(0)
-    val desk   = WindowStack()
-    val notes  = desk.window(2, 1, 26, 6)
-    val tools  = desk.window(16, 4, 24, 6)
-    val single = WindowStack().window(4, 1, 30, 7)
+    val family     = "Dialogs & windows"
+    val choice     = Signal(0)
+    val desk       = WindowStack()
+    val notes      = desk.window(2, 1, 26, 6)
+    val tools      = desk.window(16, 4, 24, 6)
+    val single     = WindowStack().window(4, 1, 30, 7)
+    val popOpen    = Signal(true)
+    val drawerOpen = Signal(true)
     Vector(
       page("dialog", family, "a centred box with a message and buttons")(dialog("Saved", "Your changes were written.")),
       page("confirmDialog", family, "a dialog that answers its own keys")(
@@ -145,6 +147,29 @@ object InteractionPages:
           choice.set,
           _ => (),
           () => (),
+        )
+      ),
+      page("popover", family, "an anchored overlay floated over a trigger")(
+        popover(popOpen.get, PopoverPlacement.Below, () => popOpen.set(false))(
+          row(button("Actions")(popOpen.update(!_)).length(11), spacer)
+        )(
+          panel("Menu")(
+            button("Rename")(popOpen.set(false)).length(1),
+            button("Delete")(popOpen.set(false)).length(1),
+          ).rounded
+        ).length(1)
+      ),
+      page("drawer", family, "a slide-in panel docked to an edge over a scrim")(
+        drawer(DrawerSide.Right, drawerOpen.get, Constraint.Length(28), () => drawerOpen.set(false))(
+          panel("Details")(
+            text("status: ready").length(1),
+            button("Close")(drawerOpen.set(false)).length(1),
+          ).rounded
+        )(
+          column(
+            text("main content behind the drawer").length(1),
+            button("Open drawer")(drawerOpen.set(true)).length(1),
+          )
         )
       ),
       page("window", family, "a movable, resizable window")(window("Notes", single)(text("drag the title bar"))),

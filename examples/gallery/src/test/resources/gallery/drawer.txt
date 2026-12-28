@@ -1,0 +1,16 @@
+main content behind the drawer                      ╭Details───────────────────╮
+                                [ Open drawer ]     │status: ready             │
+                                                    │        [ Close ]         │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    │                          │
+                                                    ╰──────────────────────────╯

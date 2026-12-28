@@ -87,16 +87,18 @@ object DataPages:
     )
 
   def charts(): Vector[GalleryPage] =
-    val family = "Charts"
-    val fetch  = ProgressTask("fetch", Some(100L), () => 4.seconds)
-    val build  = ProgressTask("build", Some(40L), () => 4.seconds)
+    val family    = "Charts"
+    val fetch     = ProgressTask("fetch", Some(100L), () => 4.seconds)
+    val build     = ProgressTask("build", Some(40L), () => 4.seconds)
     fetch.update(64L)
     build.update(10L)
-    val ratio  = Signal(42)
-    val width  = Signal(3)
-    val values = Signal(false)
-    val points = Signal(Wave.size)
-    val done   = Signal(42)
+    val ratio     = Signal(42)
+    val width     = Signal(3)
+    val values    = Signal(false)
+    val points    = Signal(Wave.size)
+    val done      = Signal(42)
+    val latencies = Seq(0.0, 12.0, 25.0, 28.0, 34.0, 42.0, 45.0, 48.0, 52.0, 55.0, 58.0, 64.0, 72.0, 88.0, 100.0)
+    val buckets   = Histogram.fromValues(latencies, bucketCount = 5)
     Vector(
       page(
         "barChart",
@@ -131,6 +133,7 @@ object DataPages:
       page("heatmap", family, "a grid of values as shades")(
         heatmap(Seq.tabulate(6, 24)((y, x) => math.sin(x / 3.0) * math.cos(y / 2.0)))
       ),
+      page("histogram", family, "distribution bars over pre-binned numeric buckets")(histogram(buckets)),
       page("pieChart", family, "shares of a whole")(pieChart(Seq("scala" -> 62.0, "java" -> 25.0, "other" -> 13.0))),
       page(
         "gauge",

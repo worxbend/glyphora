@@ -300,7 +300,7 @@ final class ZioProcessSpec extends AnyFunSuite:
       val emu              = TerminalEmulator(40, 4)
       val pidRef           = AtomicReference(0L)
       val config           = ZioProcessConfig(
-        command = Seq("/bin/sh", "-c", "trap '' TERM; sleep 60"),
+        command = Seq("/bin/sh", "-c", "trap '' TERM; sleep 5"),
         shutdownGrace = 100.millis,
       )
 

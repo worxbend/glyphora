@@ -59,6 +59,9 @@ object DisplayPages:
     val diff     = DiffViewState()
     val bytes    = "glyphora hex viewer \u0000\u0001\u0002 bytes".getBytes("UTF-8").toIndexedSeq
     val hex      = HexViewerState()
+    val emulator = TerminalEmulator(60, 10)
+    emulator.feed("$ ./mill core.test\r\n\u001b[32m[info]\u001b[0m All 42 tests passed.\r\n$ ")
+    val terminal = TerminalViewState(emulator)
     val pixels   = Vector.tabulate[Color.Rgb](6, 16)((y, x) => Color.Rgb(x * 16, y * 40, 200))
     val picture  = gradient(32, 16)
     val config   = ServerConfig("localhost", 8443, tls = true, List("edge", "eu-west"))
@@ -113,4 +116,5 @@ object DisplayPages:
       page("logConsole", "the tail of a LogRing, filterable by level")(logConsole(ring).zone(java.time.ZoneOffset.UTC)),
       page("diffView", "a unified diff with hunk navigation")(diffView(patch, diff)),
       page("hexViewer", "a scrollable hexdump -C view")(hexViewer(bytes, hex)),
+      page("terminalView", "a VT100/xterm virtual terminal viewport")(terminalView(terminal)),
     )

@@ -1,0 +1,3 @@
+$ ./mill core.test
+[info] All 42 tests passed.
+$
