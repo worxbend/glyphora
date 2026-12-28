@@ -2,6 +2,14 @@ package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{Color, Style}
 
+private[dsl] final case class StylesheetNodeContext(
+    raw: Element,
+    ancestors: Vector[AncestorMeta],
+    state: SelectorState,
+    inherited: Style,
+    theme: Theme,
+)
+
 private[dsl] object FocusPass:
 
   /** A copy of the tree with every element made unfocusable and marked `inert` — how a layer *below* a modal drops out
@@ -66,8 +74,17 @@ private[dsl] object FocusPass:
       tooltips: Option[TooltipDwellTracker] = None,
       tooltipClock: () => Long = () => System.nanoTime(),
       stylesheet: Stylesheet = Stylesheet.Empty,
+      onFocusContext: (Int, StylesheetNodeContext) => Unit = (_, _) => (),
   ): Element =
-    val sinks = FocusPassSinks(onBoundsDemand, onMotionDemand, onCueDemand, onFocusPath, onTargetPath, onTargetNode)
+    val sinks = FocusPassSinks(
+      onBoundsDemand,
+      onMotionDemand,
+      onCueDemand,
+      onFocusPath,
+      onTargetPath,
+      onTargetNode,
+      onFocusContext,
+    )
     FocusWalk(
       tracker,
       focusStyle,
@@ -86,6 +103,41 @@ private[dsl] object FocusPass:
   private def componentOf(element: Element, theme: Theme): StateStyles =
     element.props.variant.orElse(element.componentRole).fold(StateStyles.Empty)(theme.component)
 
+  /** Layers resolved stylesheet properties beneath explicit inline fluent builders. */
+  private[dsl] def applyStylesheet(element: Element, resolved: ResolvedStyle, theme: Theme): Element =
+    if resolved.isEmpty then element
+    else
+      val nextStyle   =
+        if resolved.style == Style.Default then element.props.style
+        else resolved.style.patch(element.props.style)
+      val nextOpacity =
+        if element.props.opacity == 1.0 then resolved.opacity.getOrElse(1.0)
+        else element.props.opacity
+      val nextTint    = element.props.tint.orElse(resolved.tint)
+      val withProps   = element.withProps(
+        element.props.copy(style = nextStyle, opacity = nextOpacity, tint = nextTint)
+      )
+      withProps match
+        case panel: PanelElement =>
+          val nextFrame  =
+            if resolved.frameStyle == Style.Default then panel.frameStyle
+            else if panel.frameStyle == theme.border || panel.frameStyle == Style.Default then
+              panel.frameStyle.patch(resolved.frameStyle)
+            else resolved.frameStyle.patch(panel.frameStyle)
+          val nextBorder =
+            resolved.borderType match
+              case Some(bt) if panel.borderType == io.worxbend.tui.widgets.BorderType.Plain => bt
+              case _                                                                        => panel.borderType
+          panel.copy(frameStyle = nextFrame, borderType = nextBorder)
+        case win: WindowElement  =>
+          val nextFrame =
+            if resolved.frameStyle == Style.Default then win.frameStyle
+            else if win.frameStyle == theme.border || win.frameStyle == Style.Default then
+              win.frameStyle.patch(resolved.frameStyle)
+            else resolved.frameStyle.patch(win.frameStyle)
+          win.copy(frameStyle = nextFrame)
+        case other               => other
+
   /** Where [[decorate]] reports what it learned on the way down; each callback is described there. */
   private final case class FocusPassSinks(
       onBoundsDemand: () => Unit,
@@ -94,6 +146,7 @@ private[dsl] object FocusPass:
       onFocusPath: Option[Vector[Int]] => Unit,
       onTargetPath: (InputTarget, List[Int]) => Unit,
       onTargetNode: (InputTarget, Element) => Unit,
+      onFocusContext: (Int, StylesheetNodeContext) => Unit,
   )
 
   /** One [[decorate]] walk. Owns the walk's numbering and trails; built, run once and dropped on the calling (render)
@@ -177,11 +230,20 @@ private[dsl] object FocusPass:
               ancestors,
               selectorSt,
             ),
+            theme,
           )
       val childCascade =
         if styled.eq(element) then cascade
         else cascadeOf(styled, inherited)
       val current      = inputWrapped(styled, built, inert, disabled, states, inherited)
+      if !stylesheet.isEmpty then
+        current match
+          case tracked: TrackedElement =>
+            sinks.onFocusContext(
+              tracked.index,
+              StylesheetNodeContext(element, ancestors, selectorSt, inherited, theme),
+            )
+          case _                       => ()
       markVisible(element, inert, nodeId)
       val outerToolbar = activeToolbar
       if !inert then
@@ -282,41 +344,6 @@ private[dsl] object FocusPass:
     private def isPointerCandidate(element: Element): Boolean =
       element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
         element.builtinMouseHandler.isDefined || element.previewMouseHandler.isDefined || element.pointerShape.isDefined
-
-    /** Layers resolved stylesheet properties beneath explicit inline fluent builders. */
-    private def applyStylesheet(element: Element, resolved: ResolvedStyle): Element =
-      if resolved.isEmpty then element
-      else
-        val nextStyle   =
-          if resolved.style == Style.Default then element.props.style
-          else resolved.style.patch(element.props.style)
-        val nextOpacity =
-          if element.props.opacity == 1.0 then resolved.opacity.getOrElse(1.0)
-          else element.props.opacity
-        val nextTint    = element.props.tint.orElse(resolved.tint)
-        val withProps   = element.withProps(
-          element.props.copy(style = nextStyle, opacity = nextOpacity, tint = nextTint)
-        )
-        withProps match
-          case panel: PanelElement =>
-            val nextFrame  =
-              if resolved.frameStyle == Style.Default then panel.frameStyle
-              else if panel.frameStyle == theme.border || panel.frameStyle == Style.Default then
-                panel.frameStyle.patch(resolved.frameStyle)
-              else resolved.frameStyle.patch(panel.frameStyle)
-            val nextBorder =
-              resolved.borderType match
-                case Some(bt) if panel.borderType == io.worxbend.tui.widgets.BorderType.Plain => bt
-                case _                                                                        => panel.borderType
-            panel.copy(frameStyle = nextFrame, borderType = nextBorder)
-          case win: WindowElement  =>
-            val nextFrame =
-              if resolved.frameStyle == Style.Default then win.frameStyle
-              else if win.frameStyle == theme.border || win.frameStyle == Style.Default then
-                win.frameStyle.patch(resolved.frameStyle)
-              else resolved.frameStyle.patch(win.frameStyle)
-            win.copy(frameStyle = nextFrame)
-          case other               => other
 
     /** The themed node, wrapped as a focus target, a pointer target, or not at all. */
     private def inputWrapped(

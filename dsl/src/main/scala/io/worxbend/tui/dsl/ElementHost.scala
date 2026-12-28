@@ -67,6 +67,10 @@ final class ElementHost:
   /** The child positions leading to the focused element in [[lastTree]], recorded while it was decorated. */
   private var lastFocusPath: Option[Vector[Int]] = None
 
+  /** Active stylesheet and pre-stylesheet context per focus index for the last frame, read by [[A11yLint]]. */
+  private[dsl] var lastStylesheet: Stylesheet = Stylesheet.Empty
+  private[dsl] val focusStyleContexts         = scala.collection.mutable.HashMap.empty[Int, StylesheetNodeContext]
+
   /** Whether the next frames record painted rects — of the narrow set [[recordAllBounds]] describes, or of every node
     * when that is on — which is what [[boundsOf]], the element-tree snapshot and the click-outside backdrop read. Off
     * by default because it costs a wrapper per recorded node per frame; a call to [[boundsOf]] switches it on, as does
@@ -186,6 +190,8 @@ final class ElementHost:
     targetTopology = Map.empty
     lastFocusPath = None
     lastFocus = (-1, None)
+    lastStylesheet = Stylesheet.Empty
+    focusStyleContexts.clear()
     previous.dispose()
 
   /** Resolves `view` for an area of this size, reconciles focus, decorates the tree with `theme`'s focus cue and paints
@@ -269,6 +275,8 @@ final class ElementHost:
     recordFocusChange()
     targetPaths.clear()
     targetNodes.clear()
+    focusStyleContexts.clear()
+    lastStylesheet = stylesheet
     val recorder = Option.when(recordBounds)(bounds)
     motionDemanded = false
     cuesDemanded = false
@@ -293,6 +301,7 @@ final class ElementHost:
       tooltips = Some(tooltips),
       tooltipClock = clock,
       stylesheet = stylesheet,
+      onFocusContext = (index, ctx) => focusStyleContexts(index) = ctx,
     )
     tooltips.endFrame()
     targetTopology = targetNodes.iterator.map { (target, node) =>

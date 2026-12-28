@@ -1,6 +1,6 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Buffer, Color, Position, Rect}
+import io.worxbend.tui.core.{Buffer, Color, Position, Rect, Style}
 import io.worxbend.tui.runtime.{A11yAudit, A11yFinding, A11yRule}
 import io.worxbend.tui.widgets.{Image, PixelImage}
 
@@ -39,22 +39,29 @@ private[dsl] object A11yLint:
   val audit: A11yAudit[TuiApp] = (app, frame, cursor) =>
     app.currentHost.fold(Vector.empty[A11yFinding]) { host =>
       val nodes = Inspector.nodes(host)
-      focusCues(nodes) ++ contrast(frame, pictures(nodes)) ++ caret(nodes, cursor) ++ modal(app, host)
+      focusCues(nodes, host.lastStylesheet, host.focusStyleContexts) ++ contrast(frame, pictures(nodes)) ++
+        caret(nodes, cursor) ++ modal(app, host)
     }
 
   /** Only where there is a choice to see: a lone focusable — a confirm dialog's own key handling, a single editor — is
     * where every key goes whatever it looks like.
     */
-  private def focusCues(nodes: Vector[InspectedNode]): Vector[A11yFinding] =
+  private def focusCues(
+      nodes: Vector[InspectedNode],
+      stylesheet: Stylesheet,
+      contexts: scala.collection.Map[Int, StylesheetNodeContext],
+  ): Vector[A11yFinding] =
     val focusables = nodes.filter(_.focusIndex.isDefined)
     if focusables.size < 2 then Vector.empty
     else
       focusables.flatMap { inspected =>
         for
-          _    <- inspected.focusIndex
+          index <- inspected.focusIndex
           if !inspected.node.selectionIsFocusCue
-          rect <- inspected.layout.filterNot(_.isEmpty)
-          if paint(inspected.node, rect, focused = true).diff(paint(inspected.node, rect, focused = false)).isEmpty
+          rect  <- inspected.layout.filterNot(_.isEmpty)
+          if paint(inspected.node, index, rect, focused = true, stylesheet, contexts)
+            .diff(paint(inspected.node, index, rect, focused = false, stylesheet, contexts))
+            .isEmpty
         yield A11yFinding(
           A11yRule.NoFocusCue,
           s"${describe(inspected.node)} at ${show(rect)} looks the same focused and unfocused",
@@ -62,10 +69,40 @@ private[dsl] object A11yLint:
         )
       }
 
-  private def paint(node: Element, rect: Rect, focused: Boolean): Buffer =
-    val buffer = Buffer(rect)
-    val props  = node.props
-    node.withProps(props.copy(focusState = props.focusState.copy(focused = focused))).widget.render(rect, buffer)
+  private def paint(
+      node: Element,
+      focusIndex: Int,
+      rect: Rect,
+      focused: Boolean,
+      stylesheet: Stylesheet,
+      contexts: scala.collection.Map[Int, StylesheetNodeContext],
+  ): Buffer =
+    val buffer  = Buffer(rect)
+    val ctx     = if stylesheet.isEmpty then None else contexts.get(focusIndex)
+    val painted = ctx match
+      case None        =>
+        val props = node.props
+        node.withProps(props.copy(focusState = props.focusState.copy(focused = focused)))
+      case Some(value) =>
+        val resolved     = stylesheet.resolve(
+          value.raw.debugName,
+          value.raw.props.styleId,
+          value.raw.props.styleClasses,
+          value.ancestors,
+          value.state.copy(focused = focused),
+        )
+        val styled       = FocusPass.applyStylesheet(value.raw, resolved, value.theme)
+        val withChildren = if styled.children.isEmpty then styled else styled.withChildren(node.children)
+        val baseStyle    =
+          if value.inherited eq Style.Default then withChildren.props.style
+          else value.inherited.patch(withChildren.props.style)
+        withChildren.withProps(
+          withChildren.props.copy(
+            style = baseStyle,
+            focusState = node.props.focusState.copy(focused = focused),
+          )
+        )
+    painted.widget.render(rect, buffer)
     buffer
 
   /** Where pictures were painted: a `pixelImage` or `image` node's half-block cells pair two neighbouring *pixels* as

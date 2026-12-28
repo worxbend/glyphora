@@ -21,8 +21,13 @@ private final case class SelectionCuedLeaf(props: ElementProps = ElementProps(fo
 /** `pilot.a11yReport(app)`: the accessibility lint over a running `TuiApp`'s last frame. Each rule is planted once. */
 final class A11yLintSpec extends AnyFunSuite with PilotFixture:
 
-  private final class App(body: (ReactiveScope, Theme) ?=> Element, modal: Option[Screen] = None) extends TuiApp:
+  private final class App(
+      body: (ReactiveScope, Theme) ?=> Element,
+      modal: Option[Screen] = None,
+      sheet: Option[Stylesheet] = None,
+  ) extends TuiApp:
     override def theme: Theme                     = Theme.Dark
+    override def stylesheet: Option[Stylesheet]   = sheet
     override def onStart(): Unit                  = modal.foreach(pushScreen)
     def view(using ReactiveScope, Theme): Element = body
 
@@ -86,3 +91,62 @@ final class A11yLintSpec extends AnyFunSuite with PilotFixture:
     val ready  = App(text("base"), Some(Screen.confirm("Quit", "Really?")((), ())))
     val third  = started(ready)
     assert(third.a11yReport(ready).isEmpty, third.a11yReport(ready))
+
+  test("two focusable nodes styled solely by a Stylesheet :focus rule report no NoFocusCue"):
+    val sheet = Stylesheet
+      .parse("text:focus { fg: yellow; bold: true; }")
+      .fold(err => fail(err.mkString("\n")), identity)
+    val app   = App(
+      column(
+        text("first").focusable.key("first"),
+        text("second").focusable.key("second"),
+      ),
+      sheet = Some(sheet),
+    )
+    val pilot = started(app)
+    assert(pilot.a11yReport(app).isEmpty, pilot.a11yReport(app))
+    pilot.press("tab")
+    pilot.waitForIdle()
+    assert(pilot.a11yReport(app).isEmpty, pilot.a11yReport(app))
+
+  test("a stylesheet descendant :focus selector reports no NoFocusCue"):
+    val sheet = Stylesheet
+      .parse("#sidebar text:focus { fg: yellow; bold: true; }")
+      .fold(err => fail(err.mkString("\n")), identity)
+    val app   = App(
+      column(
+        text("first").focusable.key("first"),
+        text("second").focusable.key("second"),
+      ).id("sidebar"),
+      sheet = Some(sheet),
+    )
+    val pilot = started(app)
+    assert(pilot.a11yReport(app).isEmpty, pilot.a11yReport(app))
+
+  test("a stylesheet without a differentiating :focus rule still flags NoFocusCue"):
+    val sheet = Stylesheet
+      .parse("text { fg: yellow; }")
+      .fold(err => fail(err.mkString("\n")), identity)
+    val app   = App(
+      column(
+        text("first").focusable.key("first"),
+        text("second").focusable.key("second"),
+      ),
+      sheet = Some(sheet),
+    )
+    val pilot = started(app)
+    assert(rules(pilot, app) == Seq(A11yRule.NoFocusCue, A11yRule.NoFocusCue), pilot.a11yReport(app))
+
+  test("a focusable panel styled solely by a Stylesheet :focus border rule reports no NoFocusCue"):
+    val sheet = Stylesheet
+      .parse("panel:focus { border: double; frame-fg: cyan; }")
+      .fold(err => fail(err.mkString("\n")), identity)
+    val app   = App(
+      column(
+        panel("One")(text("a")).focusable.length(3).key("one"),
+        panel("Two")(text("b")).focusable.length(3).key("two"),
+      ),
+      sheet = Some(sheet),
+    )
+    val pilot = started(app)
+    assert(pilot.a11yReport(app).isEmpty, pilot.a11yReport(app))
