@@ -311,6 +311,41 @@ tabbed to exactly where it is drawn, with no extra wiring.
 draws the queued content. Rendering the element by hand in a construction test falls back
 to `positioned`'s clipped behaviour rather than drawing nothing.
 
+## Two-dimensional scrolling and sticky headers
+
+A `scrollView` scrolls vertically by default. Chain `.horizontalScroll(contentWidth)`
+when content can be wider than the viewport (pass `None`, or call `.horizontalScroll()`,
+to measure the width via `intrinsicWidth`):
+
+```scala
+val scroll = ScrollViewState()
+
+scrollView(
+  column(
+    row(text("Service").length(20), text("Region").length(18), text("Endpoint").length(40)).sticky.length(1),
+    rows*,
+  ),
+  scroll,
+).horizontalScroll(Some(78))
+```
+
+- When content overflows horizontally, a horizontal `Scrollbar` is drawn along the
+  bottom edge (reserving one row). When both scrollbars appear, the bottom-right corner
+  is left blank. `.horizontalScrollbar(false)` hides the bottom bar while keeping
+  horizontal scrolling enabled.
+- `ScrollLeft`/`ScrollRight` wheel events, `Shift+ScrollUp`/`Shift+ScrollDown`, and
+  `Left`/`Right` arrow keys (when focused, or when bubbling from a descendant that does
+  not claim them) scroll horizontally. Read the current column offset with `.scrollX` or
+  `state.scrollX`, and adjust it via `state.scrollRight(n)`, `state.scrollLeft(n)`, or
+  `state.scrollToX(x)`.
+- Wide graphemes cut by the left or right viewport edge are blanked in the owner's own
+  style so styled panels never show holes.
+- Marking a direct child of `scrollView` (or of the root `column` inside it) with
+  `.sticky` pins that row to the top of the viewport once it reaches or scrolls past its
+  slot. Multiple `.sticky` headers stack cleanly, scroll horizontally with `offsetX`, stop
+  left of the vertical scrollbar and above the horizontal scrollbar, and preserve
+  screen-space focus and hit-testing coordinates.
+
 ## Translucent compositing and z-ordering
 
 Any element can be composited translucently or given a uniform scrim over whatever sits

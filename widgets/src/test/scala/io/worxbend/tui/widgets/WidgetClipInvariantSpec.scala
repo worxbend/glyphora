@@ -111,6 +111,10 @@ final class WidgetClipInvariantSpec extends AnyFunSuite:
     "Markdown"        -> (() => MarkdownStream("# T\n\n| a | 漢字 |\n|---|---:|\n| 1 | 2 |\n\n- long item\n").markdown()),
     "Image"           -> (() => Image(Vector(Vector(Color.Rgb(1, 2, 3), Color.Rgb(4, 5, 6))))),
     "ListView prefix" -> bind(ListView(Seq("漢字", "next"), itemPrefix = _ => "[x] "), ListState(Some(1))),
+    "ScrollView 2D"   -> bind(
+      ScrollView(paragraph("漢字漢字漢字漢字\nrow 1 wide 漢字\nrow 2\nrow 3\nrow 4"), 5, contentWidth = Some(20)),
+      { val s = ScrollViewState(); s.contentWidth = 20; s.viewportWidth = 6; s.scrollToX(1); s },
+    ),
   )
 
   test("all widgets preserve neighbors in empty, tiny, clipped, huge and offset rectangles"):

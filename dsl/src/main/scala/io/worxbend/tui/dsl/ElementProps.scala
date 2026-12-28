@@ -97,8 +97,9 @@ final case class FocusState private[dsl] (
   * public capture-identity API.
   *
   * `opacity` scales this element's rendered alpha (`0.0..1.0`) when composited over the frame underneath; `tint` lays a
-  * uniform `(color, alpha)` scrim over the subtree; and `zIndex` orders overlapping children inside `layers` and queued
-  * `portal`s (lower paints first; ties keep declaration order).
+  * uniform `(color, alpha)` scrim over the subtree; `zIndex` orders overlapping children inside `layers` and queued
+  * `portal`s (lower paints first; ties keep declaration order); and `sticky` pins a direct child of a vertical
+  * `scrollView` (or of the `column` inside one) at the top of the viewport while rows underneath scroll away.
   */
 final case class ElementProps(
     style: Style = Style.Default,
@@ -131,6 +132,7 @@ final case class ElementProps(
     opacity: Double = 1.0,
     tint: Option[(Color, Double)] = None,
     zIndex: Int = 0,
+    sticky: Boolean = false,
 ):
 
   /** Whether this element is the one the focus pass marked — where keystrokes go this frame. */

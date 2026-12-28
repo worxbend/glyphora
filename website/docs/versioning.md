@@ -53,8 +53,8 @@ that do not opt into `tui-zio` do not pull in ZIO dependencies. See [ZIO 2 integ
 for usage.
 
 It also adds translucent buffer compositing (`.opacity`, `.tint`, `.zIndex`,
-`Buffer.blitComposite`, `Buffer.applyTint`) and generalized signal motion (`Interpolable[A]`
-and `signal.springTo`).
+`Buffer.blitComposite`, `Buffer.applyTint`), generalized signal motion (`Interpolable[A]`
+and `signal.springTo`), 2D horizontal `ScrollView` scrolling, and `.sticky` pinned headers.
 
 Recompile downstream applications when moving from `0.21.2`:
 
@@ -62,7 +62,7 @@ Recompile downstream applications when moving from `0.21.2`:
   `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
   consumers and a source break for callers passing an explicit `AnimatedValue[A]` context
   argument). `AnimatedValue` is deprecated in favor of `io.worxbend.tui.core.Interpolable`.
-- **`ElementProps` grew from 27 to 30 fields** (`opacity`, `tint`, `zIndex`). This changes the
+- **`ElementProps` grew from 27 to 31 fields** (`opacity`, `tint`, `zIndex`, `sticky`). This changes the
   primary constructor, `apply`, `copy`, `unapply`, and `$default$N` descriptors for bytecode
   referencing `ElementProps` directly; source callers using factories and fluent builders
   remain compatible.

@@ -170,7 +170,7 @@ private[dsl] final case class TrackedElement(inner: Element, index: Int, tracker
   */
 private[dsl] final class ScrollViewportElement(
     val inner: Element,
-    state: w.ScrollViewState,
+    val state: w.ScrollViewState,
 ) extends DecoratingElement:
   type Self = ScrollViewportElement
 
@@ -178,15 +178,20 @@ private[dsl] final class ScrollViewportElement(
   private var screenArea: Rect = Rect.Zero
 
   private[dsl] def publishScreenArea(area: Rect): Unit = screenArea = area
+  private[dsl] def currentScreenArea: Rect             = screenArea
 
   override val props: ElementProps = ElementProps()
 
   def widget: Widget =
     (area, buffer) =>
-      // `area` is the offscreen content rect: its width is the viewport width less any scrollbar column, and
-      // `state.offset` has already been clamped by `ScrollView.render`
-      val viewport  = Rect(screenArea.x, screenArea.y, area.width, screenArea.height)
-      val transform = ViewportTransform(screenArea.x - area.x, screenArea.y - area.y - state.offset, viewport)
+      // `area` is the offscreen content rect; `state.offset`/`state.offsetX` and viewport dims have already been
+      // clamped and recorded by `ScrollView.render`
+      val viewport  = Rect(screenArea.x, screenArea.y, state.viewportCols, state.viewportRows)
+      val transform = ViewportTransform(
+        screenArea.x - area.x - state.offsetX,
+        screenArea.y - area.y - state.offset,
+        viewport,
+      )
       FrameCoordinates.during(transform)(inner.widget.render(area, buffer))
 
   private[dsl] def withProps(props: ElementProps): ScrollViewportElement =

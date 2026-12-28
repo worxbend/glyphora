@@ -1,11 +1,15 @@
 package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{
+  Buffer,
+  Cell,
   Constraint,
+  CrossAlign,
   Direction,
   Flex,
   KeyCode,
   KeyEvent,
+  KeyModifiers,
   Layout,
   Line,
   MouseButton,
@@ -132,6 +136,9 @@ final case class ScrollViewElement(
     followsFocus: Boolean = true,
     props: ElementProps = ElementProps(focusable = true),
     search: Option[w.SearchState] = None,
+    horizontalScrollEnabled: Boolean = false,
+    contentWidth: Option[Int] = None,
+    showHorizontalScrollbar: Boolean = true,
 ) extends Element:
   type Self = ScrollViewElement
 
@@ -142,20 +149,30 @@ final case class ScrollViewElement(
   override def children: Seq[Element]                     = Seq(content)
   def widget: Widget                                      =
     (area, buffer) =>
-      val rows      = contentRows(area)
-      publishScreenArea(area)
-      val view      = searchedView(rows)
+      val rows                 = contentRows(area)
+      val cols                 = contentCols(area, rows)
+      val (viewW, viewH, _, _) =
+        w.ScrollView.viewportLayout(area, rows, cols, showScrollbar = true, showHorizontalScrollbar)
+      val docWidth             = math.max(viewW, cols.getOrElse(0))
+      val measuring            = LocalProbe.measuring
+      val atEnd                = state.isAtEnd
+      val revealed             = if measuring then None else revealBeforePaint()
+      if !measuring then followTail(atEnd)
+      val pinned               = collectPinned(area, rows, viewW, viewH, docWidth)
+      val body                 =
+        if pinned.isEmpty then content
+        else maskPinned(content, pinned)
+      publishScreenArea(body, area)
+      val view                 = searchedView(body, rows, cols)
       // the container-query pre-pass paints an undecorated tree, which asks for nothing: that is not a request going
       // away, so the pre-pass leaves the bookkeeping of the frames that do ask alone
-      val measuring = LocalProbe.measuring
-      val atEnd     = state.isAtEnd
-      val revealed  = if measuring then None else revealBeforePaint()
-      if !measuring then followTail(atEnd)
-      val requests  = RevealRequests(followsFocus, area, state, atEnd)
+      val requests             = RevealRequests(followsFocus, area, state, atEnd)
       RevealProbe.collecting(requests)(view.render(area, buffer, state))
+      if pinned.nonEmpty && viewW > 0 && viewH > 0 then paintPinned(area, buffer, viewW, viewH, docWidth, pinned)
       if !measuring then settleAfterPaint(requests, revealed)
 
-  /** How many rows the content is, measured at the width left beside the scrollbar column.
+  /** How many rows the content is, measured at the width left beside the scrollbar column (or the declared/measured
+    * horizontal content width when horizontal scrolling is enabled).
     *
     * `area.height` is the last resort, and it is a lie the caller cannot see: content that reports no height measures
     * as exactly one viewport tall, the offset clamps to zero, and everything below the fold becomes unreachable rather
@@ -166,23 +183,119 @@ final case class ScrollViewElement(
   private def contentRows(area: Rect): Int =
     contentHeight
       .filter(_ > 0)
-      .getOrElse(content.intrinsicHeight(math.max(1, area.width - ScrollbarCols)).getOrElse(area.height))
+      .getOrElse {
+        val wideMeasure =
+          if horizontalScrollEnabled then
+            contentWidth.filter(_ > 0).orElse(content.intrinsicWidth(math.max(1, area.height)))
+          else None
+        val width       = wideMeasure.getOrElse(math.max(1, area.width - ScrollbarCols))
+        content.intrinsicHeight(width).getOrElse(area.height)
+      }
+
+  /** Horizontal content width in columns when horizontal scrolling is enabled or a fixed width was declared. */
+  private def contentCols(area: Rect, rows: Int): Option[Int] =
+    val _ = area
+    if !horizontalScrollEnabled && contentWidth.isEmpty then None
+    else contentWidth.filter(_ > 0).orElse(content.intrinsicWidth(math.max(1, rows)))
 
   /** The content renders into an offscreen buffer, so it cannot see where this scroll view sits on screen; the focus
     * pass's viewport wrapper needs that to translate the areas recorded underneath it.
     */
-  private def publishScreenArea(area: Rect): Unit =
-    content match
+  private def publishScreenArea(target: Element, area: Rect): Unit =
+    target match
       case viewport: ScrollViewportElement => viewport.publishScreenArea(area)
       case _                               => ()
 
-  /** The scroll widget over the content, `rows` tall, painting matches in the theme's search styles. */
-  private def searchedView(rows: Int): StatefulWidget[w.ScrollViewState] =
+  /** Collects direct sticky children that have reached or scrolled past their pinned slot at the top of the viewport.
+    * Handles both a direct `.sticky` child of `scrollView` and direct `.sticky` children of the root `column` inside
+    * it.
+    */
+  private def collectPinned(area: Rect, rows: Int, viewW: Int, viewH: Int, docWidth: Int): Seq[PinnedEntry] =
+    if area.isEmpty || viewW <= 0 || viewH <= 0 || rows <= 0 then Vector.empty
+    else
+      val offsetY = math.max(0, math.min(state.offset, math.max(0, rows - viewH)))
+      unwrapToBase(content) match
+        case col: ColumnElement if col.children.exists(isSticky) =>
+          val doc      = Rect(0, 0, docWidth, rows)
+          val items    = col.children.map(_.layoutItem(Direction.Vertical))
+          val along    = (i: Int) => col.children(i).intrinsicHeight(docWidth)
+          val segments = Layout(Direction.Vertical, items.map(_.constraint), col.spacing, col.flex).split(doc, along)
+          val pinned   = Vector.newBuilder[PinnedEntry]
+          var pinTop   = 0
+          var index    = 0
+          while index < col.children.size && index < segments.size do
+            val child = col.children(index)
+            val seg   = segments(index)
+            if isSticky(child) && seg.height > 0 && seg.y - offsetY <= pinTop && pinTop < viewH then
+              val align  = child.props.alignSelf.getOrElse(col.crossAlign)
+              val placed =
+                if align == CrossAlign.Stretch then seg
+                else
+                  val unconstrained = child.withProps(child.props.copy(constraint = None))
+                  align.place(seg, Direction.Vertical, unconstrained.intrinsicWidth(seg.height))
+              val height = math.min(seg.height, viewH - pinTop)
+              pinned += PinnedEntry(index, child, placed, pinTop, height, isRoot = false)
+              pinTop += seg.height
+            index += 1
+          pinned.result()
+        case base if base.props.sticky                           =>
+          val height = math.min(rows, viewH)
+          Vector(PinnedEntry(0, content, Rect(0, 0, docWidth, rows), 0, height, isRoot = true))
+        case _                                                   => Vector.empty
+
+  /** Replaces pinned sticky children with equal-sized blank placeholders for the main scrolled render, preserving
+    * sibling layout while preventing duplicate rendering, duplicate bounds, and RevealProbe scroll-back.
+    */
+  private def maskPinned(root: Element, pinned: Seq[PinnedEntry]): Element =
+    if pinned.head.isRoot then StickyPlaceholder(pinned.head.placed, ElementProps())
+    else
+      val byIndex = pinned.iterator.map(entry => entry.index -> entry.placed).toMap
+      mapRootColumn(root) { col =>
+        col.copy(children = col.children.zipWithIndex.map { (child, idx) =>
+          byIndex.get(idx).fold(child)(seg => StickyPlaceholder(seg, child.props.copy(focusable = false)))
+        })
+      }
+
+  /** Paints pinned sticky children on top of the scrolled content inside the viewport, shifted by `-offsetX` and
+    * clipped safely with wide-grapheme seam blanking. `FrameCoordinates` is restored to the scroll view's own parent
+    * stack before this runs, so each pinned child records its screen-space bounds and hit-test rect once, on top of any
+    * scrolled row hidden underneath.
+    */
+  private def paintPinned(
+      area: Rect,
+      buffer: Buffer,
+      viewW: Int,
+      viewH: Int,
+      docWidth: Int,
+      pinned: Seq[PinnedEntry],
+  ): Unit =
+    val _       = viewH
+    val offsetX = math.max(0, math.min(state.offsetX, math.max(0, docWidth - viewW)))
+    pinned.foreach { entry =>
+      val stickyArea = Rect(area.x, area.y + entry.pinTop, viewW, entry.pinnedHeight)
+      val headerWin  = Rect(offsetX, 0, viewW, entry.pinnedHeight)
+      val padLeft    = if offsetX > 0 then 1 else 0
+      val padRight   = if offsetX.toLong + viewW.toLong < docWidth.toLong then 1 else 0
+      val bufX       = offsetX - padLeft
+      val bufW       = math.min(docWidth - bufX, viewW + padLeft + padRight)
+      val headerBuf  = Buffer(Rect(bufX, 0, bufW, entry.pinnedHeight))
+      headerBuf.fill(headerWin, Cell(" ", entry.element.props.style))
+      val transform  = ViewportTransform(area.x - offsetX, area.y + entry.pinTop, stickyArea)
+      val target     = if entry.isRoot then unwrapViewport(entry.element) else entry.element
+      val placedDoc  = Rect(entry.placed.x, 0, entry.placed.width, entry.placed.height)
+      FrameCoordinates.during(transform)(target.widget.render(placedDoc, headerBuf))
+      buffer.blit(headerBuf, stickyArea.position, headerWin)
+    }
+
+  /** The scroll widget over `body`, `rows` tall, painting matches in the theme's search styles. */
+  private def searchedView(body: Element, rows: Int, cols: Option[Int]): StatefulWidget[w.ScrollViewState] =
     val found = SearchStyles.of(props.focusState.theme)
     searched(
       w.ScrollView(
-        content.widget,
+        body.widget,
         rows,
+        showHorizontalScrollbar = showHorizontalScrollbar,
+        contentWidth = cols,
         contentIdentity = searchIdentity,
         matchStyle = found.matched,
         currentMatchStyle = found.current,
@@ -204,6 +317,7 @@ final case class ScrollViewElement(
       state.placements(id).map { rect =>
         state.revealedRequest = Some(id)
         state.reveal(rect.y, rect.height)
+        if canScrollX then state.revealX(rect.x, rect.width)
         id
       }
     }
@@ -224,13 +338,17 @@ final case class ScrollViewElement(
         val stale = revealed.contains(id) && !shows(rect)
         if fresh || stale then
           state.revealedRequest = Some(id)
-          val before = state.offset
+          val beforeY = state.offset
+          val beforeX = state.offsetX
           state.reveal(rect.y, rect.height)
-          if state.offset != before then state.owesFrame = true
+          if canScrollX then state.revealX(rect.x, rect.width)
+          if state.offset != beforeY || state.offsetX != beforeX then state.owesFrame = true
 
-  /** Whether content rows `rect` are inside the window the view just painted. */
+  /** Whether content rect `rect` is inside the window the view just painted. */
   private def shows(rect: Rect): Boolean =
-    rect.y >= state.offset && rect.bottom <= state.offset + state.viewportRows
+    val showsY = rect.y >= state.offset && rect.bottom <= state.offset + state.viewportRows
+    val showsX = !canScrollX || (rect.x >= state.offsetX && rect.right <= state.offsetX + state.viewportCols)
+    showsY && showsX
 
   /** What the searched view compares to decide whether the matches it found last frame still hold: the content subtree
     * itself (plain data, compared structurally — a node holding a fresh closure never compares equal, which only costs
@@ -253,6 +371,23 @@ final case class ScrollViewElement(
       (area, buffer, state) => view.render(area, buffer, state, found)
     )
 
+  /** Whether horizontal scrolling is active on this view (explicitly enabled, or the state currently overflows). */
+  private def canScrollX: Boolean =
+    horizontalScrollEnabled || contentWidth.exists(_ > 0) || state.maxScrollX > 0
+
+  /** Enables horizontal scrolling (`Left`/`Right` keys, `Shift+wheel`, and sideways wheel events). When `contentWidth`
+    * is `None`, the content's width is measured via `intrinsicWidth`.
+    */
+  def horizontalScroll(contentWidth: Option[Int] = None): ScrollViewElement =
+    copy(horizontalScrollEnabled = true, contentWidth = contentWidth.filter(_ > 0))
+
+  /** Controls whether the bottom horizontal scrollbar is drawn when content overflows horizontally. */
+  def horizontalScrollbar(show: Boolean): ScrollViewElement =
+    copy(showHorizontalScrollbar = show)
+
+  /** The current horizontal scroll offset in columns (delegates to `state.scrollX`). */
+  def scrollX: Int = state.scrollX
+
   /** Searches the whole content for `state`'s query — below and above the fold, not just the window — highlighting
     * every match and scrolling to the current one when the query changes; `n`/`N` step to the next/previous match while
     * the view is focused. Pair it with a [[searchBar]] over the same state to type the query. See
@@ -271,11 +406,82 @@ final case class ScrollViewElement(
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]            =
     Some(
       searchSteps(search)
+        .orElse(horizontalScrollKeys(canScrollX, () => state.scrollLeft(), () => state.scrollRight()))
         .orElse(scrollKeys(rows => state.scrollUp(rows), rows => state.scrollDown(rows)))
         .orElse(scrollJumpKeys(() => state.first(), () => state.last()))
     )
+  private[dsl] override def bubbledKeyHandler: Option[BuiltinKeyHandler]            =
+    Option.when(state.maxScrollX > 0)(
+      horizontalScrollKeys(enabled = true, () => state.scrollLeft(), () => state.scrollRight())
+    )
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]        =
-    Some(wheelScrolls(() => state.scrollUp(), () => state.scrollDown()))
+    Some { (event, area) =>
+      val xActive  = canScrollX
+      val sideways = event.modifiers.hasAny(KeyModifiers.Shift) && xActive
+      event.kind match
+        case MouseEventKind.ScrollUp if sideways   => { state.scrollLeft(); true }
+        case MouseEventKind.ScrollDown if sideways => { state.scrollRight(); true }
+        case MouseEventKind.ScrollLeft if xActive  => { state.scrollLeft(); true }
+        case MouseEventKind.ScrollRight if xActive => { state.scrollRight(); true }
+        case _ => wheelScrolls(() => state.scrollUp(), () => state.scrollDown())(event, area)
+    }
+
+private final case class PinnedEntry(
+    index: Int,
+    element: Element,
+    placed: Rect,
+    pinTop: Int,
+    pinnedHeight: Int,
+    isRoot: Boolean,
+)
+
+private final case class StickyPlaceholder(seg: Rect, props: ElementProps) extends Element:
+  type Self = StickyPlaceholder
+  override def debugName: String                                     = "sticky"
+  def widget: Widget                                                 = (_, _) => ()
+  private[dsl] def withProps(props: ElementProps): StickyPlaceholder = copy(props = props)
+  private[dsl] override def intrinsicHeight(width: Int): Option[Int] = Some(seg.height)
+  private[dsl] override def intrinsicWidth(height: Int): Option[Int] = Some(seg.width)
+
+@scala.annotation.tailrec
+private def unwrapViewport(element: Element): Element = element match
+  case viewport: ScrollViewportElement => unwrapViewport(viewport.inner)
+  case other                           => other
+
+@scala.annotation.tailrec
+private def unwrapToBase(element: Element): Element = element match
+  case viewport: ScrollViewportElement => unwrapToBase(viewport.inner)
+  case bounds: BoundsElement           => unwrapToBase(bounds.inner)
+  case caret: CaretOcclusionElement    => unwrapToBase(caret.inner)
+  case reveal: RevealElement           => unwrapToBase(reveal.inner)
+  case composite: CompositeElement     => unwrapToBase(composite.inner)
+  case tracked: TrackedElement         => unwrapToBase(tracked.inner)
+  case pointer: PointerElement         => unwrapToBase(pointer.inner)
+  case other                           => other
+
+private def isSticky(element: Element): Boolean = unwrapToBase(element).props.sticky
+
+private def mapRootColumn(node: Element)(f: ColumnElement => ColumnElement): Element = node match
+  case viewport: ScrollViewportElement =>
+    val next = mapRootColumn(viewport.inner)(f)
+    if next eq viewport.inner then viewport
+    else
+      val wrapped = ScrollViewportElement(next, viewport.state)
+      wrapped.publishScreenArea(viewport.currentScreenArea)
+      wrapped
+  case bounds: BoundsElement           => bounds.copy(inner = mapRootColumn(bounds.inner)(f))
+  case caret: CaretOcclusionElement    => caret.copy(inner = mapRootColumn(caret.inner)(f))
+  case composite: CompositeElement     => composite.copy(inner = mapRootColumn(composite.inner)(f))
+  case reveal: RevealElement           => reveal.copy(inner = mapRootColumn(reveal.inner)(f))
+  case col: ColumnElement              => f(col)
+  case other                           => other
+
+private def horizontalScrollKeys(enabled: Boolean, left: () => Unit, right: () => Unit): BuiltinKeyHandler =
+  event =>
+    enabled && event.modifiers.isEmpty && (event.code match
+      case KeyCode.Left  => { left(); true }
+      case KeyCode.Right => { right(); true }
+      case _             => false)
 
 /** `n` / `N` step a searched view to its next / previous match — consumed only while a query is set, so a view with no
   * search (or an empty one) lets the letters bubble to app bindings.

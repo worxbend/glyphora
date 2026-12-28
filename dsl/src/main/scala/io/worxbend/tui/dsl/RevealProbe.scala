@@ -55,7 +55,7 @@ private[dsl] final class RevealRequests(
     * of the window stands for the whole window.
     */
   def toParent(rect: Rect): Rect =
-    val moved = Rect(area.x + rect.x, area.y + rect.y - state.offset, rect.width, rect.height)
+    val moved = Rect(area.x + rect.x - state.offsetX, area.y + rect.y - state.offset, rect.width, rect.height)
     val shown = moved.intersection(area)
     if shown.isEmpty then area else shown
 

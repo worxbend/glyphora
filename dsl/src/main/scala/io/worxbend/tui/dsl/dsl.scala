@@ -815,6 +815,15 @@ extension [E <: Element](element: E)
   def ensureVisible: element.Self =
     element.withProps(element.props.copy(ensureVisible = true))
 
+  /** Pins this element at the top of an enclosing vertical `scrollView` while sibling rows scroll underneath.
+    *
+    * Applies to a direct child of `scrollView` or of the `column` inside it. Pinned rows stay inside the scroll view's
+    * viewport (stopping left of the vertical scrollbar and above the horizontal scrollbar) and keep accurate
+    * screen-space focus and hit-testing coordinates.
+    */
+  def sticky: element.Self =
+    element.withProps(element.props.copy(sticky = true))
+
 private def constrained(element: Element, constraint: Constraint): element.Self =
   element.withProps(element.props.copy(constraint = Some(constraint)))
 
