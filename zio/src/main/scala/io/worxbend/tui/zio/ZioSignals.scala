@@ -23,7 +23,7 @@ object ZioSignals:
   /** Drains `stream`, writing each emitted element into `target` on the render thread. */
   def pipeStreamToSignal[R, A](stream: ZStream[R, Throwable, A], target: Signal[A])(using
       bridge: ZioBridge[R]
-  ): ZIO[R & Scope, Throwable, Unit] =
+  ): ZIO[R, Throwable, Unit] =
     stream.runForeach(value => target.setZio(value))
 
   /** Mirrors a [[SubscriptionRef]] into a [[Signal]]: pushes the initial value immediately on the render thread and

@@ -35,7 +35,7 @@ import io.worxbend.tui.zio.*
 import zio.{Scope, ZIO}
 import zio.stream.ZStream
 
-final class CounterApp extends SimpleZioTuiApp:
+class CounterApp extends SimpleZioTuiApp:
   private val count = Signal(0)
 
   override def onStartZio: ZIO[Scope, Throwable, Unit] =
@@ -65,9 +65,13 @@ object Counter extends CounterApp
   frame is drawn.
 - `onUnhandledCause(cause)` runs on the render thread for failures and defects escaping
   forked effects. Pure interrupts are ignored. The default displays an error toast.
-- `onStop()` runs `onStopZio` (bounded by `stopTimeout`, 5 seconds by default) while the
-  layer environment is still live, then interrupts all active fibers and closes the runner
-  scope asynchronously without blocking the render thread.
+- `onStop()` clears `zioBridge`, marks the bridge as stopping, and runs `onStopZio` on a ZIO
+  worker thread while waiting on the render thread for at most `stopTimeout` (5 seconds by
+  default, wall-clock). Because the render thread is waiting during shutdown, `onStopZio`
+  must not call `zioBridge` (which throws `IllegalStateException`) and cannot await
+  `onRenderThread` or `signal.*Zio` (which interrupt immediately once stopping begins). If
+  `stopTimeout` expires — even for an uninterruptible or blocking `onStopZio` — interruption
+  is forked asynchronously and shutdown proceeds to close the bridge and restore the terminal.
 
 If you override `onStart` or `onStop` directly, call `super.onStart()` / `super.onStop()`.
 

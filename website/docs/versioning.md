@@ -48,9 +48,24 @@ coordinates to `com.worxbend` when moving to `0.18.3`; Scala imports use `io.wor
 ## Upgrading to 0.22.0
 
 0.22.0 adds the optional published module `com.worxbend::tui-zio` (`io.worxbend.tui.zio`)
-for ZIO 2 effects, scoped fibers, `ZStream`, and `SubscriptionRef` integration. No existing
-public APIs in the other seven modules are broken; applications that do not opt into `tui-zio`
-do not pull in ZIO dependencies. See [ZIO 2 integration](./zio) for usage.
+for ZIO 2 effects, scoped fibers, `ZStream`, and `SubscriptionRef` integration; applications
+that do not opt into `tui-zio` do not pull in ZIO dependencies. See [ZIO 2 integration](./zio)
+for usage.
+
+It also adds translucent buffer compositing (`.opacity`, `.tint`, `.zIndex`,
+`Buffer.blitComposite`, `Buffer.applyTint`) and generalized signal motion (`Interpolable[A]`
+and `signal.springTo`).
+
+Recompile downstream applications when moving from `0.21.2`:
+
+- **`Signal.animateTo` now takes `using Interpolable[A]`.** Its JVM descriptor changed from
+  `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
+  consumers and a source break for callers passing an explicit `AnimatedValue[A]` context
+  argument). `AnimatedValue` is deprecated in favor of `io.worxbend.tui.core.Interpolable`.
+- **`ElementProps` grew from 27 to 30 fields** (`opacity`, `tint`, `zIndex`). This changes the
+  primary constructor, `apply`, `copy`, `unapply`, and `$default$N` descriptors for bytecode
+  referencing `ElementProps` directly; source callers using factories and fluent builders
+  remain compatible.
 
 ## Upgrading to 0.21.2
 
@@ -1393,7 +1408,7 @@ publish remotely or modify the normal local Maven/Ivy repository.
 
 Only after these gates does Publish upload all eight libraries to Maven Central
 with the synchronized version and signed POM metadata. It then waits for the public
-repository, downloads all 28 release files without authentication, compares their
+repository, downloads all 32 release files without authentication, compares their
 hashes, and runs the isolated consumer with a fresh Coursier cache. An accepted
 Portal upload alone does not make the workflow successful. The separate Autofix workflow
 remains limited to same-repository pull requests; release validation never rewrites the

@@ -70,8 +70,7 @@ final class ZioTuiSpec extends AnyFunSuite:
         ZLayer.scoped {
           ZIO.addFinalizer(ZIO.succeed(layerReleased.set(true))) *>
             ZIO.succeed(new GreetingService:
-              def greet(name: String): UIO[String] = ZIO.succeed(s"Hello, $name!")
-            )
+              def greet(name: String): UIO[String] = ZIO.succeed(s"Hello, $name!"))
         }
 
       override def onStartZio: ZIO[GreetingService & Scope, Throwable, Unit] =
@@ -317,3 +316,87 @@ final class ZioTuiSpec extends AnyFunSuite:
       waitUntil(cancelled.get())
       waitUntil(pilot.screenText.contains("gone"))
     }
+
+  test("fast-completing fibers in forkScoped and forkInRootScope do not leak in activeFibers"):
+    val scope  = runZio(Scope.make)
+    val loop   = RenderThread.register(Thread.currentThread())
+    val bridge = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    try
+      val iterations = 500
+      val done       = CountDownLatch(iterations * 2)
+      (0 until iterations).foreach { _ =>
+        val _ = bridge.forkScoped(ZIO.succeed(done.countDown()))
+        val _ = bridge.forkInRootScope(ZIO.succeed(done.countDown()))
+      }
+      assert(done.await(5, TimeUnit.SECONDS))
+      waitUntil(bridge.activeFiberCount == 0)
+    finally
+      bridge.close()
+      RenderThread.unregister()
+
+  test("interrupting a queued onRenderThread callback immediately removes it from RenderLoop"):
+    val scope  = runZio(Scope.make)
+    val loop   = RenderThread.register(Thread.currentThread())
+    val bridge = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    try
+      val queued = runZio {
+        for
+          fiber      <- bridge.onRenderThread(42).forkDaemon
+          _          <- ZIO.yieldNow
+          _          <- ZIO.attemptBlocking {
+            val deadline = System.currentTimeMillis() + 2000L
+            while loop.isIdle && System.currentTimeMillis() < deadline do Thread.sleep(5)
+          }
+          idleBefore <- ZIO.succeed(loop.isIdle)
+          _          <- fiber.interrupt
+        yield idleBefore
+      }
+      assert(!queued)
+      assert(loop.isIdle)
+    finally
+      bridge.close()
+      RenderThread.unregister()
+
+  test("closeWith bounds uninterruptible onStopZio by wall-clock timeout and interrupts onRenderThread"):
+    val scope              = runZio(Scope.make)
+    val loop               = RenderThread.register(Thread.currentThread())
+    val bridge             = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    val renderThreadResult = AtomicReference(Option.empty[Boolean])
+    try
+      val start     = System.nanoTime()
+      bridge.closeWith(
+        bridge.onRenderThread(1).exit.flatMap(exit => ZIO.succeed(renderThreadResult.set(Some(exit.isInterrupted)))) *>
+          ZIO.uninterruptible(ZIO.sleep(5.seconds)),
+        timeout = 100.millis,
+      )
+      val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+      assert(elapsedMs < 2000L, s"closeWith blocked for ${elapsedMs}ms instead of timing out near 100ms")
+      waitUntil(renderThreadResult.get().contains(true))
+    finally RenderThread.unregister()
+
+  test("forkLatest does not leak tokens after bridge close"):
+    val scope  = runZio(Scope.make)
+    val loop   = RenderThread.register(Thread.currentThread())
+    val bridge = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    try
+      bridge.close()
+      val _ = bridge.forkLatest("k")(ZIO.unit)
+      assert(bridge.latestTokenCount == 0)
+    finally RenderThread.unregister()
+
+  test("pipeStreamToSignal does not require Scope"):
+    val scope                    = runZio(Scope.make)
+    val loop                     = RenderThread.register(Thread.currentThread())
+    given bridge: ZioBridge[Any] = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    try
+      val target                            = Signal(0)
+      val effect: ZIO[Any, Throwable, Unit] = pipeStreamToSignal(ZStream(1, 2, 3), target)
+      val fiber                             = runZio(effect.forkDaemon)
+      waitUntil {
+        RenderThread.drainPending(loop)
+        target.peek == 3
+      }
+      runZio(fiber.join)
+    finally
+      bridge.close()
+      RenderThread.unregister()

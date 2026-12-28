@@ -172,3 +172,39 @@ final class BufferCompositeSpec extends AnyFunSuite:
     dst.blitComposite(src, src.area.position, opacity = 0.5)
     assert(dst.get(1, 0).symbol == "X")
     assert(dst.get(1, 0).style.bg.contains(Color.blend(black, blue, 0.5)))
+
+  test("blitComposite carries GraphicPlacement and directives and replaces covered destination placements"):
+    val img = RgbaImage.tabulate(1, 1)((_, _) => 0xffff0000)
+    val dst = buffer(4, 2)
+    dst.placeGraphic(Rect(1, 0, 2, 1), img)
+    assert(dst.graphics.size == 1)
+
+    val src = Buffer(Rect(1, 0, 2, 1))
+    // Place over unstyled blank cells so the reservation lives on transparent cells
+    src.placeGraphic(Rect(1, 0, 2, 1), img)
+    assert(src.diffDirective(1, 0) == DiffDirective.Skip)
+
+    dst.blitComposite(src, src.area.position, opacity = 0.5)
+    assert(dst.graphics.size == 1)
+    assert(dst.graphics.head.area == Rect(1, 0, 2, 1))
+    assert(dst.diffDirective(1, 0) == DiffDirective.Skip)
+    assert(dst.diffDirective(2, 0) == DiffDirective.Skip)
+
+    // Translucent overlay without placements clears a wholly covered destination placement and its Skip directive
+    val clearSrc = Buffer(Rect(1, 0, 2, 1))
+    clearSrc.setString(1, 0, "hi", Style.Default.withFg(red))
+    dst.blitComposite(clearSrc, clearSrc.area.position, opacity = 0.5)
+    assert(dst.graphics.isEmpty)
+    assert(dst.diffDirective(1, 0) == DiffDirective.Default)
+    assert(dst.diffDirective(2, 0) == DiffDirective.Default)
+
+  test("blitComposite leaves destination placements untouched when opacity <= 0 and only tint applies"):
+    val img = RgbaImage.tabulate(1, 1)((_, _) => 0xff00ff00)
+    val dst = buffer(4, 1)
+    dst.placeGraphic(Rect(0, 0, 2, 1), img)
+    val src = Buffer(Rect(0, 0, 2, 1))
+    src.setString(0, 0, "XX", Style.Default.withFg(red))
+
+    dst.blitComposite(src, src.area.position, opacity = 0.0, tint = Some((black, 0.5)))
+    assert(dst.graphics.size == 1)
+    assert(dst.diffDirective(0, 0) == DiffDirective.Skip)

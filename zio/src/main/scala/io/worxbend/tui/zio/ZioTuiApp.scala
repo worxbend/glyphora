@@ -26,7 +26,15 @@ trait ZioTuiApp[R] extends TuiApp:
   /** Effect forked on startup once [[layer]] and [[zioBridge]] are ready. */
   def onStartZio: ZIO[R & Scope, Throwable, Unit] = ZIO.unit
 
-  /** Effect executed on shutdown before the runner scope and [[layer]] resources are closed. */
+  /** Effect executed on shutdown before the runner scope and [[layer]] resources are closed.
+    *
+    * `onStop()` transitions the bridge to a stopping state and clears [[zioBridge]] before running `onStopZio` on a ZIO
+    * worker thread, waiting on the render thread for at most [[stopTimeout]] (wall-clock). Consequently, `onStopZio`
+    * must not access [[zioBridge]] (it throws `IllegalStateException`) and cannot wait on `onRenderThread` or
+    * `signal.*Zio` (which interrupt immediately during shutdown). If [[stopTimeout]] expires — even for an
+    * uninterruptible or blocking effect — interruption is forked asynchronously and shutdown proceeds to restore the
+    * terminal.
+    */
   def onStopZio: URIO[R, Unit] = ZIO.unit
 
   /** Maximum time [[onStop]] waits for [[onStopZio]] before proceeding to close the bridge. */

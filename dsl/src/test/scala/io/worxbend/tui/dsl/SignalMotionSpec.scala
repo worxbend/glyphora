@@ -401,6 +401,23 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
       assert(value.peek == current)
     finally SignalMotion.releaseLoop(RenderThread.capture())
 
+  test("springTo rejects extreme parameters that overflow and handles huge sub-step counts without crashing"):
+    val value = Signal(0.0)
+    var nanos = 0L
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      assertThrows[IllegalArgumentException](value.springTo(1.0, frequency = 1e308, damping = 0.7))
+      assertThrows[IllegalArgumentException](value.springTo(1.0, frequency = 1e155, damping = 1.0))
+      assertThrows[IllegalArgumentException](value.springTo(1.0, frequency = 1.0, damping = 1e308))
+      assertThrows[IllegalArgumentException](value.springTo(1.0, frequency = 1e153, damping = 1e160))
+
+      // Valid large frequency whose squared value fits in Double: dt / subStep is enormous but must clamp safely
+      val _ = value.springTo(10.0, frequency = 1e153, damping = 1.0)
+      nanos = 16.millis.toNanos
+      SignalMotion.step()
+      assert(value.peek.isFinite)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
   test("with no tick rate configured, springTo drives through the ambient ticker and stands down"):
     val backend = HeadlessBackend(Size(20, 3))
     val value   = Signal(0.0)

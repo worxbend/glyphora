@@ -19,7 +19,11 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `dsl`: `.opacity(alpha)`, `.tint(color, alpha)`, and `.zIndex(z)` fluent builders backed by `ElementProps`, offscreen scratch-buffer compositing via `CompositeElement` in `FocusPass` and `PortalElement`, and stable `zIndex` sorting in `LayersElement` and `PortalQueue`.
 - Generalized signal interpolation and spring motion:
   - `core`: `Interpolable[A]` typeclass with built-in instances for `Double`, `Int` (saturating half-up rounding), `Color` (via `Color.mix` with exact endpoints), `Position`, and `Rect` (non-negative clamped extents).
-  - `dsl`: generalized `signal.animateTo` to any `Interpolable[A]`, exported `Interpolable` from `io.worxbend.tui.dsl`, kept `AnimatedValue` for source compatibility, and added `signal.springTo(target, frequency = 12.0, damping = 0.75)` backed by a normalized, automatically sub-stepped `core.Spring` that settles cleanly onto `target` and disarms the ambient ticker.
+  - `dsl`: generalized `signal.animateTo` to any `Interpolable[A]`, exported `Interpolable` from `io.worxbend.tui.dsl`, deprecated `AnimatedValue`, and added `signal.springTo(target, frequency = 12.0, damping = 0.75)` backed by a normalized, automatically sub-stepped `core.Spring` that settles cleanly onto `target` and disarms the ambient ticker.
+
+### Breaking
+
+- `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments). `ElementProps` grew from 27 to 30 constructor fields (`opacity`, `tint`, `zIndex`). See [Upgrading to 0.22.0](website/docs/versioning.md#upgrading-to-0220).
 
 ## 0.21.2
 

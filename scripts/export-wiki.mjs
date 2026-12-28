@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {lstat, mkdir, readFile, readdir, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {dirname, relative, resolve, sep} from 'node:path';
+import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {docsNavigation} from '../website/docs-navigation.mjs';
@@ -15,22 +15,52 @@ if (!rawOutput || rawOutput.startsWith('--')) {
   throw new Error('--output requires a destination directory path');
 }
 const outputDir = resolve(root, rawOutput);
-const tmpRoot = resolve(tmpdir());
-const relToRoot = relative(outputDir, root);
-const fromRoot = relative(root, outputDir);
-const fromTmp = relative(tmpRoot, outputDir);
 const protectedTopDirs = new Set([
   '.git', '.github', 'core', 'terminal', 'widgets', 'runtime', 'dsl',
   'macros', 'zio', 'test-support', 'examples', 'scripts', 'tools', 'website', 'docs',
 ]);
-const insideRoot = fromRoot !== '' && !fromRoot.startsWith('..') && fromRoot !== '.';
-const insideTmp = fromTmp !== '' && !fromTmp.startsWith('..') && fromTmp !== '.';
+
+function isStrictlyInside(base, target) {
+  const rel = relative(base, target);
+  return rel !== '' && rel !== '.' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+async function resolveCanonicalOutputDir(target) {
+  const missing = [];
+  let cursor = target;
+  while (true) {
+    try {
+      const info = await lstat(cursor);
+      if (cursor === target && info.isSymbolicLink()) {
+        throw new Error(`Refusing destructive export into symlinked directory: ${target}`);
+      }
+      const canonicalAncestor = await realpath(cursor);
+      return resolve(canonicalAncestor, ...missing.reverse());
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = dirname(cursor);
+      if (parent === cursor) {
+        return target;
+      }
+      missing.push(cursor.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+      cursor = parent;
+    }
+  }
+}
+
+const realRoot = await realpath(root);
+const realTmpRoot = await realpath(tmpdir());
+const realOutputDir = await resolveCanonicalOutputDir(outputDir);
+const relToRoot = relative(realOutputDir, realRoot);
+const fromRoot = relative(realRoot, realOutputDir);
+const insideRoot = isStrictlyInside(realRoot, realOutputDir);
+const insideTmp = isStrictlyInside(realTmpRoot, realOutputDir);
 const topSegment = insideRoot ? fromRoot.split(sep)[0] : '';
 if (
-  outputDir === dirname(outputDir) ||
-  outputDir === root ||
-  outputDir === tmpRoot ||
-  (relToRoot !== '' && !relToRoot.startsWith('..')) ||
+  realOutputDir === dirname(realOutputDir) ||
+  realOutputDir === realRoot ||
+  realOutputDir === realTmpRoot ||
+  (relToRoot !== '' && relToRoot !== '..' && !relToRoot.startsWith(`..${sep}`) && !isAbsolute(relToRoot)) ||
   (insideRoot && protectedTopDirs.has(topSegment)) ||
   (!insideRoot && !insideTmp)
 ) {

@@ -59,10 +59,12 @@ extension [A](signal: Signal[A])(using interp: Interpolable[A])
 /** Retained for source compatibility with callers that name the numeric adapter directly. [[animateTo]] and
   * [[springTo]] now resolve through [[io.worxbend.tui.core.Interpolable Interpolable]].
   */
+@deprecated("Use io.worxbend.tui.core.Interpolable instead", "0.22.0")
 sealed trait AnimatedValue[A]:
   def toDouble(value: A): Double
   def fromDouble(sample: Double): A
 
+@deprecated("Use io.worxbend.tui.core.Interpolable instead", "0.22.0")
 object AnimatedValue:
   given double: AnimatedValue[Double] with
     def toDouble(value: Double): Double    = value
@@ -124,18 +126,23 @@ private[dsl] object SignalMotion:
       lastNanos = nowNanos
       if rawDt <= 0.0 then MotionStep.Hold
       else
-        val dt        = math.min(rawDt, MaxSpringDt)
-        val rawFull   = math.floor(dt / spring.deltaTime)
-        val fullSteps =
-          if rawFull.isFinite && rawFull > 0.0 then math.min(MaxSubSteps.toDouble, rawFull).toInt else 0
-        var i         = 0
-        while i < fullSteps && !spring.settled(state, 1.0) do
+        val dt         = math.min(rawDt, MaxSpringDt)
+        val rawFull    = math.floor(dt / spring.deltaTime)
+        val overflowed = !rawFull.isFinite
+        val fullSteps  =
+          if overflowed then MaxSubSteps
+          else if rawFull > 0.0 then math.min(MaxSubSteps.toDouble, rawFull).toInt
+          else 0
+        var i          = 0
+        while i < fullSteps && !spring.settled(state, 1.0) && state.position.isFinite && state.velocity.isFinite do
           state = spring.step(state, 1.0)
           i += 1
-        val remainder = dt - fullSteps * spring.deltaTime
-        if !spring.settled(state, 1.0) && fullSteps < MaxSubSteps && remainder > RemainderEpsilon then
-          state = Spring(spring.frequency, spring.damping, remainder).step(state, 1.0)
-        if spring.settled(state, 1.0) then MotionStep.Done(applyTarget)
+        val remainder  = dt - fullSteps * spring.deltaTime
+        if !overflowed && state.position.isFinite && state.velocity.isFinite && !spring.settled(state, 1.0) &&
+          fullSteps < MaxSubSteps && remainder > RemainderEpsilon
+        then state = Spring(spring.frequency, spring.damping, remainder).step(state, 1.0)
+        if !state.position.isFinite || !state.velocity.isFinite || spring.settled(state, 1.0) then
+          MotionStep.Done(applyTarget)
         else MotionStep.Running(() => applySample(state.position))
 
   private final class Loop(val clock: () => Long, val wake: () => Unit):
@@ -153,7 +160,7 @@ private[dsl] object SignalMotion:
 
   /** Half the semi-implicit Euler stability limit (`h_max = 2 / (d + sqrt(d^2 + 1))`), capped at 60 Hz. */
   private def stableSubStep(frequency: Double, damping: Double): Double =
-    val safeStepSize = 1.0 / (damping + math.sqrt(damping * damping + 1.0))
+    val safeStepSize = 1.0 / (damping + math.hypot(damping, 1.0))
     math.min(DefaultSubStep, safeStepSize / frequency)
 
   /** Binds the calling thread's render loop to `clock` (the run's `nanoTime`) and `wake` (its redraw request). */
@@ -237,7 +244,17 @@ private[dsl] object SignalMotion:
     RenderThread.checkRenderThread()
     require(frequency > 0 && !frequency.isInfinite, s"a spring needs a positive finite frequency, got $frequency")
     require(damping > 0 && !damping.isInfinite, s"a spring needs positive finite damping, got $damping")
-    val spring = Spring(frequency, damping, stableSubStep(frequency, damping))
+    require((frequency * frequency).isFinite, s"a spring frequency squared must be finite, got $frequency")
+    require(
+      (2.0 * damping * frequency).isFinite,
+      s"a spring damping term must be finite, got frequency=$frequency, damping=$damping",
+    )
+    val subStep = stableSubStep(frequency, damping)
+    require(
+      subStep > 0.0 && subStep.isFinite,
+      s"a spring with frequency $frequency and damping $damping yields an invalid time step: $subStep",
+    )
+    val spring  = Spring(frequency, damping, subStep)
     if from == target then snap(signal, target)
     else
       val current = loop

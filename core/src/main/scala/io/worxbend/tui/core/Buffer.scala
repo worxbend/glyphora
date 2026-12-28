@@ -525,9 +525,10 @@ final class Buffer(val area: Rect):
                         val blended = compositeStyle(cell.style, dstStyle, effectiveOpacity, activeTint)
                         if kind == -2 then setMeasured(destX, destY, Cell(" ", blended), 1)
                         else setMeasured(destX, destY, Cell(cell.symbol, blended), kind)
-                        directives(destIndex) = source.directives(sourceIndex)
+                  directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
                   dx += 1
                 dy += 1
+              blitPlacements(source, clipped, originX.toLong - clipped.x.toLong, originY.toLong - clipped.y.toLong)
 
   /** Computes `(originX, originY, clippedSourceRect)` for blitting `region` of `source` onto this buffer at `at`.
     * Returns `None` when the intersection is empty.

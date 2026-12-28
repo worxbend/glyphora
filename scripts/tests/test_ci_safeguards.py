@@ -474,6 +474,40 @@ class GitAskpassTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("protected directory", result.stderr)
 
+    def test_export_wiki_refuses_symlinked_output_and_ancestor(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as sandbox:
+            outside = os.path.join(sandbox, "outside")
+            os.makedirs(outside)
+            link_dir = ROOT / "build" / f"symlink-test-{os.getpid()}"
+            link_dir.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.symlink(outside, link_dir)
+                # Direct symlink output
+                direct = subprocess.run(
+                    ["node", str(ROOT / "scripts/export-wiki.mjs"), "--output", str(link_dir)],
+                    cwd=ROOT, text=True, capture_output=True, timeout=10,
+                )
+                self.assertNotEqual(direct.returncode, 0)
+                self.assertIn("symlinked", direct.stderr)
+                # Nested path through symlink pointing outside repo/tmp? Point outside tmpdir by using HOME/root check
+                # Even a symlink inside root pointing to a protected top-level dir must be refused
+                protected_link = ROOT / "build" / f"protected-link-{os.getpid()}"
+                try:
+                    os.symlink(ROOT / "core", protected_link)
+                    nested = subprocess.run(
+                        ["node", str(ROOT / "scripts/export-wiki.mjs"), "--output", str(protected_link / "sub")],
+                        cwd=ROOT, text=True, capture_output=True, timeout=10,
+                    )
+                    self.assertNotEqual(nested.returncode, 0)
+                    self.assertIn("protected directory", nested.stderr)
+                finally:
+                    if protected_link.is_symlink():
+                        protected_link.unlink()
+            finally:
+                if link_dir.is_symlink():
+                    link_dir.unlink()
+
     def test_mill_wrapper_rejects_traversal_mill_version(self):
         env = {"PATH": os.environ["PATH"], "MILL_VERSION": "../evil"}
         result = subprocess.run(["sh", str(ROOT / "mill"), "--help"],

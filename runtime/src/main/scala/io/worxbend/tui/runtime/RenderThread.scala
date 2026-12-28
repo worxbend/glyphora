@@ -23,6 +23,8 @@ object RenderThread:
   /** Active-owner capacity, including queued callbacks and reserved async/timer deliveries. */
   private[runtime] val OwnedQueueLimit: Int = 1024
 
+  private val NoOpCancelable: Cancelable = () => ()
+
   /** One runner's queue of work waiting to run on its render thread.
     *
     * `onError` is supplied by the runner that owns this loop and receives throwables escaping queued bodies.
@@ -81,25 +83,26 @@ object RenderThread:
       def enqueueRepeating(body: () => Unit): Unit = enqueue(body, repeat = true)
 
       private def enqueue(body: () => Unit, repeat: Boolean): Unit =
-        val enqueued = monitor.synchronized {
-          if active && !closed && callback.isEmpty then
-            val task = () => {
-              val accepted = monitor.synchronized {
-                val wasActive = active && !closed
-                if !repeat then
-                  callback = None
-                  cancel()
-                wasActive
-              }
-              try if accepted then body()
-              finally if repeat then monitor.synchronized { callback = None }
-            }
-            callback = Some(task)
-            val _    = pending.add(task)
-            true
-          else false
-        }
+        val enqueued = monitor.synchronized(enqueueLocked(body, repeat))
         if enqueued then wake()
+
+      private[RenderLoop] def enqueueLocked(body: () => Unit, repeat: Boolean): Boolean =
+        if active && !closed && callback.isEmpty then
+          val task = () => {
+            val accepted = monitor.synchronized {
+              val wasActive = active && !closed
+              if !repeat then
+                callback = None
+                cancel()
+              wasActive
+            }
+            try if accepted then body()
+            finally if repeat then monitor.synchronized { callback = None }
+          }
+          callback = Some(task)
+          val _    = pending.add(task)
+          true
+        else false
 
       def releaseIfUnused(): Unit = monitor.synchronized {
         if callback.isEmpty then cancel()
@@ -125,6 +128,32 @@ object RenderThread:
       if !closed then wake()
 
     private[runtime] def stopRequested: Boolean = stopping
+
+    /** Dispatches to this captured owner, returning a [[Cancelable]] that removes a still-queued callback and frees its
+      * admission slot immediately. Returns `None` when retired; off-thread overload throws
+      * `RejectedExecutionException`.
+      */
+    private[tui] def executeCancellable(body: => Unit): Option[Cancelable] =
+      if closed then None
+      else
+        val own = loops.get(Thread.currentThread())
+        if own != null && (own.head eq this) then // scalafix:ok DisableSyntax; java.util.concurrent interop
+          body
+          Some(RenderThread.NoOpCancelable)
+        else
+          val (delivery, enqueued) = monitor.synchronized {
+            if closed then (None, false)
+            else
+              acquire()
+              val d = new Delivery(true)
+              (Some(d), d.enqueueLocked(() => body, repeat = false))
+          }
+          if enqueued then
+            wake()
+            delivery
+          else
+            delivery.foreach(_.cancel())
+            None
 
     /** Dispatches to this captured owner: inline on its current render thread, queued otherwise. Returns false when
       * retired; off-thread overload throws `RejectedExecutionException` without running or evicting any callback.
