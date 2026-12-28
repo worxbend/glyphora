@@ -96,6 +96,39 @@ class NormalizeApiLinksTest(unittest.TestCase):
         self.assertEqual(len(kept_changes), 1)
         self.assertIn(f'<a href="{href}">quit</a>', kept)
 
+    def test_edit_keymap_enum_companion_retargets_to_enum_page(self):
+        path = "io/worxbend/tui/widgets/EditKeymap"
+        href = API.API_ROOT + "widgets/" + path + "$.html#Standard-0"
+        html = f'<a href="{href}">io.worxbend.tui.widgets.EditKeymap.Standard</a>'
+        source = self.jar("dsl.jar", {"io/worxbend/tui/dsl/TextAreaElement.html": html})
+        target = self.jar("widgets.jar", {path + ".html": '<div id="Enum-entries"><div id="Standard-0"></div></div>'})
+        output = self.root / "output.jar"
+        repairs = API.normalize(source, output, {"widgets": target})
+        self.assertEqual(len(repairs), 1)
+        self.assertEqual(repairs[0]["to"], API.API_ROOT + "widgets/" + path + ".html#Standard-0")
+        with ZipFile(output) as jar:
+            self.assertEqual(
+                jar.read("io/worxbend/tui/dsl/TextAreaElement.html").decode(),
+                html.replace("$.html", ".html"),
+            )
+
+    def test_inherited_unpublished_watch_stylesheet_becomes_unresolved_span(self):
+        href = API.API_ROOT + "dsl/io/worxbend/tui/dsl/TuiApp.html#watchStylesheet-daa"
+        html = f'override or call <a href="{href}">watchStylesheet</a> for live hot-reload.'
+        source = self.jar("zio.jar", {"io/worxbend/tui/zio/ZioTuiApp.html": html})
+        target = self.jar("dsl.jar", {"io/worxbend/tui/dsl/TuiApp.html": '<span data-unresolved-link="">watchStylesheet</span>'})
+        output = self.root / "output.jar"
+        repairs = API.normalize(source, output, {"dsl": target})
+        self.assertEqual(len(repairs), 1)
+        self.assertEqual(repairs[0]["to"], "unresolved-span")
+        with ZipFile(output) as jar:
+            self.assertEqual(
+                jar.read("io/worxbend/tui/zio/ZioTuiApp.html").decode(),
+                'override or call <span data-unresolved-link="">watchStylesheet</span> for live hot-reload.',
+            )
+        published = self.jar("dsl-published.jar", {"io/worxbend/tui/dsl/TuiApp.html": '<div id="watchStylesheet-daa"></div>'})
+        self.assertEqual(API.normalize(source, self.root / "kept.jar", {"dsl": published}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

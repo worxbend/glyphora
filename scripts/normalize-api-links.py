@@ -22,7 +22,7 @@ API_ROOT = "https://worxbend.github.io/glyphora/api/"
 ENUMS = {
     "core": {"MouseEventKind", "DiffDirective", "GlyphSupport", "Event", "Direction"},
     "terminal": {"MouseCaptureMode"},
-    "widgets": {"ColorPickerMode", "Overflow"},
+    "widgets": {"ColorPickerMode", "EditKeymap", "Overflow"},
 }
 # (page, enclosing documented member or constructor, parameter, incoming ID).
 PARAMETERS = (
@@ -52,6 +52,7 @@ INHERITED_UNPUBLISHED = {
     ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "size-0"),
     ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "suspend-9dc"),
     ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "terminalSize-fffff06b"),
+    ("dsl", "io/worxbend/tui/dsl/TuiApp.html", "watchStylesheet-daa"),
 }
 
 
