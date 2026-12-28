@@ -1,6 +1,18 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.core.{Color, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind, Style, Widget}
+import io.worxbend.tui.core.{
+  Color,
+  KeyCode,
+  KeyEvent,
+  KeyModifiers,
+  Line,
+  Modifiers,
+  MouseButton,
+  MouseEventKind,
+  Style,
+  Text,
+  Widget,
+}
 import io.worxbend.tui.widgets as w
 
 // ---- the shared built-in vocabulary ----
@@ -307,6 +319,34 @@ private def stepsWrapping(size: => Int, index: Int, moveTo: Int => Unit): Builti
           moveTo((from + 1) % count)
           true
         case _             => false
+
+/** Whether `props` carries `Modifiers.Hidden` directly or through its theme component state. */
+private def isHiddenStyled(props: ElementProps): Boolean =
+  componentStyled(props).modifiers.hasAny(Modifiers.Hidden)
+
+/** Formats a regular count and noun (`"1 row"`, `"3 rows"`). */
+private def countWord(count: Int, singular: String): String =
+  if count == 1 then s"1 $singular" else s"$count ${singular}s"
+
+/** Formats a single-selection control's accessible name with clamped position (`"select Small, 1 of 3"`). */
+private def indexedSelectionLabel(role: String, labels: Seq[String], selected: Int): String =
+  if labels.isEmpty then s"$role, empty"
+  else
+    val index = inRange(selected, labels.size)
+    s"$role ${labels(index)}, ${index + 1} of ${labels.size}"
+
+private def visibleLineText(line: Line): String =
+  if line.style.modifiers.hasAny(Modifiers.Hidden) then ""
+  else line.spans.iterator.filterNot(_.style.modifiers.hasAny(Modifiers.Hidden)).map(_.content).mkString.trim
+
+/** Plain, non-hidden text of a `ListView` item, flattened to one line for announcements. */
+private def visibleItemText(item: String | Line | Text): String =
+  item match
+    case text: String => text
+    case line: Line   => visibleLineText(line)
+    case text: Text   =>
+      if text.style.modifiers.hasAny(Modifiers.Hidden) then ""
+      else text.lines.iterator.map(visibleLineText).filter(_.nonEmpty).mkString(" ")
 
 /** Invisible frame-sized press-to-dismiss scrim placed behind floating menus and drop-downs.
   *

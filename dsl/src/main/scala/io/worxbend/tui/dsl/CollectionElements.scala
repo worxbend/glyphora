@@ -41,6 +41,16 @@ final case class ListElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
   override def debugName: String                                             = "list"
+  override def accessibleName: String                                        =
+    if isHiddenStyled(props) then "list, hidden"
+    else if items.isEmpty then "list, empty"
+    else
+      state.selected.filter(items.indices.contains) match
+        case Some(index) =>
+          val text = visibleItemText(items(index))
+          if text.isEmpty then s"list, ${index + 1} of ${items.size}"
+          else s"list $text, ${index + 1} of ${items.size}"
+        case None        => s"list, ${countWord(items.size, "item")}"
   private[dsl] override def componentRole: Option[ComponentRole]             = Some(ListRole)
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some(wheelScrolls(() => state.selectPrevious(items.size), () => state.selectNext(items.size)))
@@ -101,6 +111,13 @@ final case class TreeElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
   override def debugName: String                                             = "tree"
+  override def accessibleName: String                                        =
+    val total = state.visibleCount(nodes)
+    if total == 0 then "tree, empty"
+    else
+      state.selectedLabel(nodes) match
+        case Some(label) => s"tree $label, ${countWord(total, "row")}"
+        case None        => s"tree, ${countWord(total, "row")}"
   private[dsl] override def componentRole: Option[ComponentRole]             = Some(ListRole)
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some(wheelScrolls(() => state.selectPrevious(nodes), () => state.selectNext(nodes)))
@@ -190,6 +207,17 @@ final case class SelectionListElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
   override def debugName: String                                             = "selectionList"
+  override def accessibleName: String                                        =
+    if isHiddenStyled(props) then "selection list, hidden"
+    else if items.isEmpty then "selection list, empty"
+    else
+      val chosen = selected.count(items.indices.contains)
+      state.selected.filter(items.indices.contains) match
+        case Some(index) =>
+          val checked = if selected.contains(index) then "checked" else "unchecked"
+          s"selection list ${items(index)}, $checked, ${index + 1} of ${items.size}, $chosen selected"
+        case None        =>
+          s"selection list, ${countWord(items.size, "item")}, $chosen selected"
   private[dsl] override def componentRole: Option[ComponentRole]             = Some(ListRole)
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some(wheelScrolls(() => state.selectPrevious(items.size), () => state.selectNext(items.size)))
@@ -305,6 +333,11 @@ final case class DataTableElement[K](
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]              = Seq(state)
   override def debugName: String                                       = "dataTable"
+  override def accessibleName: String                                  =
+    val rows = table.visibleRows(state).size
+    val cols = table.columns.size
+    val sel  = state.selected.filter(i => i >= 0 && i < rows).fold("")(i => s", row ${i + 1} selected")
+    s"data table, ${countWord(rows, "row")}, ${countWord(cols, "column")}$sel"
   private[dsl] override def selectionIsFocusCue: Boolean               = true
   def widget: Widget                                                   =
     (area, buffer) => table.render(area, buffer, state)

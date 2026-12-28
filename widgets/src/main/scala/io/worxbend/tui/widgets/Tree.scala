@@ -89,6 +89,15 @@ final class TreeState[K] private (keyOf: (Seq[TreeNode], Seq[Int]) => K) extends
     if visible.rows.nonEmpty then
       selected = Selection.by(selected.flatMap(visible.indices.get), visible.rows.size, delta).map(visible.rows(_).key)
 
+  /** Label of the currently selected visible node, or `None` when nothing visible is selected. Read-only. */
+  def selectedLabel(nodes: Seq[TreeNode]): Option[String] =
+    val visible = cachedView(nodes)
+    selected.flatMap(visible.indices.get).map(visible.rows(_).node.label)
+
+  /** Number of currently visible rows given `nodes` and the current expansion state. Read-only. */
+  def visibleCount(nodes: Seq[TreeNode]): Int =
+    cachedView(nodes).rows.size
+
   /** One current source identity and expansion generation, owned by the caller rather than the widget description. */
   private[widgets] def view(nodes: Seq[TreeNode]): Tree.View[K] =
     val visible = cachedView(nodes)

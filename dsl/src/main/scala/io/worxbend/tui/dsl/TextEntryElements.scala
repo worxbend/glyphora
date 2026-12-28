@@ -144,6 +144,13 @@ final case class InputElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
   override def debugName: String                                         = "input"
+  override def accessibleName: String                                    =
+    if isSecret then
+      val head = if placeholder.nonEmpty then s"password input $placeholder" else "password input"
+      if state.value.isEmpty then s"$head, empty" else head
+    else if state.value.nonEmpty then s"text input ${state.value}"
+    else if placeholder.nonEmpty then s"text input $placeholder, empty"
+    else "text input, empty"
   private[dsl] override def editsText: Boolean                           = true
   private[dsl] override def componentRole: Option[ComponentRole]         = Some(InputRole)
   override def pointerShape: Option[PointerShape]                        = textPointer(props)
@@ -155,8 +162,7 @@ final case class InputElement(
   private[dsl] def withProps(props: ElementProps): InputElement          = copy(props = props)
   private[dsl] override def claim: SizeClaim                             = SizeClaim.OneRow
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] = Some(handleKey)
-  private def isSecret: Boolean                                          =
-    mask.isDefined || componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
+  private def isSecret: Boolean                                          = mask.isDefined || isHiddenStyled(props)
 
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = Some { text =>
     if props.focused then
@@ -260,6 +266,13 @@ final case class AutocompleteElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]        = Seq(state)
   override def debugName: String                                 = "autocomplete"
+  override def accessibleName: String                            =
+    if isHiddenStyled(props) then "autocomplete, hidden"
+    else if state.input.value.isEmpty then "autocomplete, empty"
+    else
+      val count     = matches.size
+      val suggested = if count == 0 then "no suggestions" else countWord(count, "suggestion")
+      s"autocomplete ${state.input.value}, $suggested"
   private[dsl] override def editsText: Boolean                   = true
   private[dsl] override def componentRole: Option[ComponentRole] = Some(InputRole)
   override def pointerShape: Option[PointerShape]                = textPointer(props)
@@ -384,6 +397,10 @@ final case class NumberInputElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]        = Seq(state)
   override def debugName: String                                 = "numberInput"
+  override def accessibleName: String                            =
+    if isHiddenStyled(props) then "number input, hidden"
+    else if state.value.isEmpty then "number input, empty"
+    else s"number input ${state.value}"
   private[dsl] override def componentRole: Option[ComponentRole] = Some(InputRole)
   override def pointerShape: Option[PointerShape]                = textPointer(props)
 
@@ -439,6 +456,11 @@ final case class TemplateInputElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                    = Seq(state)
   override def debugName: String                                             = "templateInput"
+  override def accessibleName: String                                        =
+    if isHiddenStyled(props) then "template input, hidden"
+    else if state.value.isEmpty then
+      if template.nonEmpty then s"template input $template, empty" else "template input, empty"
+    else s"template input ${state.value}"
   private[dsl] override def componentRole: Option[ComponentRole]             = Some(InputRole)
   override def pointerShape: Option[PointerShape]                            = textPointer(props)
   def widget: Widget                                                         =
@@ -524,6 +546,13 @@ final case class TextAreaElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]        = Seq(state) ++ search.toSeq
   override def debugName: String                                 = "textArea"
+  override def accessibleName: String                            =
+    val access = if editable then "" else ", read-only"
+    if isSecret then s"text area, hidden$access"
+    else
+      val lines = state.lineCount
+      val chars = CharWidth.clusterCount(state.value)
+      s"text area, ${countWord(lines, "line")}, ${countWord(chars, "char")}$access"
   private[dsl] override def editsText: Boolean                   = true
   private[dsl] override def componentRole: Option[ComponentRole] = Some(InputRole)
   override def pointerShape: Option[PointerShape]                = textPointer(props)
@@ -561,8 +590,7 @@ final case class TextAreaElement(
     */
   def searchable(state: w.SearchState): TextAreaElement = copy(search = Some(state))
 
-  private def isSecret: Boolean =
-    componentStyled(props).modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden)
+  private def isSecret: Boolean = isHiddenStyled(props)
 
   private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] = Some { text =>
     if !isSecret && props.focused && state.search.isDefined then
@@ -704,6 +732,12 @@ final case class TagInputElement(
   type Self = TagInputElement
   override private[dsl] def watchedStates: Seq[Versioned]            = Seq(state)
   override def debugName: String                                     = "tagInput"
+  override def accessibleName: String                                =
+    if isHiddenStyled(props) then "tag input, hidden"
+    else
+      val tags = state.tags
+      if tags.isEmpty && placeholder.nonEmpty then s"tag input $placeholder, 0 tags"
+      else s"tag input, ${countWord(tags.size, "tag")}"
   private[dsl] override def editsText: Boolean                       = true
   private[dsl] override def componentRole: Option[ComponentRole]     = Some(InputRole)
   override def pointerShape: Option[PointerShape]                    = textPointer(props)

@@ -68,7 +68,8 @@ final case class SelectElement(
     props: ElementProps = ElementProps(focusable = true),
 ) extends Element:
   type Self = SelectElement
-  override def debugName: String                                             = "select"
+  override def debugName: String      = "select"
+  override def accessibleName: String = indexedSelectionLabel("select", options, selected)
   private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
     Some(clickActivates(() => if options.nonEmpty then onSelect((inRange(selected, options.size) + 1) % options.size)))
   def widget: Widget = w.Select(options, selected, focusStyled(props))
@@ -126,6 +127,9 @@ final case class DropdownElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned] = Seq(state)
   override def debugName: String                          = "dropdown"
+  override def accessibleName: String                     =
+    if options.isEmpty then "dropdown, empty"
+    else s"${indexedSelectionLabel("dropdown", options, selected)}, ${if state.open then "expanded" else "collapsed"}"
 
   private def dropdownWidget: w.Dropdown =
     w.Dropdown(options, selected, maxVisibleRows, focusStyled(props), props.focusStyle)
@@ -339,8 +343,9 @@ final case class RadioGroupElement(
     props: ElementProps = ElementProps(focusable = true),
 ) extends Element:
   type Self = RadioGroupElement
-  override def debugName: String = "radioGroup"
-  def widget: Widget             = w.RadioGroup(options, selected, props.style, focusStyled(props).bold)
+  override def debugName: String      = "radioGroup"
+  override def accessibleName: String = indexedSelectionLabel("radio group", options, selected)
+  def widget: Widget                  = w.RadioGroup(options, selected, props.style, focusStyled(props).bold)
   private[dsl] def withProps(props: ElementProps): RadioGroupElement         = copy(props = props)
   private[dsl] override def claim: SizeClaim                                 = SizeClaim.rows(math.max(1, options.size))
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]     =
@@ -376,7 +381,8 @@ final case class SliderElement(
     props: ElementProps = ElementProps(focusable = true),
 ) extends Element:
   type Self = SliderElement
-  override def debugName: String = "slider"
+  override def debugName: String      = "slider"
+  override def accessibleName: String = s"slider ${range.clamp(value.toLong)}, ${range.min} to ${range.max}"
 
   /** Columns the slider's chrome takes off the draggable track: the two end caps and the knob itself. An area no wider
     * than this has no room for a movable knob, so a drag there changes nothing.
@@ -583,6 +589,10 @@ final case class DatePickerElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]            = Seq(state)
   override def debugName: String                                     = "datePicker"
+  override def accessibleName: String                                =
+    state.selected match
+      case Some(chosen) => s"date picker $chosen"
+      case None         => s"date picker ${state.cursor}, none selected"
   def widget: Widget                                                 =
     val picker = w.DatePicker(w.CalendarOptions(style = props.style, highlightStyle = cursorCue(props)))
     (area, buffer) => picker.render(area, buffer, state)
@@ -639,6 +649,17 @@ final case class TimePickerElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
   override def debugName: String                                         = "timePicker"
+  override def accessibleName: String                                    =
+    val h                   = state.time.getHour
+    val m                   = state.time.getMinute
+    val s                   = state.time.getSecond
+    def pad(n: Int): String = if n < 10 then s"0$n" else n.toString
+    val formatted           = if state.withSeconds then s"${pad(h)}:${pad(m)}:${pad(s)}" else s"${pad(h)}:${pad(m)}"
+    val field               = state.field match
+      case w.TimeField.Hour   => "hour"
+      case w.TimeField.Minute => "minute"
+      case w.TimeField.Second => "second"
+    s"time picker $formatted, $field"
   private def picker: w.TimePicker                                       = w.TimePicker(props.style, cursorCue(props))
   def widget: Widget                                                     =
     val current = picker
@@ -673,6 +694,11 @@ final case class RangeSliderElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
   override def debugName: String                                         = "rangeSlider"
+  override def accessibleName: String                                    =
+    val thumb = state.thumb match
+      case w.RangeThumb.Low  => "low thumb"
+      case w.RangeThumb.High => "high thumb"
+    s"range slider ${state.low} to ${state.high}, $thumb"
   def widget: Widget                                                     =
     val slider = w.RangeSlider(props.style, props.style.bold, props.style.bold, focusStyled(props).bold)
     (area, buffer) => slider.render(area, buffer, state)
@@ -737,6 +763,19 @@ final case class ColorPickerElement(
   /** The caller-owned state this node paints, watched for writes made between frames. */
   override private[dsl] def watchedStates: Seq[Versioned]                = Seq(state)
   override def debugName: String                                         = "colorPicker"
+  override def accessibleName: String                                    =
+    val chosen = state.chosen match
+      case Some(Color.Rgb(r, g, b)) => s"rgb($r, $g, $b)"
+      case Some(Color.Indexed(i))   => s"index $i"
+      case Some(other)              => other.toString.toLowerCase(java.util.Locale.ROOT)
+      case None                     => s"index ${state.index}"
+    mode match
+      case w.ColorPickerMode.Palette => s"color picker, $chosen"
+      case w.ColorPickerMode.Rgb     =>
+        state.field match
+          case w.ColorPickerField.Grid             => s"color picker, $chosen, rgb mode"
+          case w.ColorPickerField.Channel(channel) =>
+            s"color picker, $chosen, ${channel.toString.toLowerCase(java.util.Locale.ROOT)}"
   private def picker: w.ColorPicker                                      =
     val cue = cursorCue(props)
     w.ColorPicker(mode = mode, style = props.style, markerStyle = Style.Default.bold.patch(cue), highlightStyle = cue)

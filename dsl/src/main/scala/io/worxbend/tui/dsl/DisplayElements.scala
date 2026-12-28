@@ -274,6 +274,7 @@ final case class TabsElement(
 ) extends Element:
   type Self = TabsElement
   override def debugName: String                               = "tabs"
+  override def accessibleName: String                          = indexedSelectionLabel("tabs", titles, selected)
   def widget: Widget                                           = w.Tabs(titles.map(Line.raw), selected, props.style)
   private[dsl] def withProps(props: ElementProps): TabsElement = copy(props = props)
   private[dsl] override def claim: SizeClaim                   = SizeClaim.OneRow
@@ -974,6 +975,9 @@ final case class TerminalViewElement(
 
   override private[dsl] def watchedStates: Seq[Versioned] = Seq(state)
   override def debugName: String                          = "terminalView"
+  override def accessibleName: String                     =
+    val title = state.emulator.title
+    if title.nonEmpty then s"terminal $title" else "terminal"
   private[dsl] override def selectionIsFocusCue: Boolean  = true
 
   def withOptions(options: w.TerminalViewOptions): TerminalViewElement = copy(options = options)

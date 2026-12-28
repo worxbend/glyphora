@@ -61,6 +61,13 @@ final case class AccordionElement(content: Element, state: w.AccordionState, pro
   type Self = AccordionElement
   override private[dsl] def watchedStates: Seq[Versioned]                          = Seq(state)
   override def debugName: String                                                   = "accordion"
+  override def accessibleName: String                                              =
+    val titles = AccordionElement.sectionTitles(content)
+    state.open.flatMap(titles.lift) match
+      case Some(title) => s"accordion $title, expanded"
+      case None        =>
+        if titles.isEmpty then "accordion"
+        else s"accordion, ${countWord(titles.size, "section")}, collapsed"
   override def children: Seq[Element]                                              = Seq(content)
   def widget: Widget                                                               = content.widget
   private[dsl] override def layoutOnly: Boolean                                    = true
@@ -77,6 +84,21 @@ private[dsl] object AccordionElement:
       CollapsibleElement(section.title, section.content, state.open.contains(index), _ => state.toggle(index))
     }
     AccordionElement(ColumnElement(headers), state)
+
+  private[dsl] def sectionTitles(node: Element): Seq[String] =
+    unwrap(node) match
+      case column: ColumnElement =>
+        column.children.flatMap(child =>
+          unwrap(child) match
+            case header: CollapsibleElement => Some(header.title)
+            case _                          => None
+        )
+      case _                     => Seq.empty
+
+  @annotation.tailrec
+  private def unwrap(node: Element): Element = node match
+    case decorator: DecoratingElement => unwrap(decorator.inner)
+    case other                        => other
 
 /** One section of an [[Element.accordion]]: the title its header shows and the content it opens onto. */
 final case class AccordionSection(title: String, content: Element)

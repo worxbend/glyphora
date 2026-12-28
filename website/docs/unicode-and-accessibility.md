@@ -196,6 +196,25 @@ computed background. See [Check that text will be
 readable](./layout-and-style#check-that-text-will-be-readable) for the two caveats that
 come with it.
 
+## Accessible labels across interactive widgets
+
+Every keyed element reports a screen-reader label through `app.accessibleLabel(key)` (or `ElementHost.accessibleLabel(key)`): the node's `accessibleName` followed by any active interaction states (`disabled`, `focused`, `pressed`).
+
+```scala
+app.accessibleLabel("save")      // Some("button Save, disabled")
+app.accessibleLabel("password")  // Some("password input Password, focused")
+app.accessibleLabel("volume")    // Some("slider 35, 0 to 100")
+```
+
+Secret safety is built in:
+
+- Masked inputs (`.masked(...)`) and hidden inputs (`.hidden` or `Modifiers.Hidden`) announce `"password input"` (plus placeholder and empty status) and **never** expose the typed value or its length.
+- Hidden `numberInput`, `templateInput`, `autocomplete`, `tagInput`, and `textArea` nodes announce their role and `"hidden"` without leaking text, line counts, or character counts.
+- `list` items skip spans and lines styled with `Modifiers.Hidden`.
+- `terminalView` announces only `"terminal"` plus the sanitized OSC window title (if any) and **never** reads raw terminal buffer content.
+
+Covered controls include `button`, `checkbox`, `toggle`, `window`, `input`, `numberInput`, `templateInput`, `textArea`, `autocomplete`, `tagInput`, `select`, `dropdown`, `radioGroup`, `slider`, `rangeSlider`, `datePicker`, `timePicker`, `colorPicker`, `list`, `selectionList`, `dataTable`, `tree`, `tabs`, `tabbedContent`, `collapsible`, `accordion`, and `terminalView`.
+
 ## Lint it
 
 The checks above are easy to state and easy to break by accident, so the test kit

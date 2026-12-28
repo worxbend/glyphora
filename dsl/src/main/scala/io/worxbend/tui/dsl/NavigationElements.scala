@@ -520,9 +520,10 @@ final case class TabbedContentElement(
     props: ElementProps = ElementProps(focusable = true),
 ) extends Element:
   type Self = TabbedContentElement
-  override def debugName: String                                                       = "tabbedContent"
-  override def children: Seq[Element]                                                  = Seq(activePage)
-  def widget: Widget                                                                   =
+  override def debugName: String      = "tabbedContent"
+  override def accessibleName: String = indexedSelectionLabel("tabs", titles, selected)
+  override def children: Seq[Element] = Seq(activePage)
+  def widget: Widget                  =
     val tabs = w.Tabs(titles.map(Line.raw), selected, focusStyled(props))
     (area, buffer) =>
       w.Column(
@@ -531,7 +532,7 @@ final case class TabbedContentElement(
           w.LayoutItem(Constraint.Fill(1), activePage.widget),
         )
       ).render(area, buffer)
-  private[dsl] def withProps(props: ElementProps): TabbedContentElement                = copy(props = props)
+  private[dsl] def withProps(props: ElementProps): TabbedContentElement = copy(props = props)
   private[dsl] override def withChildren(children: Seq[Element]): TabbedContentElement =
     copy(activePage = children.headOption.getOrElse(activePage))
   private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler]               =
@@ -548,9 +549,10 @@ final case class CollapsibleElement(
     props: ElementProps = ElementProps(focusable = true),
 ) extends Element:
   type Self = CollapsibleElement
-  override def debugName: String                                      = "collapsible"
-  override def children: Seq[Element]                                 = if expanded then Seq(body) else Seq.empty
-  def widget: Widget                                                  =
+  override def debugName: String      = "collapsible"
+  override def accessibleName: String = s"collapsible $title, ${if expanded then "expanded" else "collapsed"}"
+  override def children: Seq[Element] = if expanded then Seq(body) else Seq.empty
+  def widget: Widget                  =
     val marker         = if expanded then "▾ " else "▸ "
     val header: Widget = (area, buffer) =>
       if !area.isEmpty then
