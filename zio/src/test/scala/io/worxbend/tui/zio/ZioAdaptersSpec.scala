@@ -3,7 +3,7 @@ package io.worxbend.tui.zio
 import io.worxbend.tui.dsl.*
 import io.worxbend.tui.testsupport.Pilot
 import org.scalatest.funsuite.AnyFunSuite
-import zio.{Promise, Runtime, Scope, Unsafe, ZIO, durationInt}
+import zio.{Promise, Runtime, Schedule, Scope, Unsafe, ZIO, durationInt}
 import zio.stream.{SubscriptionRef, ZStream}
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
@@ -163,10 +163,168 @@ final class ZioAdaptersSpec extends AnyFunSuite:
       waitUntil(pilot.screenText.contains(s"sampled:$total"))
     }
 
-  test("useZStreamStatus transitions Loading -> Ready -> Failed and interrupts stale fibers"):
+  test("StreamStatus helper methods report latestOption, isRunning, and errorOption"):
+    val boom = IllegalStateException("boom")
+    assert(StreamStatus.Idle.latestOption.isEmpty)
+    assert(!StreamStatus.Idle.isRunning)
+    assert(StreamStatus.Idle.errorOption.isEmpty)
+
+    assert(StreamStatus.Running(None).isRunning)
+    assert(StreamStatus.Running(None).latestOption.isEmpty)
+    assert(StreamStatus.Running(Some(42)).latestOption.contains(42))
+    assert(StreamStatus.Running(Some(42)).errorOption.isEmpty)
+
+    assert(!StreamStatus.Completed(Some("done")).isRunning)
+    assert(StreamStatus.Completed(Some("done")).latestOption.contains("done"))
+    assert(StreamStatus.Completed(None).latestOption.isEmpty)
+    assert(StreamStatus.Completed(Some("done")).errorOption.isEmpty)
+
+    val failed = StreamStatus.Failed(boom, Some("last"))
+    assert(!failed.isRunning)
+    assert(failed.latestOption.contains("last"))
+    assert(failed.errorOption.exists(_ eq boom))
+    assert(StreamStatus.Failed(boom, None).latestOption.isEmpty)
+
+  test("pipeStreamSampled retry overload retries transient failures and calls onError per failure"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val attempts         = AtomicInteger(0)
+      val errors           = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+      val boom             = IllegalStateException("transient-sampled")
+
+      val stream = ZStream.suspend {
+        val n = attempts.incrementAndGet()
+        if n < 3 then ZStream(n) ++ ZStream.fail(boom)
+        else ZStream.fromIterable(1 to 200)
+      }
+
+      val fiber = runZio(
+        pipeStreamSampled(
+          stream,
+          target,
+          15.millis,
+          Schedule.recurs(4),
+          err => ZIO.succeed { val _ = errors.add(err) },
+        ).forkDaemon
+      )
+
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(fiber.poll).isDefined
+      }
+      runZio(fiber.join)
+      assert(attempts.get() == 3)
+      assert(errors.size() == 2)
+      assert(target.peek == 200)
+    }
+
+  test("pipeStreamSampled retry overload reports final error and completes when retries are exhausted"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val attempts         = AtomicInteger(0)
+      val errors           = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+      val boom             = IllegalStateException("persistent-sampled")
+
+      val stream = ZStream.suspend {
+        val _ = attempts.incrementAndGet()
+        ZStream.fail(boom)
+      }
+
+      val fiber = runZio(
+        pipeStreamSampled(
+          stream,
+          target,
+          15.millis,
+          Schedule.recurs(2),
+          err => ZIO.succeed { val _ = errors.add(err) },
+        ).forkDaemon
+      )
+
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(fiber.poll).isDefined
+      }
+      runZio(fiber.join)
+      assert(attempts.get() == 3)
+      assert(errors.size() == 3)
+      assert(target.peek == 0)
+    }
+
+  test("pipeStreamDebounced retry overload retries transient failures and delivers settled value"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val attempts         = AtomicInteger(0)
+      val errors           = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+      val boom             = IllegalStateException("transient-debounced")
+
+      val stream = ZStream.suspend {
+        val n = attempts.incrementAndGet()
+        if n == 1 then ZStream.fail(boom)
+        else ZStream(1, 2) ++ ZStream.fromZIO(ZIO.sleep(60.millis) *> ZIO.succeed(99))
+      }
+
+      val fiber = runZio(
+        pipeStreamDebounced(
+          stream,
+          target,
+          20.millis,
+          Schedule.recurs(2),
+          err => ZIO.succeed { val _ = errors.add(err) },
+        ).forkDaemon
+      )
+
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(fiber.poll).isDefined
+      }
+      runZio(fiber.join)
+      assert(attempts.get() == 2)
+      assert(errors.size() == 1)
+      assert(target.peek == 99)
+    }
+
+  test("pipeStreamDebounced retry overload completes cleanly when retries are exhausted"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val attempts         = AtomicInteger(0)
+      val errors           = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+      val boom             = IllegalStateException("persistent-debounced")
+
+      val stream = ZStream.suspend {
+        val _ = attempts.incrementAndGet()
+        ZStream.fail(boom)
+      }
+
+      val fiber = runZio(
+        pipeStreamDebounced(
+          stream,
+          target,
+          15.millis,
+          Schedule.recurs(1),
+          err => ZIO.succeed { val _ = errors.add(err) },
+        ).forkDaemon
+      )
+
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(fiber.poll).isDefined
+      }
+      runZio(fiber.join)
+      assert(attempts.get() == 2)
+      assert(errors.size() == 2)
+      assert(target.peek == 0)
+    }
+
+  test("useZStreamStatus tracks Running -> Completed / Failed with latest value and interrupts stale fibers"):
     val started      = AtomicInteger(0)
     val finalizedIds = java.util.concurrent.ConcurrentLinkedQueue[Int]()
     val gate1        = runZio(Promise.make[Nothing, Unit])
+    val gate2        = runZio(Promise.make[Nothing, Unit])
+    val gate3        = runZio(Promise.make[Nothing, Unit])
 
     final class StatusApp extends SimpleZioTuiApp:
       val mode    = Signal(1)
@@ -184,34 +342,51 @@ final class ZioAdaptersSpec extends AnyFunSuite:
                   ZStream.fromZIO(gate1.await *> ZIO.succeed("late"))
                 }
               case 2 =>
-                ZStream("first", "second")
+                ZStream("first") ++ ZStream.fromZIO(gate2.await *> ZIO.succeed("second"))
               case 3 =>
-                ZStream.fail(IllegalStateException("status-boom"))
+                ZStream("before-boom") ++ ZStream.fromZIO(gate3.await *> ZIO.fail(IllegalStateException("status-boom")))
+              case 4 =>
+                ZStream.empty
               case _ =>
                 ZStream.acquireReleaseWith(ZIO.unit)(_ => ZIO.succeed { val _ = finalizedIds.add(current) }).flatMap {
                   _ => ZStream.never
                 }
           } match
-            case Loadable.Loading       => text("status:loading")
-            case Loadable.Ready(value)  => text(s"status:ready:$value")
-            case Loadable.Failed(error) => text(s"status:failed:${error.getMessage}")
+            case StreamStatus.Idle                   => text("status:idle")
+            case StreamStatus.Running(None)          => text("status:running:none")
+            case StreamStatus.Running(Some(value))   => text(s"status:running:$value")
+            case StreamStatus.Completed(None)        => text("status:completed:none")
+            case StreamStatus.Completed(Some(value)) => text(s"status:completed:$value")
+            case StreamStatus.Failed(err, None)      => text(s"status:failed:${err.getMessage}:none")
+            case StreamStatus.Failed(err, Some(v))   => text(s"status:failed:${err.getMessage}:$v")
 
     val app = new StatusApp
-    Pilot.using(Size(40, 4))(backend => app.runWith(backend)) { pilot =>
+    Pilot.using(Size(60, 4))(backend => app.runWith(backend)) { pilot =>
       pilot.waitForIdle()
-      assert(pilot.screenText.contains("status:loading"))
+      assert(pilot.screenText.contains("status:running:none"))
       waitUntil(started.get() == 1)
 
+      // deps change interrupts mode 1, resets to Running(None), emits Running("first"), then Completed("second")
       pilot.readOnRenderThread(app.mode.set(2))
       waitUntil(finalizedIds.contains(1))
-      waitUntil(pilot.screenText.contains("status:ready:second"))
+      waitUntil(pilot.screenText.contains("status:running:first"))
+      val _ = runZio(gate2.succeed(()))
+      waitUntil(pilot.screenText.contains("status:completed:second"))
 
+      // failure preserves last emitted value
       pilot.readOnRenderThread(app.mode.set(3))
-      waitUntil(pilot.screenText.contains("status:failed:status-boom"))
+      waitUntil(pilot.screenText.contains("status:running:before-boom"))
+      val _ = runZio(gate3.succeed(()))
+      waitUntil(pilot.screenText.contains("status:failed:status-boom:before-boom"))
 
+      // empty stream completes with None
       pilot.readOnRenderThread(app.mode.set(4))
-      waitUntil(started.get() == 4)
+      waitUntil(pilot.screenText.contains("status:completed:none"))
+
+      // unmount interrupts active fiber cleanly
+      pilot.readOnRenderThread(app.mode.set(5))
+      waitUntil(started.get() == 5)
       pilot.readOnRenderThread(app.mounted.set(false))
-      waitUntil(finalizedIds.contains(4))
+      waitUntil(finalizedIds.contains(5))
       waitUntil(pilot.screenText.contains("unmounted"))
     }

@@ -130,9 +130,13 @@ class ZioMonitorApp(override val layer: ZLayer[Any, Throwable, MonitorService] =
       ZStream.iterate(0L)(_ + 1L).schedule(Schedule.spaced(50.millis))
     }
     val label  = state match
-      case Loadable.Loading     => "Connecting"
-      case Loadable.Ready(text) => text
-      case Loadable.Failed(err) => s"Error: ${Option(err.getMessage).getOrElse("unknown")}"
+      case StreamStatus.Idle                   => "Idle"
+      case StreamStatus.Running(None)          => "Connecting"
+      case StreamStatus.Running(Some(text))    => text
+      case StreamStatus.Completed(Some(text))  => text
+      case StreamStatus.Completed(None)        => "Completed"
+      case StreamStatus.Failed(err, Some(txt)) => s"$txt (err: ${Option(err.getMessage).getOrElse("unknown")})"
+      case StreamStatus.Failed(err, None)      => s"Error: ${Option(err.getMessage).getOrElse("unknown")}"
 
     scaffold(
       topBar = Some(topBar("zio-monitor", right = s"$label  |  rate=${rateHz.get}Hz  |  beat=$beat")),

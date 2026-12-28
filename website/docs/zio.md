@@ -97,10 +97,14 @@ Import `io.worxbend.tui.zio.*` for render-thread-safe adapters:
 - `pipeStreamToSignal(stream, target)` and `pipeStreamToSignal(stream, target, onError)` —
   the 3-arg overload routes typed stream failures to `onError` on the render thread.
 - `pipeStreamDebounced(stream, target, window)` — debounces emissions before writing to
-  `target` on the render thread.
+  `target` on the render thread. A 5-arg overload accepts `(retry, onError)`
+  (`retry: Schedule[Any, Throwable, Any]`, `onError: Throwable => UIO[Unit]`) to report every
+  non-interruption failure, retry according to `retry`, and complete cleanly once retries are
+  exhausted.
 - `pipeStreamSampled(stream, target, interval)` — conflates high-frequency streams into a
   single latest-value slot, delivering at most one render-thread write per `interval` and
-  flushing the final element on completion.
+  flushing the final element on completion. A matching 5-arg overload accepts
+  `(retry, onError)` to report and retry non-interruption failures.
 - `syncSubscriptionRef(ref, target)` — pushes the current value immediately and forks a
   scoped fiber forwarding `ref.changes` until the enclosing `Scope` closes.
 - `syncSubscriptionRefSampled(ref, target, interval)` — pushes the initial value immediately
@@ -120,8 +124,12 @@ ordering rules:
   returns its current tracked value.
 - `useZStreamSampled(initial, interval, deps*)(stream)` — like `useZStream`, backed by
   `pipeStreamSampled` to avoid render-thread queue saturation under high-frequency streams.
-- `useZStreamStatus(deps*)(stream)` — subscribes to `stream` and reports its latest state
-  as `Loadable[A]`, sharing the generation-guarded cell and `deps` handling of `useZioTask`.
+- `useZStreamStatus(deps*)(stream)` — subscribes to `stream` and reports its lifecycle state
+  as `StreamStatus[A]` (`Idle`, `Running(latest)`, `Failed(error, latest)`,
+  `Completed(latest)`), with `latestOption`, `isRunning`, and `errorOption` helpers. Returns
+  `Idle` when the bridge is inactive/stopping, starts in `Running(None)`, preserves the most
+  recent emitted value on completion and failure, and interrupts stale fibers on `deps` change
+  or unmount.
 
 ## Prompt workflows (`ZioPrompt`)
 

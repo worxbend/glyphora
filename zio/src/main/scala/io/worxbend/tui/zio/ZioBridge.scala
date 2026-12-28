@@ -40,6 +40,9 @@ final class ZioBridge[+R](
   /** Triggers a redraw on the owning app/runner. Safe to call from the render thread. */
   private[zio] def requestRedraw(): Unit = redrawCallback()
 
+  /** `true` while this bridge has not begun stopping or closing. */
+  private[zio] def isActive: Boolean = !stopping.get() && !closed.get()
+
   /** Number of currently tracked active fibers (for regression testing). */
   private[zio] def activeFiberCount: Int = activeFibers.size()
 

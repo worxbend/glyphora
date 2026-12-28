@@ -1,11 +1,11 @@
 package io.worxbend.tui.zio
 
 import io.worxbend.tui.dsl.{Loadable, useEffect, useSignal, useState}
-import io.worxbend.tui.runtime.{Cancelable, ReactiveScope}
+import io.worxbend.tui.runtime.ReactiveScope
 import zio.{Duration, Exit, Scope, UIO, ZIO}
 import zio.stream.ZStream
 
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 
 /** View-scoped ZIO hooks built on glyphora's `useEffect`, `useState`, and `useSignal`.
   *
@@ -80,40 +80,77 @@ object ZioHooks:
     useEffect((interval +: deps)*)(bridge.forkScoped(ZioSignals.pipeStreamSampled[R, A](stream, signal, interval)))
     signal.get
 
-  /** Subscribes to `stream` on a scoped ZIO fiber and reports its latest state as a [[Loadable]].
+  /** Subscribes to `stream` on a scoped ZIO fiber and reports its lifecycle state as a [[StreamStatus]].
     *
-    * Starts at [[Loadable.Loading]], transitions to [[Loadable.Ready]] on each emitted element, and transitions to
-    * [[Loadable.Failed]] if the stream fails with a non-interrupt cause. Changing `deps` resets the value to
-    * [[Loadable.Loading]] immediately on that frame and interrupts the superseded fiber; unmounting interrupts the
-    * active fiber and discards any late emission.
+    * Returns [[StreamStatus.Idle]] when the bridge is inactive/stopping, otherwise starts at
+    * [[StreamStatus.Running]](`None`), updates to [[StreamStatus.Running]](`Some(value)`) on each emission, transitions
+    * to [[StreamStatus.Completed]](`latest`) when the stream finishes, and transitions to
+    * [[StreamStatus.Failed]](`error`, `latest`) on a non-interruption failure — preserving the most recent emitted
+    * value across completion and failure. Changing `deps` resets immediately to [[StreamStatus.Running]](`None`) on
+    * that frame and interrupts the superseded fiber; unmounting interrupts the active fiber and discards any late
+    * emission.
     */
   def useZStreamStatus[R, A](deps: Any*)(stream: => ZStream[R, Throwable, A])(using
-      bridge: ZioBridge[R]
-  ): Loadable[A] =
-    val cell = useState(new ZioTaskCell[A])
-    resetIfChanged(cell, deps)
+      scope: ReactiveScope,
+      bridge: ZioBridge[R],
+  ): StreamStatus[A] =
+    val cell         = useState(new ZioStreamStatusCell[A])
+    val initial      = if bridge.isActive then StreamStatus.Running(None) else StreamStatus.Idle
+    val statusSignal = useSignal[StreamStatus[A]](initial)
+    if !cell.initialized || !sameDeps(cell.deps, deps) then
+      cell.initialized = true
+      cell.deps = deps
+      cell.generation += 1L
+      cell.pendingReset = true
+    val tracked      = statusSignal.get
+    val displayed    =
+      if !bridge.isActive then StreamStatus.Idle
+      else if cell.pendingReset then StreamStatus.Running(None)
+      else tracked
     useEffect(deps*) {
-      val gen    = cell.generation
-      val active = AtomicBoolean(true)
+      val gen          = cell.generation
+      val active       = AtomicBoolean(true)
+      val latestRef    = AtomicReference[Option[A]](None)
+      cell.pendingReset = false
+      val launchStatus = if bridge.isActive then StreamStatus.Running(None) else StreamStatus.Idle
+      statusSignal.set(launchStatus)
+
+      def commit(next: StreamStatus[A]): UIO[Unit] =
+        bridge.onRenderThread {
+          if active.get() && cell.generation == gen then
+            statusSignal.set(next)
+            bridge.requestRedraw()
+        }
+
       val handle = bridge.forkScoped {
         stream
-          .runForeach(value => commitIfCurrent(bridge, cell, active, gen, Loadable.Ready(value)))
-          .catchAllCause { cause =>
-            if cause.isInterruptedOnly then ZIO.unit
-            else commitIfCurrent(bridge, cell, active, gen, Loadable.Failed(cause.squash))
+          .runForeach { value =>
+            ZIO.succeed(latestRef.set(Some(value))) *> commit(StreamStatus.Running(Some(value)))
           }
+          .foldCauseZIO(
+            cause =>
+              if cause.isInterruptedOnly then ZIO.unit
+              else commit(StreamStatus.Failed(cause.squash, latestRef.get())),
+            _ => commit(StreamStatus.Completed(latestRef.get())),
+          )
       }
       () =>
         active.set(false)
         handle.cancel()
     }
-    cell.value
+    displayed
 
   private final class ZioTaskCell[A]:
     var initialized: Boolean = false
     var deps: Seq[Any]       = Seq.empty
     var value: Loadable[A]   = Loadable.Loading
     var generation: Long     = 0L
+
+  private final class ZioStreamStatusCell[A]:
+    var initialized: Boolean  = false
+    var deps: Seq[Any]        = Seq.empty
+    var generation: Long      = 0L
+    var pendingReset: Boolean = false
 
   private def resetIfChanged[A](cell: ZioTaskCell[A], deps: Seq[Any]): Unit =
     if !cell.initialized || !sameDeps(cell.deps, deps) then

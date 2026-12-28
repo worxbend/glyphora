@@ -1,7 +1,7 @@
 package io.worxbend.tui.zio
 
 import io.worxbend.tui.runtime.Signal
-import zio.{Duration, Scope, UIO, URIO, ZIO}
+import zio.{Duration, Schedule, Scope, UIO, URIO, ZIO}
 import zio.stream.{SubscriptionRef, ZStream}
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
@@ -51,6 +51,19 @@ object ZioSignals:
     require(!window.isZero && !window.isNegative, s"debounce window must be positive, got $window")
     stream.debounce(window).runForeach(value => target.setZio(value))
 
+  /** Drains `stream` after debouncing emissions by `window`, writing each settled value into `target` on the render
+    * thread. Every non-interruption failure is passed to `onError` and retried according to `retry`; once retries are
+    * exhausted the effect completes without failing.
+    */
+  def pipeStreamDebounced[R, A](
+      stream: ZStream[R, Throwable, A],
+      target: Signal[A],
+      window: Duration,
+      retry: Schedule[Any, Throwable, Any],
+      onError: Throwable => UIO[Unit],
+  )(using bridge: ZioBridge[R]): URIO[R, Unit] =
+    runWithRetry(pipeStreamDebounced(stream, target, window), retry, onError)
+
   /** Drains `stream` with conflated latest-value sampling, writing at most one value per `interval` onto `target` on
     * the render thread and flushing the final element when `stream` completes.
     *
@@ -63,6 +76,27 @@ object ZioSignals:
       interval: Duration,
   )(using bridge: ZioBridge[R]): ZIO[R, Throwable, Unit] =
     pipeStreamSampledTyped(stream, target, interval)
+
+  /** Drains `stream` with conflated latest-value sampling over `interval`, writing at most one value per `interval`
+    * onto `target` on the render thread and flushing the final element when `stream` completes. Every non-interruption
+    * failure is passed to `onError` and retried according to `retry`; once retries are exhausted the effect completes
+    * without failing.
+    */
+  def pipeStreamSampled[R, A](
+      stream: ZStream[R, Throwable, A],
+      target: Signal[A],
+      interval: Duration,
+      retry: Schedule[Any, Throwable, Any],
+      onError: Throwable => UIO[Unit],
+  )(using bridge: ZioBridge[R]): URIO[R, Unit] =
+    runWithRetry(pipeStreamSampled(stream, target, interval), retry, onError)
+
+  private def runWithRetry[R](
+      effect: ZIO[R, Throwable, Unit],
+      retry: Schedule[Any, Throwable, Any],
+      onError: Throwable => UIO[Unit],
+  ): URIO[R, Unit] =
+    effect.tapError(onError).retry(retry).ignore
 
   /** Mirrors a [[SubscriptionRef]] into a [[Signal]]: pushes the initial value immediately on the render thread and
     * forks a scoped fiber that forwards every subsequent change until the enclosing `Scope` closes.
