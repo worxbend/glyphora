@@ -171,11 +171,58 @@ Core structural elements:
 - `positioned(dx, dy, width, height)(content)` — place content at an exact offset
   inside the area, clipped to it (see
   [Overlay at an exact offset](./layout-and-style#overlay-at-an-exact-offset));
-- `menu`, `tooltip`, and `dialog` — transient interaction surfaces. A `tooltip` sizes
-  itself to its text and has no anchor of its own, so it is `positioned` over a
-  `layers` base at the cell it should point at;
+- `menu`, `tooltip`, `popover`, `drawer`, and `dialog` — transient interaction surfaces.
+  A `tooltip` sizes itself to its text and has no anchor of its own, so it is
+  `positioned` over a `layers` base at the cell it should point at; for automatic
+  hover/focus hints, chain `.tooltip(text, delay = 400.millis)` onto any element.
 - `clear(style)` — blanks its area so a popup drawn after it starts from a clean
   background.
+
+### Floating overlays: `popover`, `.tooltip`, and `drawer`
+
+`popover` anchors floating content to a trigger element, floats it through `PortalQueue`
+(escaping enclosing `panel` and `scrollView` clipping), traps focus while open, and
+dismisses on outside click or `Esc`:
+
+```scala
+popover(open = showMenu.get, placement = PopoverPlacement.Auto, onDismiss = () => showMenu.set(false))(
+  button("Actions")(showMenu.update(!_))
+)(
+  panel("Actions")(
+    button("Rename")(rename()),
+    button("Delete")(remove()),
+  )
+)
+```
+
+`PopoverPlacement` selects `Below`, `Above`, or `Auto` (flip above when there is less
+room below than the content needs and more above).
+
+To show a delayed hover or focus hint on any element without background threads or
+global timers, use the `.tooltip` decorator:
+
+```scala
+button("Save")(save()).tooltip("Persist changes to disk", delay = 400.millis)
+```
+
+The decorator tracks dwell time per host using the runner's clock (stepping
+deterministically under `ManualClock` and waking via `AmbientTicker`), then floats
+`Tooltip` through `PortalQueue` with viewport-safe vertical flipping.
+
+`drawer` docks a slide-in overlay panel to one edge of its container over a translucent
+tinted scrim (built on `.tint`), suppresses focus/input on `body` while open, traps
+focus inside the panel, and dismisses on `Esc` or a click on the scrim:
+
+```scala
+drawer(
+  side = DrawerSide.Right,
+  open = showInspector.get,
+  size = Constraint.Length(32),
+  onDismiss = () => showInspector.set(false),
+)(inspectorPanel)(mainWorkspace)
+```
+
+`DrawerSide` has four cases: `Left`, `Right`, `Top`, and `Bottom`.
 
 ### Blanking the area under a popup
 

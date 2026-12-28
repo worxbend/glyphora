@@ -5,6 +5,7 @@ type PromptComposerState = io.worxbend.tui.widgets.PromptComposerState
 val PromptComposerState: io.worxbend.tui.widgets.PromptComposerState.type = io.worxbend.tui.widgets.PromptComposerState
 
 import io.worxbend.tui.core.{Color, Constraint, Flex, KeyEvent, MouseEvent, Span, Style}
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 // One import to rule them all: `import io.worxbend.tui.dsl.*` brings in TuiApp, Element, every factory,
 // the styling/layout extensions, and the core vocabulary the examples need.
@@ -36,6 +37,7 @@ export Element.{
   diffView,
   directoryTree,
   dock,
+  drawer,
   dropdown,
   dualSparkline,
   each,
@@ -80,6 +82,7 @@ export Element.{
   pieChart,
   pixelImage,
   placeholder,
+  popover,
   portal,
   positioned,
   progressBar,
@@ -644,6 +647,12 @@ extension [E <: Element](element: E)
     */
   def zIndex(z: Int): element.Self =
     element.withProps(element.props.copy(zIndex = z))
+
+  /** Attaches a hover/focus tooltip to this element: once the pointer rests on it or focus stays inside it for `delay`,
+    * `widgets.Tooltip` floats via `PortalQueue` with viewport-safe placement (`Popups.placeVertically`).
+    */
+  def tooltip(text: String, delay: FiniteDuration = 400.millis): TooltipElement =
+    TooltipElement.around(element, text, delay)
 
   /** A handler returning `true` consumes the event; `false` lets it continue to the next candidate.
     *

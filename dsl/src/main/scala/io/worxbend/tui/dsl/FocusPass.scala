@@ -63,9 +63,12 @@ private[dsl] object FocusPass:
       fullBounds: Boolean = true,
       onTargetPath: (InputTarget, List[Int]) => Unit = (_, _) => (),
       onTargetNode: (InputTarget, Element) => Unit = (_, _) => (),
+      tooltips: Option[TooltipDwellTracker] = None,
+      tooltipClock: () => Long = () => System.nanoTime(),
   ): Element =
     val sinks = FocusPassSinks(onBoundsDemand, onMotionDemand, onCueDemand, onFocusPath, onTargetPath, onTargetNode)
-    FocusWalk(tracker, focusStyle, disabledStyle, theme, bounds, gestures, fullBounds, sinks).run(root)
+    FocusWalk(tracker, focusStyle, disabledStyle, theme, bounds, gestures, fullBounds, sinks, tooltips, tooltipClock)
+      .run(root)
 
   /** The theme's component styles for `element`'s role: its `.variant(...)`, else the role its node type declares. */
   private def componentOf(element: Element, theme: Theme): StateStyles =
@@ -93,6 +96,8 @@ private[dsl] object FocusPass:
       gestures: Option[PointerGestures],
       fullBounds: Boolean,
       sinks: FocusPassSinks,
+      tooltips: Option[TooltipDwellTracker],
+      tooltipClock: () => Long,
   ):
     private var counter        = 0
     private var pointerCounter = 0
@@ -151,8 +156,33 @@ private[dsl] object FocusPass:
           case _                 => ()
       val children     = transformChildren(element, current, inert, disabled, cascade, unselectable, aware)
       activeToolbar = outerToolbar
-      recordWrapped(element, current, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
+      val withTooltip  = updateTooltip(current, children, inert, disabled, path)
+      recordWrapped(element, withTooltip, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
         .withChildren(children)
+
+    private def updateTooltip(
+        current: Element,
+        children: Seq[Element],
+        inert: Boolean,
+        disabled: Boolean,
+        path: List[Int],
+    ): Element =
+      def evaluate(tip: TooltipElement, hostNode: Element): TooltipElement =
+        val active = !inert && !disabled &&
+          (hostNode.props.focused || hostNode.props.hovered || children.exists(tooltipActive))
+        val tipId  = tip.props.focusKey.orElse(tip.inner.props.focusKey).getOrElse(path.mkString("."))
+        val show   = tooltips.fold(false)(_.evaluate(tipId, active, tip.text, tip.delay, tooltipClock()))
+        tip.copy(show = show)
+      current match
+        case tip: TooltipElement => evaluate(tip, tip)
+        case ptr: PointerElement =>
+          ptr.inner match
+            case tip: TooltipElement => ptr.copy(inner = evaluate(tip, ptr))
+            case _                   => ptr
+        case other               => other
+
+    private def tooltipActive(node: Element): Boolean =
+      node.props.focused || node.props.hovered || node.children.exists(tooltipActive)
 
     /** A node a themed factory built against the ambient default theme takes this frame's theme instead; a `withStyle`
       * scope is marked applied, because the cascade it asks for happens right here, on the way down.
@@ -174,8 +204,11 @@ private[dsl] object FocusPass:
           case _                     => ()
       // a hover cue, a pressed cue or a pointer shape asked for by name needs all-motion tracking; a theme component
       // with a hovered or pressed style asks for the same as an explicit `.hoverStyle`/`.pressedStyle` does
-      val hoverCue = element.props.hoverStyle.isDefined || states.hovered != Style.Default
-      val pressCue = element.props.pressedStyle.isDefined || states.pressed != Style.Default
+      val isTooltip = element match
+        case _: TooltipElement => true
+        case _                 => false
+      val hoverCue  = element.props.hoverStyle.isDefined || states.hovered != Style.Default || isTooltip
+      val pressCue  = element.props.pressedStyle.isDefined || states.pressed != Style.Default
       // a pressed cue asks too: once the button comes back up the control returns to hovered or plain, and only
       // motion reports say which
       if hoverCue || pressCue || element.props.pointerShape.isDefined then sinks.onMotionDemand()

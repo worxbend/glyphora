@@ -1256,6 +1256,28 @@ private[dsl] trait ElementFactories:
     // the row claim is what makes a container hand the tooltip exactly its own height rather than a share of the area
     WidgetElement(tip, rows = tip.heightAt(0))
 
+  /** An anchored floating overlay attached to `trigger`. While `open`, floats `content` via [[PortalQueue]] (escaping
+    * enclosing `panel` and `scrollView` clipping), places it via [[Popups.placeVertically]] according to `placement`,
+    * traps focus inside `content`, and dismisses on outside click or unmodified `Esc`.
+    */
+  def popover(
+      open: Boolean,
+      placement: PopoverPlacement = PopoverPlacement.Auto,
+      onDismiss: () => Unit = () => (),
+  )(trigger: Element)(content: Element): Element =
+    PopoverElement(open, placement, onDismiss, trigger, content)
+
+  /** A slide-in drawer docked to `side` over a translucent tinted scrim. While `open`, `body` is suppressed from focus
+    * and input, `Tab`/`Shift+Tab` stay inside `panelContent`, and `Esc` or clicking the scrim calls `onDismiss`.
+    */
+  def drawer(
+      side: DrawerSide,
+      open: Boolean,
+      size: Constraint = Constraint.Length(32),
+      onDismiss: () => Unit = () => (),
+  )(panelContent: Element)(body: Element): Element =
+    DrawerElement(side, open, size, onDismiss, panelContent, body)
+
   /** Places `content` at an absolute `(dx, dy)` offset inside its area, sized `width` x `height`. */
   def positioned(dx: Int, dy: Int, width: Int, height: Int)(content: Element): PositionedElement =
     PositionedElement(dx, dy, width, height, content)

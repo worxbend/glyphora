@@ -693,6 +693,47 @@ confirmDialog("Deploy", "Deploy to production?", Seq("Deploy", "Dry run", "Cance
 *selected* button rather than the one under the pointer: the widget centres its labels
 and publishes no per-button geometry, so there is nothing to hit-test against.
 
+### Typed modals (`Modal[A]` and `pushModal`)
+
+When a dialog should return a typed value rather than wire callbacks through shared
+signals, build a `Modal[A]` and push it with `pushModal` (available on both `TuiApp` and
+`AppServices`):
+
+```scala
+val pickEnv = Modal[String](dismissal = Dismissal.EscapeOrClickOutside, label = "Environment") { outcome =>
+  centered(28, 7)(
+    panel("Pick environment")(
+      button("Staging")(outcome.resolve("staging")),
+      button("Production")(outcome.resolve("prod")),
+      button("Cancel")(outcome.cancel()),
+    )
+  )
+}
+
+pushModal(pickEnv) {
+  case Some(env) => deploy(env)
+  case None      => () // cancelled or dismissed
+}
+```
+
+`onResult` is guaranteed to fire **at most once**:
+
+- `outcome.resolve(value)` pops that modal cleanly (even if another screen was pushed
+  above it) and delivers `Some(value)`;
+- `outcome.cancel()` pops that modal and delivers `None`;
+- dismissing via `Dismissal.Escape`, `Dismissal.ClickOutside`, `popScreen()`, or
+  `onLeave` delivers `None` if not already settled.
+
+For a ready-made yes/no prompt, use `Modal.confirm(title, message, ...)`:
+
+```scala
+pushModal(Modal.confirm("Delete?", "Remove the selected item?")) {
+  case Some(true)  => deleteSelected()
+  case Some(false) => () // explicit Cancel button
+  case None        => () // Esc, click outside, or popped externally
+}
+```
+
 ## Translate the built-in labels
 
 The framework draws a few words of its own: the `OK` a bare `dialog(title, message)`

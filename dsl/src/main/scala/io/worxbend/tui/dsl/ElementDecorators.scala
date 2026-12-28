@@ -706,3 +706,104 @@ object StyleScopeElement:
       case _                        =>
         val own = node.withProps(node.props.copy(style = base.patch(node.props.style)))
         own.withChildren(own.children.map(restyled(base)))
+
+/** Tracks hover/focus dwell timestamps for `.tooltip(...)` decorators across frames without background threads or
+  * global timers. Owned by one [[ElementHost]] and touched only on its render thread.
+  */
+private[dsl] final class TooltipDwellTracker:
+  private final case class Entry(activeSinceNanos: Long, text: String, delayNanos: Long)
+
+  private val entries = scala.collection.mutable.HashMap.empty[String, Entry]
+  private val seen    = scala.collection.mutable.HashSet.empty[String]
+  private var waiting = false
+
+  def beginFrame(): Unit =
+    seen.clear()
+    waiting = false
+
+  /** Whether any hovered or focused tooltip on the last frame is still waiting for its dwell delay to elapse. */
+  def isWaiting: Boolean = waiting
+
+  /** Whether any waiting tooltip's delay has elapsed as of `nowNanos`. */
+  def hasDue(nowNanos: Long): Boolean =
+    waiting && entries.valuesIterator.exists(entry => nowNanos - entry.activeSinceNanos >= entry.delayNanos)
+
+  /** Records whether tooltip `id` is currently hovered or focused; returns `true` once its dwell delay has elapsed. */
+  def evaluate(id: String, active: Boolean, text: String, delay: FiniteDuration, nowNanos: Long): Boolean =
+    if !active then
+      val _ = entries.remove(id)
+      false
+    else
+      val _       = seen.add(id)
+      val delayNs = math.max(0L, delay.toNanos)
+      val entry   = entries.get(id) match
+        case Some(existing) if existing.text == text && existing.delayNanos == delayNs => existing
+        case _                                                                         =>
+          val created = Entry(nowNanos, text, delayNs)
+          entries.put(id, created)
+          created
+      val elapsed = nowNanos - entry.activeSinceNanos
+      if elapsed >= delayNs then true
+      else
+        waiting = true
+        false
+
+  def endFrame(): Unit =
+    if entries.nonEmpty then entries.filterInPlace((id, _) => seen.contains(id))
+
+  def clear(): Unit =
+    entries.clear()
+    seen.clear()
+    waiting = false
+
+/** A hover/focus tooltip decorator built by `.tooltip(text, delay)`. Shows `widgets.Tooltip` via [[PortalQueue]] with
+  * viewport-safe placement ([[Popups.placeVertically]]) once hover or focus rests on the wrapped element for `delay`.
+  */
+final case class TooltipElement(
+    inner: Element,
+    text: String,
+    delay: FiniteDuration,
+    override val props: ElementProps = ElementProps(),
+    private[dsl] val show: Boolean = false,
+) extends BoxDecoratingElement:
+  type Self = TooltipElement
+  override def debugName: String                                                 = inner.debugName
+  override def accessibleName: String                                            = inner.accessibleName
+  private val needsPointerTarget: Boolean                                        = !TooltipElement.hasInputTarget(inner)
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler]     =
+    if needsPointerTarget then Some((_, _) => false) else None
+  def widget: Widget                                                             =
+    (area, buffer) =>
+      inner.widget.render(area, buffer)
+      if show && !props.inert && !area.isEmpty && !FrameCoordinates.visible(area).isEmpty then
+        val theme  = props.focusState.theme
+        val tip    = w.Tooltip(text, style = theme.primary, borderStyle = theme.border)
+        val width  = tip.widthAt(0).getOrElse(0)
+        val height = tip.heightAt(0).getOrElse(0)
+        val frame  = Popups.frame(area, height + 1)
+        val screen = FrameCoordinates.translate(area)
+        val boxW   = math.min(width, frame.width)
+        val x      = math.max(frame.x, math.min(screen.x, frame.right - boxW))
+        val target = Popups.placeAroundAnchor(screen, frame, x, boxW, height)
+        if !target.isEmpty then
+          val floating = WidgetElement(tip).zIndex(TooltipElement.TooltipZIndex)
+          Popups.float(area, buffer, target, Seq.empty, floating)
+  private[dsl] def withProps(props: ElementProps): TooltipElement                = copy(props = props)
+  private[dsl] override def withChildren(children: Seq[Element]): TooltipElement =
+    children.headOption.fold(this)(child => copy(inner = child))
+
+private[dsl] object TooltipElement:
+  private val TooltipZIndex: Int = 1000
+
+  def around(element: Element, text: String, delay: FiniteDuration): TooltipElement =
+    val (inner, lifted) = liftLayoutProps(element)
+    TooltipElement(inner, text, delay, lifted)
+
+  def hasInputTarget(element: Element): Boolean =
+    element.props.focusable ||
+      element.props.onMouse.isDefined ||
+      element.props.onMouseContext.isDefined ||
+      element.builtinMouseHandler.isDefined ||
+      element.previewMouseHandler.isDefined ||
+      element.pointerShape.isDefined ||
+      element.children.exists(hasInputTarget)

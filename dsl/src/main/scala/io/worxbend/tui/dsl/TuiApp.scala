@@ -357,6 +357,14 @@ trait TuiApp:
     */
   protected final def pushScreen(screen: Screen): Unit = screenStack.push(screen)
 
+  /** Pushes a typed [[Modal]] and guarantees `onResult` runs **at most once**: with `Some(value)` when the modal
+    * resolves, or `None` when it cancels, is dismissed via [[Dismissal.Escape]] or [[Dismissal.ClickOutside]], is
+    * popped externally, or leaves on teardown.
+    */
+  protected final def pushModal[A](modal: Modal[A])(onResult: Option[A] => Unit): Unit =
+    val bound = modal.bind(screenStack, onResult)
+    screenStack.pushWithId(bound.screen)(bound.bindId)
+
   /** Pops the top screen and, if active, runs its `Screen.onLeave`. No-op on an empty stack. */
   protected final def popScreen(): Unit = screenStack.pop()
 
@@ -454,6 +462,8 @@ trait TuiApp:
       TuiApp.this.notify(message, level, duration)
     def dismissToasts(): Unit                                                       = TuiApp.this.dismissToasts()
     def pushScreen(screen: Screen): Unit                                            = TuiApp.this.pushScreen(screen)
+    override def pushModal[A](modal: Modal[A])(onResult: Option[A] => Unit): Unit   =
+      TuiApp.this.pushModal(modal)(onResult)
     def popScreen(): Unit                                                           = TuiApp.this.popScreen()
     override def screenLabels(using scope: ReactiveScope): Seq[String]              = screenStack.labels
     override def replaceScreen(screen: Screen): Unit                                = TuiApp.this.replaceScreen(screen)
@@ -991,7 +1001,9 @@ trait TuiApp:
     onTick()
     val splashJustFinished  = run.splash.advance()
     val effectsJustFinished = effects.prune()
-    run.invalidated || !effects.isEmpty || run.splash.isActive || splashJustFinished || effectsJustFinished
+    val tooltipDue          = run.host.tooltips.hasDue(run.host.clock())
+    run.invalidated || !effects.isEmpty || run.splash.isActive || splashJustFinished || effectsJustFinished ||
+    tooltipDue
 
   private def handleKey(key: KeyEvent, run: RunState, handle: RunnerHandle): Boolean =
     if run.splash.isActive then

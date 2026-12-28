@@ -83,6 +83,26 @@ private[dsl] final class ScreenStack:
     stack.update(entry :: _)
     enter(entry)
 
+  /** Pushes `screen`, invokes `onId` with the allocated entry id before updating the stack or calling `onEnter`, and
+    * enters it during a run. Used by `Modal` so resolving synchronously inside `onEnter` already knows its own entry
+    * id.
+    */
+  def pushWithId(screen: Screen)(onId: Long => Unit): Unit =
+    val entry = newEntry(screen)
+    onId(entry.id)
+    stack.update(entry :: _)
+    enter(entry)
+
+  /** Removes the entry with `id` wherever it sits on the stack and leaves it if active. No-op when not present. */
+  def removeEntry(id: Long): Unit =
+    var removed: Option[Entry] = None
+    stack.update { current =>
+      val (matching, rest) = current.partition(_.id == id)
+      removed = matching.headOption
+      rest
+    }
+    removed.foreach(leave)
+
   /** Pops the top screen and leaves it if active. No-op on an empty stack. */
   def pop(): Unit = swap(_.drop(1)).foreach(leave)
 

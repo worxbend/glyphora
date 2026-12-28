@@ -59,8 +59,9 @@ private[dsl] final class AmbientTicker(
       // ...and so does a signal in flight under `animateTo`, which is sampled on the same tick
       // a pending key-sequence prefix times out on the tick, so it borrows ticks for as long as it waits
       var wanted  = AnimationClock.frameDemand
-      if !effects.isEmpty || toasts.isLive || SignalMotion.isActive || pendingKeys.isPending then
-        wanted = shorter(wanted, AnimationClock.DefaultInterval)
+      if !effects.isEmpty || toasts.isLive || SignalMotion.isActive || pendingKeys.isPending ||
+        run.host.tooltips.isWaiting
+      then wanted = shorter(wanted, AnimationClock.DefaultInterval)
       // the intro is not in the tree either, and it is the one thing here that an app with no `tickRate` of its own
       // cannot animate without ticks; the demand goes away with the frame that ends it
       if run.splash.isActive then wanted = shorter(wanted, SplashPlayer.TickRate)
@@ -103,5 +104,6 @@ private[dsl] final class AmbientTicker(
     val effectsJustFinished = effects.prune()
     val splashActive        = run.splash.isActive
     val splashJustFinished  = run.splash.advance()
+    val tooltipDue          = run.host.tooltips.hasDue(run.host.clock())
     val _                   = pendingKeys.expire(sequenceTimeout())
-    if effectsActive || effectsJustFinished || splashActive || splashJustFinished then redraw()
+    if effectsActive || effectsJustFinished || splashActive || splashJustFinished || tooltipDue then redraw()

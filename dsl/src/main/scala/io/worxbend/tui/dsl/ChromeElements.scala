@@ -2,8 +2,11 @@ package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{
   CharWidth,
+  Color,
+  Constraint,
   KeyCode,
   KeyEvent,
+  Layout,
   MouseButton,
   MouseEvent,
   MouseEventKind,
@@ -713,3 +716,204 @@ private[dsl] object WindowStackElement:
     val x      = math.max(area.x, math.min(area.x + rect.x, area.right - width))
     val y      = math.max(area.y, math.min(area.y + rect.y, area.bottom - height))
     Rect(x, y, width, height)
+
+// ---- Slice 2.1 overlay primitives: popover, drawer ----
+
+/** Where a [[popover]] places its floating content relative to its trigger. */
+enum PopoverPlacement:
+  /** Always open beneath the trigger, clipping to the bottom of the frame. */
+  case Below
+
+  /** Always open above the trigger, clipping to the top of the frame. */
+  case Above
+
+  /** Open beneath the trigger when there is room (or at least as much room as above); otherwise flip above. */
+  case Auto
+
+/** Which edge of the container a [[drawer]] docks against. */
+enum DrawerSide:
+  case Left, Right, Top, Bottom
+
+/** Marks the first enabled focusable descendant with `autofocus` unless some descendant already requested it. */
+private[dsl] def ensureInitialFocus(element: Element): Element =
+  if hasAutofocus(element) then element else autofocusFirst(element)._1
+
+private def hasAutofocus(element: Element): Boolean =
+  element.props.autofocus || element.children.exists(hasAutofocus)
+
+private def autofocusFirst(element: Element): (Element, Boolean) =
+  if element.props.focusable && !element.props.disabled then
+    (element.withProps(element.props.copy(autofocus = true)), true)
+  else if element.props.disabled then (element, false)
+  else
+    var done     = false
+    val children = element.children.map { child =>
+      if done then child
+      else
+        val (next, found) = autofocusFirst(child)
+        done = found
+        next
+    }
+    if done then (element.withChildren(children), true) else (element, false)
+
+/** Floating popup container used by [[PopoverElement]]: blanks its area before painting `content` and consumes presses
+  * that land on blank cells or borders inside the popup so they do not fall through to the dismiss scrim.
+  */
+private[dsl] final case class PopoverPopupElement(
+    content: Element,
+    props: ElementProps = ElementProps(trapFocus = true, onMouse = Some(e => e.kind == MouseEventKind.Down)),
+) extends Element:
+  type Self = PopoverPopupElement
+  override def debugName: String                                                      = "popoverPopup"
+  override def children: Seq[Element]                                                 = Seq(content)
+  def widget: Widget                                                                  =
+    (area, buffer) =>
+      if !area.isEmpty then
+        w.Clear().render(area, buffer)
+        content.widget.render(area, buffer)
+  private[dsl] def withProps(props: ElementProps): PopoverPopupElement                = copy(props = props)
+  private[dsl] override def withChildren(children: Seq[Element]): PopoverPopupElement =
+    children.headOption.fold(this)(child => copy(content = child))
+
+/** An anchored floating overlay attached to `trigger`: floats `content` through [[PortalQueue]] (escaping enclosing
+  * `panel` and `scrollView` clipping), places it via [[Popups.placeVertically]], traps focus inside `content` while
+  * open, and dismisses on outside click or unmodified `Esc`.
+  */
+final case class PopoverElement(
+    open: Boolean,
+    placement: PopoverPlacement,
+    onDismiss: () => Unit,
+    trigger: Element,
+    content: Element,
+    props: ElementProps = ElementProps(),
+    decorated: Seq[Element] = Seq.empty,
+) extends Element:
+  type Self = PopoverElement
+  override def debugName: String                                                 = "popover"
+  private[dsl] override def layoutOnly: Boolean                                  = true
+  override def children: Seq[Element]                                            =
+    if decorated.nonEmpty then decorated
+    else if open then Seq(trigger, MenuScrimElement(onDismiss), PopoverPopupElement(ensureInitialFocus(content)))
+    else Seq(trigger)
+  def widget: Widget                                                             =
+    (area, buffer) =>
+      children.headOption.foreach(_.widget.render(area, buffer))
+      (open, children.drop(1)) match
+        case (true, Seq(scrim, popup)) if !props.inert && !area.isEmpty && !FrameCoordinates.visible(area).isEmpty =>
+          val frame  = Popups.frame(area, area.height + 8)
+          val screen = FrameCoordinates.translate(area)
+          val rawW   = content.intrinsicWidth(frame.height).getOrElse(math.max(area.width, 20))
+          val width  = math.max(1, math.min(frame.width, rawW))
+          val rawH   = content.intrinsicHeight(width).getOrElse(math.min(8, frame.height))
+          val height = math.max(1, math.min(frame.height, rawH))
+          val x      = math.max(frame.x, math.min(screen.x, frame.right - width))
+          val target = Popups.placeAroundAnchor(screen, frame, x, width, height, placement)
+          if !target.isEmpty then Popups.float(area, buffer, target, Seq(scrim -> frame), popup)
+        case _                                                                                                     => ()
+  private[dsl] override def captureKeyHandler: Option[BuiltinKeyHandler]         =
+    if open then Some(keys { case KeyEvent(KeyCode.Escape, mods) if mods.isEmpty => onDismiss() })
+    else None
+  private[dsl] override def claim: SizeClaim                                     = trigger.claim
+  private[dsl] override def intrinsicHeight(width: Int): Option[Int]             =
+    constrainedHeight(trigger.intrinsicHeight(width))
+  private[dsl] override def intrinsicWidth(height: Int): Option[Int]             =
+    constrainedWidth(trigger.intrinsicWidth(height))
+  private[dsl] def withProps(props: ElementProps): PopoverElement                = copy(props = props)
+  private[dsl] override def withChildren(children: Seq[Element]): PopoverElement = copy(decorated = children)
+
+/** Modal scrim behind an open [[DrawerElement]]: absorbs pointer presses (calling `onDismiss`) and wheel events so
+  * neither reaches the dimmed background underneath.
+  */
+private[dsl] final case class DrawerScrimElement(
+    dismiss: () => Unit,
+    props: ElementProps = ElementProps(),
+) extends Element:
+  type Self = DrawerScrimElement
+  override def debugName: String                                             = "drawerScrim"
+  def widget: Widget                                                         = (_, _) => ()
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] = Some { (event, _) =>
+    event.kind match
+      case MouseEventKind.Down =>
+        dismiss()
+        true
+      case MouseEventKind.ScrollUp | MouseEventKind.ScrollDown | MouseEventKind.ScrollLeft |
+          MouseEventKind.ScrollRight =>
+        true
+      case _                   => false
+  }
+  private[dsl] def withProps(props: ElementProps): DrawerScrimElement        = copy(props = props)
+
+/** Docked panel inside an open [[DrawerElement]]: blanks its area before painting `content`, traps focus, and consumes
+  * unhandled presses so clicking blank panel space does not dismiss the drawer.
+  */
+private[dsl] final case class DrawerPanelElement(
+    content: Element,
+    props: ElementProps = ElementProps(trapFocus = true, onMouse = Some(e => e.kind == MouseEventKind.Down)),
+) extends Element:
+  type Self = DrawerPanelElement
+  override def debugName: String                                                     = "drawerPanel"
+  override def children: Seq[Element]                                                = Seq(content)
+  def widget: Widget                                                                 =
+    (area, buffer) =>
+      if !area.isEmpty then
+        w.Clear().render(area, buffer)
+        content.widget.render(area, buffer)
+  private[dsl] def withProps(props: ElementProps): DrawerPanelElement                = copy(props = props)
+  private[dsl] override def withChildren(children: Seq[Element]): DrawerPanelElement =
+    children.headOption.fold(this)(child => copy(content = child))
+
+/** A slide-in overlay panel docked to one edge of its container over a translucent tinted scrim. While `open`, `body`
+  * is suppressed from focus and input, `Tab`/`Shift+Tab` stay inside `panelContent`, and `Esc` or clicking the scrim
+  * calls `onDismiss`.
+  */
+final case class DrawerElement(
+    side: DrawerSide,
+    open: Boolean,
+    size: Constraint,
+    onDismiss: () => Unit,
+    panelContent: Element,
+    body: Element,
+    props: ElementProps = ElementProps(),
+    decorated: Seq[Element] = Seq.empty,
+) extends Element:
+  type Self = DrawerElement
+  override def debugName: String                                                = "drawer"
+  private[dsl] override def layoutOnly: Boolean                                 = true
+  override def children: Seq[Element]                                           =
+    if decorated.nonEmpty then decorated
+    else if open then
+      Seq(
+        FocusPass.suppressFocus(body),
+        DrawerScrimElement(onDismiss).opacity(0.0).tint(Color.Black, 0.45),
+        DrawerPanelElement(ensureInitialFocus(panelContent)),
+      )
+    else Seq(body)
+  private def panelRect(area: Rect): Rect                                       =
+    side match
+      case DrawerSide.Left   => Layout.horizontal(size, Constraint.Fill(1)).split(area).headOption.getOrElse(area)
+      case DrawerSide.Right  => Layout.horizontal(Constraint.Fill(1), size).split(area).lift(1).getOrElse(area)
+      case DrawerSide.Top    => Layout.vertical(size, Constraint.Fill(1)).split(area).headOption.getOrElse(area)
+      case DrawerSide.Bottom => Layout.vertical(Constraint.Fill(1), size).split(area).lift(1).getOrElse(area)
+  def widget: Widget                                                            =
+    (area, buffer) =>
+      if !open then children.headOption.foreach(_.widget.render(area, buffer))
+      else
+        children match
+          case Seq(below, scrim, panel) =>
+            below.widget.render(area, buffer)
+            if !area.isEmpty then
+              scrim.widget.render(area, buffer)
+              val target = panelRect(area)
+              if !target.isEmpty then panel.widget.render(target, buffer)
+          case other                    =>
+            other.foreach(_.widget.render(area, buffer))
+  private[dsl] override def captureKeyHandler: Option[BuiltinKeyHandler]        =
+    if open then Some(keys { case KeyEvent(KeyCode.Escape, mods) if mods.isEmpty => onDismiss() })
+    else None
+  private[dsl] override def claim: SizeClaim                                    = body.claim
+  private[dsl] override def intrinsicHeight(width: Int): Option[Int]            =
+    constrainedHeight(body.intrinsicHeight(width))
+  private[dsl] override def intrinsicWidth(height: Int): Option[Int]            =
+    constrainedWidth(body.intrinsicWidth(height))
+  private[dsl] def withProps(props: ElementProps): DrawerElement                = copy(props = props)
+  private[dsl] override def withChildren(children: Seq[Element]): DrawerElement = copy(decorated = children)

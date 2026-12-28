@@ -16,8 +16,10 @@ private[dsl] object Popups:
     val shiftX = screen.x - area.x
     val shiftY = screen.y - area.y
     if PortalQueue.isCollecting then
-      scrims.foreach((scrim, rect) => if !rect.isEmpty then PortalQueue.offer(rect.offset(-shiftX, -shiftY), scrim))
-      PortalQueue.offer(screenTarget.offset(-shiftX, -shiftY), popup)
+      scrims.foreach((scrim, rect) =>
+        if !rect.isEmpty then PortalQueue.offer(rect.offset(-shiftX, -shiftY), scrim, scrim.props.zIndex)
+      )
+      PortalQueue.offer(screenTarget.offset(-shiftX, -shiftY), popup, popup.props.zIndex)
     else popup.widget.render(screenTarget.offset(-shiftX, -shiftY), buffer)
 
   /** The frame a node floating a popup is drawn in: the host's boundary, or — outside a host — a generous stand-in. */
@@ -29,9 +31,41 @@ private[dsl] object Popups:
     * `frame` has less room below than the popup needs and more above — clipped to the room on the chosen side. All
     * screen coordinates; the result is empty when the chosen side has no room.
     */
-  def placeVertically(screen: Rect, frame: Rect, x: Int, widthCols: Int, rows: Int): Rect =
-    val below      = frame.bottom - (screen.y + 1)
-    val above      = screen.y - frame.y
-    val opensBelow = below >= rows || below >= above
+  def placeVertically(
+      screen: Rect,
+      frame: Rect,
+      x: Int,
+      widthCols: Int,
+      rows: Int,
+      placement: PopoverPlacement = PopoverPlacement.Auto,
+  ): Rect =
+    placeAround(screen.y, screen.y + 1, frame, x, widthCols, rows, placement)
+
+  /** Same as [[placeVertically]] for an anchor that may span multiple rows (`screen.y` until `screen.bottom`). */
+  def placeAroundAnchor(
+      screen: Rect,
+      frame: Rect,
+      x: Int,
+      widthCols: Int,
+      rows: Int,
+      placement: PopoverPlacement = PopoverPlacement.Auto,
+  ): Rect =
+    placeAround(screen.y, screen.bottom, frame, x, widthCols, rows, placement)
+
+  private def placeAround(
+      anchorTop: Int,
+      anchorBottom: Int,
+      frame: Rect,
+      x: Int,
+      widthCols: Int,
+      rows: Int,
+      placement: PopoverPlacement,
+  ): Rect =
+    val below      = math.max(0, frame.bottom - anchorBottom)
+    val above      = math.max(0, anchorTop - frame.y)
+    val opensBelow = placement match
+      case PopoverPlacement.Below => true
+      case PopoverPlacement.Above => false
+      case PopoverPlacement.Auto  => below >= rows || below >= above
     val height     = math.min(rows, if opensBelow then below else above)
-    Rect(x, if opensBelow then screen.y + 1 else screen.y - height, widthCols, math.max(0, height))
+    Rect(x, if opensBelow then anchorBottom else anchorTop - height, widthCols, math.max(0, height))

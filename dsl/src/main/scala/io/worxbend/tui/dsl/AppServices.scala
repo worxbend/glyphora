@@ -38,6 +38,13 @@ trait AppServices extends Notifications:
   /** Pushes a screen: a modal layers over the current view, a full screen replaces it. */
   def pushScreen(screen: Screen): Unit
 
+  /** Pushes a typed [[Modal]] and invokes `onResult` at most once when it resolves, cancels, or is dismissed. Default
+    * no-op so implementations written before this method existed keep compiling; a running `TuiApp`'s services delegate
+    * to `TuiApp.pushModal`.
+    */
+  def pushModal[A](modal: Modal[A])(onResult: Option[A] => Unit): Unit =
+    val _ = (modal, onResult)
+
   /** The names of the screens on the stack, outermost first, as a reactive read — the app's `screenLabels`, for a
     * helper written outside the app: `breadcrumb("Home" +: services.screenLabels, …)`. Unnamed screens contribute
     * nothing. Concrete, answering no screens, so an implementation written before it keeps compiling; a running

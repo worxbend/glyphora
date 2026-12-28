@@ -20,6 +20,11 @@ note in [Versioning & releases](website/docs/versioning.md).
 - Generalized signal interpolation and spring motion:
   - `core`: `Interpolable[A]` typeclass with built-in instances for `Double`, `Int` (saturating half-up rounding), `Color` (via `Color.mix` with exact endpoints), `Position`, and `Rect` (non-negative clamped extents).
   - `dsl`: generalized `signal.animateTo` to any `Interpolable[A]`, exported `Interpolable` from `io.worxbend.tui.dsl`, deprecated `AnimatedValue`, and added `signal.springTo(target, frequency = 12.0, damping = 0.75)` backed by a normalized, automatically sub-stepped `core.Spring` that settles cleanly onto `target` and disarms the ambient ticker.
+- Overlay primitives (`Modal[A]`, `popover`, hover/focus `.tooltip`, and `drawer`):
+  - `dsl`: added covariant `Modal[+A]`, `ModalOutcome[-A]`, and `Modal.confirm(...)`, wired `pushModal[A](modal)(onResult)` on `TuiApp` and `AppServices` (default no-op), backed by `ScreenStack.pushWithId`/`removeEntry` with `AtomicBoolean` at-most-once settlement across `resolve`, `cancel`, `Dismissal.Escape`, `Dismissal.ClickOutside`, and `onLeave`.
+  - `dsl`: added `PopoverPlacement` (`Below`, `Above`, `Auto`) and `popover(open, placement, onDismiss)(trigger)(content)` floating via `PortalQueue` with `Popups.placeVertically`, focus trapping, and Escape/click-outside dismissal.
+  - `dsl`: added `.tooltip(text, delay = 400.millis)` decorator backed by per-host `TooltipDwellTracker` (woken by `AmbientTicker`, stepped deterministically under `ManualClock`), floating `widgets.Tooltip` via `PortalQueue` with viewport-safe placement.
+  - `dsl`: added `DrawerSide` (`Left`, `Right`, `Top`, `Bottom`) and `drawer(side, open, size, onDismiss)(panelContent)(body)` layering a translucent tinted scrim (`.tint`) with a docked focus-trapped panel and Escape/scrim dismissal.
 
 ### Breaking
 

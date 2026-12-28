@@ -48,6 +48,9 @@ final class ElementHost:
     */
   private[dsl] val bounds: NodeBounds = NodeBounds()
 
+  /** Per-host hover/focus dwell state for `.tooltip(...)` decorators. Render-thread only. */
+  private[dsl] val tooltips: TooltipDwellTracker = TooltipDwellTracker()
+
   private[dsl] var tracker              = FocusTracker(bounds)
   private var session                   = ViewSession(key => boundsOf(key))
   private var lastTree: Option[Element] = None
@@ -175,6 +178,7 @@ final class ElementHost:
     bounds.publish()
     motionDemanded = false
     cuesDemanded = false
+    tooltips.clear()
     session = ViewSession(key => boundsOf(key))
     lastTree = None
     targetPaths.clear()
@@ -262,6 +266,7 @@ final class ElementHost:
     motionDemanded = false
     cuesDemanded = false
     gestures.beginFrame()
+    tooltips.beginFrame()
     // a tree with a consumer of bounds in it (a click-outside backdrop) turns recording on for the frames after this one
     val tree     = FocusPass.decorate(
       raw,
@@ -278,7 +283,10 @@ final class ElementHost:
       fullBounds = recordAllBounds,
       onTargetPath = (target, trail) => targetPaths(target) = trail,
       onTargetNode = (target, node) => targetNodes(target) = node,
+      tooltips = Some(tooltips),
+      tooltipClock = clock,
     )
+    tooltips.endFrame()
     targetTopology = targetNodes.iterator.map { (target, node) =>
       target -> CaptureSlot(targetPaths(target), node.debugName, node.props.focusKey)
     }.toMap
