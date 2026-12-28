@@ -12,7 +12,7 @@ import io.worxbend.tui.terminal.ScriptedInput.{csi, decoder}
 /** Asking the terminal what it supports, and — the part that matters — what is done with silence. */
 final class CapabilityNegotiationSpec extends AnyFunSuite:
 
-  private val Da1 = csi("?62;1;4c")
+  private val Da1 = csi("?62;1c")
 
   private def probed(replies: Seq[Int]*): TerminalCapabilities =
     decoder((replies.flatten ++ Da1)*).readCapabilityReport(2.seconds)
@@ -106,6 +106,7 @@ final class CapabilityNegotiationSpec extends AnyFunSuite:
     */
   test("a reply arriving outside a probe is dropped and changes nothing"):
     val input = decoder((csi("?2026;0$y") ++ csi("?62;1;4c"))*)
+    assert(input.decode(10).isEmpty)
     assert(input.decode(10).isEmpty)
     assert(input.readCapabilityReport(5.millis) == TerminalCapabilities.unknown)
 

@@ -121,3 +121,73 @@ final class TerminalSecuritySpec extends AnyFunSuite:
   test("KittyGraphics.delete rejects negative image ids"):
     assertThrows[IllegalArgumentException](KittyGraphics.delete(-1))
     assert(KittyGraphics.delete(0).contains("i=0"))
+
+  test("KittyGraphics.transmitPng emits f=100, compresses solid images, chunks large payloads, and validates input"):
+    val solid  = RgbaImage.tabulate(64, 64)((_, _) => 0xff112233)
+    val pngSeq = KittyGraphics.transmitPng(solid, id = 7, columns = 10, rows = 5)
+    val rawSeq = KittyGraphics.display(solid, id = 7, columns = 10, rows = 5)
+    assert(pngSeq.startsWith(s"${Esc}_Ga=T,f=100,i=7,c=10,r=5,C=1,q=2;"))
+    assert(pngSeq.endsWith(s"$Esc\\"))
+    assert(pngSeq.length < rawSeq.length, s"expected PNG (${pngSeq.length}) < RGBA (${rawSeq.length})")
+
+    val bigPayload = "A" * (KittyGraphics.ChunkSize + 100)
+    val chunked    = KittyGraphics.transmitPng(bigPayload, id = 1, columns = 2, rows = 2)
+    assert(chunked.contains("f=100,i=1,c=2,r=2,C=1,q=2,m=1;"))
+    assert(chunked.contains(s"${Esc}_Gm=0;"))
+
+    assertThrows[IllegalArgumentException](KittyGraphics.transmitPng(s"AAAA$Esc\\evil", 1, 1, 1))
+    assertThrows[IllegalArgumentException](KittyGraphics.transmitPng("AAAA", -1, 1, 1))
+    assertThrows[IllegalArgumentException](KittyGraphics.transmitPng("AAAA", 1, -1, 1))
+    assertThrows[IllegalArgumentException](KittyGraphics.transmitPng("AAAA", 1, 1, -1))
+    assertThrows[IllegalArgumentException](KittyGraphics.transmitPng("AAAA", 1, 1, 1, Some(Rect(-1, 0, 1, 1))))
+
+  test("AnsiSequences.tmuxPassthrough doubles ESC, prevents DCS breakout, and rejects empty/NUL/oversized"):
+    val inner       = s"${Esc}_Ga=T,f=32;AAAA$Esc\\"
+    val Some(frame) = AnsiSequences.tmuxPassthrough(inner): @unchecked
+    assert(frame.startsWith(s"${Esc}Ptmux;"))
+    assert(frame.endsWith(s"$Esc\\"))
+    val body        = frame.stripPrefix(s"${Esc}Ptmux;").stripSuffix(s"$Esc\\")
+    // Every ESC inside the body must appear doubled (never an unescaped ESC \ breakout).
+    assert(body == s"${Esc}${Esc}_Ga=T,f=32;AAAA${Esc}${Esc}\\")
+
+    assert(AnsiSequences.tmuxPassthrough("").isEmpty)
+    assert(AnsiSequences.tmuxPassthrough(s"ok\u0000evil").isEmpty)
+    val oversized = "A" * (AnsiSequences.MaxPassthroughBytes + 1)
+    assert(AnsiSequences.tmuxPassthrough(oversized).isEmpty)
+    // Exact ESC-doubling overflow: just over half MaxPassthroughBytes ESCs doubles past the cap.
+    val manyEsc   = Esc * (AnsiSequences.MaxPassthroughBytes / 2 + 1)
+    assert(AnsiSequences.tmuxPassthrough(manyEsc).isEmpty)
+    // Multi-byte UTF-8 overflow: 3 bytes per char exceeds MaxPassthroughBytes even when char length is smaller.
+    val wideUtf8  = "\u4e2d" * (AnsiSequences.MaxPassthroughBytes / 3 + 1)
+    assert(AnsiSequences.tmuxPassthrough(wideUtf8).isEmpty)
+
+  test("GLYPHORA_TMUX_PASSTHROUGH is opt-in (=1) and only applies to tmux, not GNU screen"):
+    assert(!EnvironmentOverrides.tmuxPassthrough(Map.empty))
+    assert(!EnvironmentOverrides.tmuxPassthrough(Map("GLYPHORA_TMUX_PASSTHROUGH" -> "0")))
+    assert(!EnvironmentOverrides.tmuxPassthrough(Map("GLYPHORA_TMUX_PASSTHROUGH" -> "true")))
+    assert(EnvironmentOverrides.tmuxPassthrough(Map("GLYPHORA_TMUX_PASSTHROUGH" -> "1")))
+
+    val probed  = TerminalCapabilities(kittyGraphics = Support.Yes, sixelGraphics = Support.Yes)
+    val tmuxOff = JLine3Backend.gatedByEnvironment(probed, Map("TMUX" -> "/tmp/tmux", "TERM_PROGRAM" -> "iTerm.app"))
+    assert(tmuxOff.kittyGraphics == Support.No)
+    assert(tmuxOff.inlineImages == Support.No)
+    assert(tmuxOff.sixelGraphics == Support.No)
+
+    val tmuxOn = JLine3Backend.gatedByEnvironment(
+      probed,
+      Map("TMUX" -> "/tmp/tmux", "TERM_PROGRAM" -> "iTerm.app", "GLYPHORA_TMUX_PASSTHROUGH" -> "1"),
+    )
+    assert(tmuxOn.kittyGraphics == Support.Yes)
+    assert(tmuxOn.inlineImages == Support.Yes)
+    assert(tmuxOn.sixelGraphics == Support.Yes)
+    assert(tmuxOn.pointerShapes == Support.No)
+    assert(tmuxOn.desktopNotifications == Support.No)
+    assert(tmuxOn.taskbarProgress == Support.No)
+
+    val screenOn = JLine3Backend.gatedByEnvironment(
+      probed,
+      Map("STY" -> "1234.pts", "TERM_PROGRAM" -> "iTerm.app", "GLYPHORA_TMUX_PASSTHROUGH" -> "1"),
+    )
+    assert(screenOn.kittyGraphics == Support.No)
+    assert(screenOn.inlineImages == Support.No)
+    assert(screenOn.sixelGraphics == Support.No)

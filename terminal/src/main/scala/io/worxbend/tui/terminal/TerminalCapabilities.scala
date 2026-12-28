@@ -45,10 +45,11 @@ enum Support:
   *     strings — in which case the backend marks them `No` and never writes the sequence.
   *   - `kittyGraphics` — the answer to the kitty graphics protocol's documented query; `inlineImages` — iTerm2's
   *     inline-image protocol, which cannot be probed and is set to `Yes` by the environment (`TERM_PROGRAM` naming
-  *     iTerm2 or WezTerm, or `LC_TERMINAL=iTerm2`). These two are the second exception to "silence means go ahead":
-  *     like `inBandResize` they are acted on only on `Yes`, because a picture sent to a terminal that does not draw it
-  *     is not a mode quietly left off but a screenful of base64 — see [[ImageProtocol.select]]. A multiplexer marks
-  *     both `No`.
+  *     iTerm2 or WezTerm, or `LC_TERMINAL=iTerm2`); `sixelGraphics` — set to `Yes` when the primary device attributes
+  *     (DA1) reply includes attribute `4`. These three are the second exception to "silence means go ahead": like
+  *     `inBandResize` they are acted on only on `Yes`, because a picture sent to a terminal that does not draw it is
+  *     not a mode quietly left off but a screenful of escape text — see [[ImageProtocol.select]]. A multiplexer marks
+  *     all three `No` unless `GLYPHORA_TMUX_PASSTHROUGH=1` opts in under `tmux`.
   */
 final case class TerminalCapabilities(
     synchronizedOutput: Support = Support.Unknown,
@@ -66,6 +67,7 @@ final case class TerminalCapabilities(
     terminalVersion: Option[String] = None,
     kittyGraphics: Support = Support.Unknown,
     inlineImages: Support = Support.Unknown,
+    sixelGraphics: Support = Support.Unknown,
 ):
 
   /** Whether the terminal is light or dark, as far as it said.

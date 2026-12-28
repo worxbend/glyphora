@@ -240,21 +240,27 @@ final class JLine3Backend private (
   private def composeFrame(buffer: Buffer, blank: Boolean, erasing: Boolean): (String, GraphicsWrites) =
     // A primary-screen run owns at most its reserved bottom strip, never the shell output above it. Use the current
     // height rather than the previous frame's origin, which can be outside the strip after a simultaneous resize.
-    val erase    =
+    val erase       =
       if !erasing then ""
       else if alternateScreenActive then AnsiSequences.ClearScreen
       else if inlineRows > 0 then
         AnsiSequences.moveTo(0, math.max(0, currentSize.height - inlineRows)) +
           AnsiSequences.clear(ClearType.AfterCursor)
       else ""
-    val source   = baseline.prepareFor(buffer.area, blank)
+    val source      = baseline.prepareFor(buffer.area, blank)
     // before the diff: dropping a placement the terminal cannot draw changes which cells the diff skips
-    val pictures =
-      graphics.compose(buffer, ImageProtocol.select(probed), repaintAll = source == FrameSource.RepaintAll)
-    val body     = source match
+    val passthrough = EnvironmentOverrides.tmuxPassthroughActive(env)
+    val pictures    =
+      graphics.compose(
+        buffer,
+        ImageProtocol.select(probed),
+        repaintAll = source == FrameSource.RepaintAll,
+        tmuxPassthrough = passthrough,
+      )
+    val body        = source match
       case FrameSource.DiffAgainst(previous) => frameEncoder.encode(previous, buffer)
       case FrameSource.RepaintAll            => frameEncoder.encodeAll(buffer)
-    val frame    =
+    val frame       =
       if body.nonEmpty || erasing || !pictures.isEmpty then
         AnsiSequences.frame(
           erase + pictures.before + body + pictures.after,
@@ -639,7 +645,10 @@ final class JLine3Backend private (
   private def takeDownPictures(): Either[BackendError, Unit] =
     Backend.attempt {
       screenOwnership.synchronized {
-        val pictures = graphics.forgetAll(ImageProtocol.select(probed))
+        val pictures = graphics.forgetAll(
+          ImageProtocol.select(probed),
+          tmuxPassthrough = EnvironmentOverrides.tmuxPassthroughActive(env),
+        )
         if !pictures.isEmpty then write(pictures.before)
         pictures.commit()
       }
@@ -934,13 +943,24 @@ object JLine3Backend:
     val keyboard =
       if EnvironmentOverrides.legacyKeyboard(env) then probed.copy(kittyKeyboard = Support.No) else probed
     if DesktopNotificationProtocol.insideMultiplexer(env) then
-      keyboard.copy(
-        pointerShapes = Support.No,
-        desktopNotifications = Support.No,
-        taskbarProgress = Support.No,
-        kittyGraphics = Support.No,
-        inlineImages = Support.No,
-      )
+      if EnvironmentOverrides.tmuxPassthroughActive(env) then
+        val withInline =
+          if ImageProtocol.namesInlineImageTerminal(env) then keyboard.copy(inlineImages = Support.Yes)
+          else keyboard
+        withInline.copy(
+          pointerShapes = Support.No,
+          desktopNotifications = Support.No,
+          taskbarProgress = Support.No,
+        )
+      else
+        keyboard.copy(
+          pointerShapes = Support.No,
+          desktopNotifications = Support.No,
+          taskbarProgress = Support.No,
+          kittyGraphics = Support.No,
+          inlineImages = Support.No,
+          sixelGraphics = Support.No,
+        )
     else if ImageProtocol.namesInlineImageTerminal(env) then keyboard.copy(inlineImages = Support.Yes)
     else keyboard
 

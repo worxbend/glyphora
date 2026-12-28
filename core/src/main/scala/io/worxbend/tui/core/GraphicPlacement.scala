@@ -81,14 +81,18 @@ final class GraphicPlacement private[core] (
   */
 final case class GraphicCrop(columns: Int, rows: Int, column: Int, row: Int)
 
-/** A picture already encoded for one terminal image protocol: `protocol` names it (`"kitty"`, `"iterm2"` — the terminal
-  * module's `ImageProtocol.tag`) and `data` is the payload that protocol sends, base64 included. Built off the render
-  * thread by whoever placed the picture, so the frame that draws it does no encoding of its own.
+/** A picture already encoded for one terminal image protocol: `protocol` names it (`"kitty"`, `"iterm2"`, `"sixel"` —
+  * the terminal module's `ImageProtocol.tag`) and `data` is the payload that protocol sends (base64 for kitty/iTerm2,
+  * the DCS body without introducer/terminator for sixel). Built off the render thread by whoever placed the picture, so
+  * the frame that draws it does no encoding of its own.
   */
 final case class GraphicPayload(protocol: String, data: String):
   require(
-    GraphicPayload.isBase64(data),
-    "GraphicPayload.data must contain only base64 characters ([A-Za-z0-9+/=])",
+    if protocol == "sixel" then GraphicPayload.isSixelBody(data)
+    else GraphicPayload.isBase64(data),
+    if protocol == "sixel" then
+      "GraphicPayload.data for sixel must contain only Sixel protocol characters (no controls)"
+    else "GraphicPayload.data must contain only base64 characters ([A-Za-z0-9+/=])",
   )
 
   override def toString: String = s"GraphicPayload($protocol, ${data.length} chars)"
@@ -106,5 +110,19 @@ object GraphicPayload:
       val c = text.charAt(index)
       valid = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
         c == '+' || c == '/' || c == '='
+      index += 1
+    valid
+
+  /** Whether `text` consists strictly of safe ASCII Sixel body characters (digits, `;`, `"`, `#`, `!`, `$`, `-`, and
+    * sixel data characters `?`..`~`). Rejecting `ESC`, `BEL`, `NUL`, and all other C0/C1 controls stops a pre-encoded
+    * Sixel payload from breaking out of DCS `ESC P ... q ... ESC \` framing.
+    */
+  private[tui] def isSixelBody(text: String): Boolean =
+    var index = 0
+    var valid = true
+    while valid && index < text.length do
+      val c = text.charAt(index)
+      valid = (c >= '?' && c <= '~') || (c >= '0' && c <= '9') ||
+        c == ';' || c == '"' || c == '#' || c == '!' || c == '$' || c == '-'
       index += 1
     valid

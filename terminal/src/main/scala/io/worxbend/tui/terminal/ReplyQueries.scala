@@ -61,7 +61,11 @@ private[terminal] final class ReplyQueries(
         emit(AnsiSequences.QueryBackgroundColor)
         emit(AnsiSequences.QueryColorScheme)
         // an APC string every terminal without the protocol ignores; kitty, Ghostty and WezTerm answer it
-        emit(KittyGraphics.Query)
+        val kittyQuery =
+          if EnvironmentOverrides.tmuxPassthroughActive(env) then
+            AnsiSequences.tmuxPassthrough(KittyGraphics.Query).getOrElse(KittyGraphics.Query)
+          else KittyGraphics.Query
+        emit(kittyQuery)
         emit(AnsiSequences.QueryTerminalVersion)
         emit(AnsiSequences.QueryPrimaryDeviceAttributes)
       }

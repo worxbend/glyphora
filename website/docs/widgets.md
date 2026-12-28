@@ -801,11 +801,17 @@ would without the boundary.
 `pixelImage(image, options)` draws an `RgbaImage` with whatever the terminal can do best.
 At start-up the backend asks the terminal the kitty graphics protocol's documented
 question; terminals that implement it (kitty, Ghostty, WezTerm among them) answer, and get
-the picture sent as RGBA.
+the picture sent as RGBA (or compressed PNG via `KittyGraphics.transmitPng` with `f=100`,
+which is much smaller than raw RGBA over SSH).
 iTerm2 (and WezTerm) cannot be asked, so the environment decides — `TERM_PROGRAM=iTerm.app`
-or `WezTerm`, or `LC_TERMINAL=iTerm2` — and they get an OSC 1337 inline PNG. Every other
-terminal, and anything inside tmux or screen, gets the half-block rendering the widget
-always draws into its cells, so nothing is ever blank.
+or `WezTerm`, or `LC_TERMINAL=iTerm2` — and they get an OSC 1337 inline PNG. Terminals whose
+DA1 reply advertises attribute `4` (`CSI ? … ; 4 ; … c`) receive quantized DEC Sixel
+graphics via `SixelEncoder` (pure Scala, zero-AWT, up to 252 colors, alpha `< 128` skipped,
+4096×4096 max dimension, RLE-compressed). Every other terminal, and anything inside tmux or
+screen, gets the half-block rendering the widget always draws into its cells, so nothing is
+ever blank. Inside `tmux`, set `set -g allow-passthrough on` in `tmux.conf` and opt in with
+`GLYPHORA_TMUX_PASSTHROUGH=1` to wrap image escape sequences in safe DCS passthrough
+(`ESC P tmux; … ESC \`, doubling every `ESC`).
 
 ```scala
 // build once and keep it: an unchanged picture in an unchanged box sends nothing
@@ -825,14 +831,16 @@ What happens between frames is the backend's job, not the app's:
 
 - the picture is sent once, when it first appears; frames that leave it where it was write
   nothing for it;
-- a dialog, menu or toast drawn over it takes it down (kitty gets a delete; iTerm2 has
-  none, so the cells under it are repainted), and it is sent again when the cover goes;
+- a dialog, menu or toast drawn over it takes it down (kitty gets a delete; iTerm2 and
+  Sixel have none, so the cells under it are repainted), and it is sent again when the
+  cover goes;
 - moving it — a scroll view, a resize — takes it down and sends it at the new place;
 - a picture the edge of a `scrollView` cuts is drawn cropped to its visible rows: kitty is
-  sent the whole picture with a source rectangle (`x`, `y`, `w`, `h`), iTerm2 the visible
-  slice re-encoded as a PNG of its own.
+  sent the whole picture with a source rectangle (`x`, `y`, `w`, `h`), iTerm2 and Sixel
+  the visible slice re-encoded of its own.
 
-Encoding a picture — base64 RGBA for kitty, a deflated PNG for iTerm2 — happens off the
+Encoding a picture — base64 RGBA for kitty, a deflated PNG for iTerm2, or a quantized
+DCS stream for Sixel — happens off the
 render thread. The first frame a picture appears in shows the half-block fallback while
 an `Async` worker encodes it; when the payload is ready the next frame places the picture
 with it, so no frame waits for an encode. The payloads of the 16 pictures used last are

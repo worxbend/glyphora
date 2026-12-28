@@ -423,5 +423,50 @@ private[terminal] object AnsiSequences:
   def setScrollRegion(top: Int, bottom: Int): String =
     s"$Esc[${oneBased(top)};${oneBased(bottom)}r"
 
+  /** Maximum UTF-8 byte length allowed for an escaped payload inside [[tmuxPassthrough]]. */
+  val MaxPassthroughBytes: Int = 16 * 1024 * 1024
+
+  /** Wraps an escape sequence for tmux DCS passthrough (`ESC P tmux; <escaped> ESC \`), doubling every `ESC` byte so an
+    * inner `ESC \` cannot prematurely close the outer DCS string and inject terminal commands.
+    *
+    * Requires `set -g allow-passthrough on` in `tmux.conf`. Returns `None` for empty strings, strings containing `NUL`
+    * (`\u0000`), or payloads whose escaped UTF-8 length exceeds [[MaxPassthroughBytes]].
+    */
+  def tmuxPassthrough(payload: String): Option[String] =
+    val len = payload.length
+    if len == 0 || len.toLong > MaxPassthroughBytes.toLong then None
+    else
+      var escCount  = 0L
+      var utf8Bytes = 0L
+      var valid     = true
+      var i         = 0
+      while i < len && valid do
+        val ch = payload.charAt(i)
+        if ch == '\u0000' then valid = false
+        else
+          if ch == '\u001b' then
+            escCount += 1L
+            utf8Bytes += 2L
+          else if ch <= 0x7f then utf8Bytes += 1L
+          else if ch <= 0x7ff then utf8Bytes += 2L
+          else if Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(payload.charAt(i + 1)) then
+            utf8Bytes += 4L
+            i += 1
+          else utf8Bytes += 3L
+          if utf8Bytes > MaxPassthroughBytes.toLong then valid = false
+        i += 1
+      if !valid then None
+      else
+        val out = StringBuilder((len.toLong + escCount + 10L).toInt)
+        out.append(Esc).append("Ptmux;")
+        var j   = 0
+        while j < len do
+          val ch = payload.charAt(j)
+          if ch == '\u001b' then out.append(Esc).append(Esc)
+          else out.append(ch)
+          j += 1
+        out.append(Esc).append('\\')
+        Some(out.result())
+
   // Widened to Long before + 1 so Int.MaxValue does not wrap to Int.MinValue and emit a '-' intermediate byte.
   private def oneBased(coord: Int): Long = math.max(0, coord).toLong + 1L

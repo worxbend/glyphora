@@ -852,6 +852,14 @@ direction: a terminal without a notification protocol ignores it, one inside tmu
 screen never sees it (the backend knows and writes nothing), and the operating system
 may suppress it. Keep the toast as the thing the user comes back to.
 
+For terminal images (`pixelImage`) inside `tmux`, graphics protocols stay off by default
+because multiplexers swallow unknown escape sequences. To opt in, enable passthrough in
+`tmux.conf` (`set -g allow-passthrough on`) and launch the app with
+`GLYPHORA_TMUX_PASSTHROUGH=1`. glyphora then wraps Kitty (including `f=100` PNG transfer via
+`KittyGraphics.transmitPng`), iTerm2, and Sixel sequences in `ESC P tmux; … ESC \`,
+doubling every `ESC` byte to prevent DCS breakout. GNU `screen` (`STY`) is unaffected and
+keeps graphics disabled.
+
 ### Every service outside the app class
 
 Toasts are not the only capability locked inside the app's body. `pushScreen`,

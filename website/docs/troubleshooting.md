@@ -126,6 +126,7 @@ ignored, never an error.
 | `GLYPHORA_ESCAPE_DELAY` | milliseconds, `1`–`2000` (default `50`) | how long a lone `Esc` waits for the rest of a sequence before it is the Escape key |
 | `GLYPHORA_ASCII` | any value but empty or `0` | draws borders and spinners in ASCII — see below |
 | `GLYPHORA_NO_CAPABILITY_PROBE` | any non-empty value | skips the start-up capability probe — see [What the terminal supports](#what-the-terminal-supports) |
+| `GLYPHORA_TMUX_PASSTHROUGH` | `1` | opts into wrapping terminal image sequences (Kitty, iTerm2, Sixel) in `tmux` DCS passthrough; requires `set -g allow-passthrough on` in `tmux.conf` |
 | `GLYPHORA_DEBUG_LAYOUT` | `1`, `true`, `yes` | debug borders — see [Seeing the layout](#seeing-the-layout) |
 | `GLYPHORA_DEBUG` | any non-empty value | failed teardown steps report themselves on stderr |
 | `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR` | the usual conventions | colour on or off, when `GLYPHORA_COLOR_DEPTH` is unset |

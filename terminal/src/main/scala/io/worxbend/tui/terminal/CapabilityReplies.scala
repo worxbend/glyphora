@@ -37,6 +37,9 @@ private[terminal] object CapabilityReplies:
   /** The OSC number of the background-colour query and its reply. */
   val BackgroundColorOsc = "11"
 
+  /** The DA1 parameter indicating Sixel graphics support (`CSI ? ... ; 4 ; ... c`). */
+  val Da1SixelAttribute = 4
+
   /** `capabilities` updated with whatever this reply said, or unchanged when it said nothing this cares about. */
   def fold(capabilities: TerminalCapabilities, params: String, finalByte: Int): TerminalCapabilities =
     finalByte match
@@ -44,7 +47,16 @@ private[terminal] object CapabilityReplies:
       case 'y'                           => foldModeReport(capabilities, params)
       case 'n'                           =>
         colorSchemeReport(params).fold(capabilities)(scheme => capabilities.copy(reportedColorScheme = Some(scheme)))
+      case 'c'                           =>
+        if da1ReportsSixel(params) then capabilities.copy(sixelGraphics = Support.Yes) else capabilities
       case _                             => capabilities
+
+  /** Whether a primary device attributes reply (`CSI ? ... c`) advertises Sixel graphics (attribute `4`). Secondary
+    * device attributes (`CSI > ... c`) and other numbers containing the digit `4` (such as `64` or `14`) return
+    * `false`.
+    */
+  def da1ReportsSixel(params: String): Boolean =
+    params.startsWith("?") && params.drop(1).split(';').exists(_.toIntOption.contains(Da1SixelAttribute))
 
   /** `capabilities` with the background colour an OSC reply carried, or unchanged when the reply was about something
     * else. `payload` is everything between `ESC ]` and the terminator.

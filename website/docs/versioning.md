@@ -61,6 +61,12 @@ and `drawer`), 2D horizontal `ScrollView` scrolling, `.sticky` pinned headers, c
 
 Recompile downstream applications when moving from `0.21.2`:
 
+- **`TerminalCapabilities` grew from 15 to 16 fields** (appended trailing defaulted
+  `sixelGraphics: Support = Support.Unknown`). Named construction and `copy` remain
+  source-compatible; positional patterns or bytecode referencing the primary constructor,
+  `apply`, `copy`, or `unapply` descriptors directly must be recompiled.
+- **`ImageProtocol` gained `ImageProtocol.Sixel`.** Add a `case ImageProtocol.Sixel` (or
+  wildcard) arm to any exhaustive `match` over `ImageProtocol`.
 - **`Signal.animateTo` now takes `using Interpolable[A]`.** Its JVM descriptor changed from
   `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
   consumers and a source break for callers passing an explicit `AnimatedValue[A]` context

@@ -2,7 +2,7 @@ package io.worxbend.tui.dsl
 
 import io.worxbend.tui.core.{Buffer, GraphicPayload, Measured, Rect, RgbaImage, Widget}
 import io.worxbend.tui.runtime.{Async, TaskScope}
-import io.worxbend.tui.terminal.{ITerm2Images, ImageProtocol, KittyGraphics}
+import io.worxbend.tui.terminal.{ITerm2Images, ImageProtocol, KittyGraphics, SixelEncoder}
 import io.worxbend.tui.widgets.PixelImage
 
 import java.util.concurrent.RejectedExecutionException
@@ -120,6 +120,8 @@ private[dsl] object PictureEncodings:
     kind match
       case ImageProtocol.Kitty  => KittyGraphics.payload(image)
       case ImageProtocol.ITerm2 => ITerm2Images.payload(image)
+      case ImageProtocol.Sixel  =>
+        SixelEncoder.encodeBody(image).fold(msg => throw new IllegalArgumentException(msg), identity)
 
 /** The widget behind `pixelImage`: a [[PixelImage]] whose picture is encoded off the render thread by the painting
   * host's [[PictureEncodings]]. While the payload is not ready it draws the half-block fallback and places nothing;

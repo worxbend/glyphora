@@ -13,7 +13,7 @@ import io.worxbend.tui.terminal.ScriptedInput.{Esc, csi, decoder}
   */
 final class ImageProtocolProbeSpec extends AnyFunSuite:
 
-  private val Da1 = csi("?62;1;4c")
+  private val Da1 = csi("?62;1c")
 
   private def apc(payload: String): Seq[Int] = Seq(Esc, '_'.toInt) ++ payload.map(_.toInt) ++ Seq(Esc, '\\'.toInt)
 
@@ -49,6 +49,11 @@ final class ImageProtocolProbeSpec extends AnyFunSuite:
     val gated = JLine3Backend.gatedByEnvironment(said, Map("TMUX" -> "/tmp/tmux", "TERM_PROGRAM" -> "iTerm.app"))
     assert(gated.kittyGraphics == Support.No)
     assert(gated.inlineImages == Support.No)
+
+  test("DA1 attribute 4 enables Sixel and selects it when Kitty and iTerm2 are unavailable"):
+    val withSixel = decoder(csi("?62;1;4c")*).readCapabilityReport(2.seconds)
+    assert(withSixel.sixelGraphics == Support.Yes)
+    assert(ImageProtocol.select(withSixel).contains(ImageProtocol.Sixel))
 
   test("the probe asks the kitty graphics question before the DA1 fence"):
     val queries = scala.collection.mutable.ArrayBuffer.empty[String]

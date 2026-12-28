@@ -32,9 +32,16 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `macros`: added compile-time, reflection-free `deriveTable[A]`, `TableCellType[A]`, `TableColumnAlign`, `TableColumnSpec[A]`, and `TableSpec[A]` (with `rename`, `hide`, and `humanize`).
   - `dsl`: added `dataTableOf(rows, state, spec, widths)` deriving headers, alignments, and typed sort comparators from `TableSpec[A]`, added the `histogram` factory, and added `autocomplete(...).asyncSuggestions(provider, debounce, onError)` with `AutocompleteState.isLoading` and `AutocompleteState.lastError`.
   - `widgets`: added `HeatmapOptions` with optional `ColorRamp`, row/column labels, and legend; added `Histogram`, `HistogramBucket`, and `HistogramOptions` with `Histogram.fromValues`.
+- Pure-Scala Sixel graphics, Kitty `f=100` PNG transmission, and safe opt-in `tmux` DCS passthrough:
+  - `terminal`: added pure-Scala, zero-AWT, zero-reflection `SixelEncoder` over `core.RgbaImage` (`MaxDimension = 4096`, `Long` pixel arithmetic, alpha `< 128` transparency, deterministic 6×7×6 = 252-color palette emitting only used entries, 6-row bands with `$`/`-`, RLE runs `>= 4`).
+  - `terminal`: appended `sixelGraphics: Support = Support.Unknown` to `TerminalCapabilities`, detected DA1 attribute `4` (`CSI ? … ; 4 ; … c`) in `CapabilityReplies`, added `ImageProtocol.Sixel` (precedence: Kitty > iTerm2 > Sixel), and wired Sixel in `GraphicsLayer` and `PictureEncodings`.
+  - `core`: allowed validated Sixel bodies (no `ESC`/`BEL`/`NUL`/controls) in `GraphicPayload` when `protocol == "sixel"`, keeping strict Base64 validation for Kitty, iTerm2, and all other tags.
+  - `terminal`: added `KittyGraphics.pngPayload` and `KittyGraphics.transmitPng` (`f=100` chunked PNG transfer) sharing validation and chunking with `f=32` `display`.
+  - `terminal`: added `AnsiSequences.tmuxPassthrough` (doubling every `ESC`, rejecting empty/`NUL`/payloads over `16 MiB`) and opt-in `GLYPHORA_TMUX_PASSTHROUGH=1` in `EnvironmentOverrides` (requires `set -g allow-passthrough on` in `tmux.conf`; applies only to `tmux`, not GNU `screen`).
 
 ### Breaking
 
+- `TerminalCapabilities` grew from 15 to 16 fields (appended trailing defaulted `sixelGraphics: Support = Support.Unknown`), and `ImageProtocol` gained `ImageProtocol.Sixel`.
 - `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments).
 - `ElementProps` grew from 27 to 31 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`).
 - `Heatmap`'s second parameter changed from `style: Style = Style.Default` to `options: HeatmapOptions = HeatmapOptions()` (binary and source break for positional/named `style`, `.style`, `.copy(style = ...)`, and pattern matching).
