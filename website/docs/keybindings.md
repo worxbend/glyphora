@@ -218,6 +218,17 @@ that chord may arrive as plain Ctrl+C, indistinguishable from quit. Rebind
 `framework.copy-selection` to a deliverable key such as `f6` when keyboard recopy is needed.
 A genuine Ctrl+C key event still quits; it is not guessed to be a copy chord.
 
+### Live hot-reload
+
+Call `watchKeymap(path)` from `TuiApp.onStart()` to reload a user keymap file automatically
+as it changes on disk. It shares `FileReloadWatcher` with `watchThemeFile` and
+`watchStylesheet`: a daemon `WatchService` thread watches the parent directory, filters to
+the normalized target filename, debounces rapid saves (`100.millis` by default), rejects
+symlinks, directories, and files larger than `256 KiB`, and validates the file via
+`Keymap.validate` against `bindings` and `frameworkKeys` on the render thread. Invalid edits
+keep the last valid keymap active and surface a warning toast, and watchers close
+automatically on teardown.
+
 ### Exporting the keymap
 
 `Keymap.markdown(bindings)` writes the bindings as a Markdown table — key, action, id,

@@ -1366,6 +1366,55 @@ val Surface = Color.fromInt(0x1e293b)
 val Accent  = Color.fromInt(0xf8fafc)
 ```
 
+## TCSS-lite stylesheets and live hot-reload
+
+`Stylesheet` adds an optional, reflection-free CSS-like cascade layered **beneath** explicit
+inline fluent builders (`.fg(...)`, `.bold`, `.frameStyle(...)`, `.borderType(...)`).
+Tag nodes with `.id("name")` and `.classes("primary", "compact")`, parse rules with
+`Stylesheet.parse` or `Stylesheet.fromFile`, and supply the sheet via `TuiApp.stylesheet`
+or `watchStylesheet(path)`:
+
+```scala
+val sheet = Stylesheet.parse(
+  """/* design tokens */
+    |$accent: #88c0d0; // nord frost
+    |panel.card { border: rounded; frame-fg: $accent; }
+    |#sidebar button.primary:focus { fg: black; bg: $accent; bold: true; }
+    |""".stripMargin
+)
+
+object App extends TuiApp:
+  override def onStart(): Unit =
+    val _ = watchStylesheet(Path.of("app.tcss"))
+    val _ = watchThemeFile(Path.of("app.theme"))
+
+  def view(using ReactiveScope, Theme): Element =
+    column(
+      panel("Info")(text("Hello")).classes("card"),
+      button("Save")(()).classes("primary").autofocus,
+    ).id("sidebar")
+```
+
+Supported selectors are element types (`button`, `panel`, `text`, `*`), `.class`, `#id`,
+compounds (`button.primary:focus`), descendant combinators (`#sidebar button`),
+comma-separated selector lists, and the pseudo-classes `:focus`, `:hover`, `:pressed`, and
+`:disabled`. Rules merge in specificity order `(idCount, classAndPseudoCount, typeCount, sourceOrder)`.
+
+Supported properties are `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reverse`,
+`crossed-out`, `border` (`BorderType` name, case/dash-insensitive), `frame-fg`, `frame-bg`,
+`opacity` (`0.0..1.0`), and `tint` (`<color> <alpha>`). Top-level `$token: value;` variables
+are expanded with cycle and depth checks (`MaxVariableExpansionDepth = 16`). All inputs are
+strictly bounded (`MaxInputBytes = 256 * 1024`, `MaxFileBytes = 256 * 1024`,
+`MaxRules = 2048`, `MaxSelectorParts = 16`). An empty stylesheet returns `ResolvedStyle.Empty`
+without allocating.
+
+`FileReloadWatcher` backs `watchThemeFile(path)` and `watchStylesheet(path)` with a daemon
+`WatchService` thread watching the parent directory, filtering to the exact normalized
+filename, debouncing rapid editor saves (default `100.millis`), rejecting symlinks,
+directories, and files over `256 KiB`, and delivering reloads onto the captured
+`RenderThread.RenderLoop`. Parse or I/O errors surface as non-fatal warning toasts while
+keeping the last valid configuration active. Watchers are auto-closed during teardown.
+
 ## Avoid common layout surprises
 
 - A constraint applies along the **parent container's direction**: `.length(10)` is

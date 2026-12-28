@@ -100,6 +100,9 @@ final case class FocusState private[dsl] (
   * uniform `(color, alpha)` scrim over the subtree; `zIndex` orders overlapping children inside `layers` and queued
   * `portal`s (lower paints first; ties keep declaration order); and `sticky` pins a direct child of a vertical
   * `scrollView` (or of the `column` inside one) at the top of the viewport while rows underneath scroll away.
+  *
+  * `styleId` and `styleClasses` carry the `#id` and `.class` metadata matched by [[Stylesheet]] rules, set by the
+  * `.id(name)` and `.classes(names*)` fluent builders.
   */
 final case class ElementProps(
     style: Style = Style.Default,
@@ -133,6 +136,8 @@ final case class ElementProps(
     tint: Option[(Color, Double)] = None,
     zIndex: Int = 0,
     sticky: Boolean = false,
+    styleId: Option[String] = None,
+    styleClasses: Set[String] = Set.empty,
 ):
 
   /** Whether this element is the one the focus pass marked — where keystrokes go this frame. */

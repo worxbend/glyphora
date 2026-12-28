@@ -65,10 +65,22 @@ private[dsl] object FocusPass:
       onTargetNode: (InputTarget, Element) => Unit = (_, _) => (),
       tooltips: Option[TooltipDwellTracker] = None,
       tooltipClock: () => Long = () => System.nanoTime(),
+      stylesheet: Stylesheet = Stylesheet.Empty,
   ): Element =
     val sinks = FocusPassSinks(onBoundsDemand, onMotionDemand, onCueDemand, onFocusPath, onTargetPath, onTargetNode)
-    FocusWalk(tracker, focusStyle, disabledStyle, theme, bounds, gestures, fullBounds, sinks, tooltips, tooltipClock)
-      .run(root)
+    FocusWalk(
+      tracker,
+      focusStyle,
+      disabledStyle,
+      theme,
+      bounds,
+      gestures,
+      fullBounds,
+      sinks,
+      tooltips,
+      tooltipClock,
+      stylesheet,
+    ).run(root)
 
   /** The theme's component styles for `element`'s role: its `.variant(...)`, else the role its node type declares. */
   private def componentOf(element: Element, theme: Theme): StateStyles =
@@ -98,6 +110,7 @@ private[dsl] object FocusPass:
       sinks: FocusPassSinks,
       tooltips: Option[TooltipDwellTracker],
       tooltipClock: () => Long,
+      stylesheet: Stylesheet,
   ):
     private var counter        = 0
     private var pointerCounter = 0
@@ -110,6 +123,8 @@ private[dsl] object FocusPass:
     // will act on before it paints — the focused descendant's, or the first `.ensureVisible` mark's
     private var revealing      = List.empty[PendingReveal]
     private var activeToolbar  = Option.empty[Int]
+    // ancestor metadata for stylesheet descendant combinators — only populated when `!stylesheet.isEmpty`
+    private var ancestors      = Vector.empty[AncestorMeta]
 
     def run(root: Element): Element =
       tracker.clearSlidingMembers()
@@ -147,17 +162,49 @@ private[dsl] object FocusPass:
       nodeCounter += 1
       val states       = componentOf(element, theme)
       signalDemands(element, states)
-      val current      = inputWrapped(element, built, inert, disabled, states, inherited)
+      val selectorSt   =
+        if stylesheet.isEmpty then SelectorState.None
+        else currentSelectorState(element, inert, disabled)
+      val styled       =
+        if stylesheet.isEmpty then element
+        else
+          applyStylesheet(
+            element,
+            stylesheet.resolve(
+              element.debugName,
+              element.props.styleId,
+              element.props.styleClasses,
+              ancestors,
+              selectorSt,
+            ),
+          )
+      val childCascade =
+        if styled.eq(element) then cascade
+        else cascadeOf(styled, inherited)
+      val current      = inputWrapped(styled, built, inert, disabled, states, inherited)
       markVisible(element, inert, nodeId)
       val outerToolbar = activeToolbar
       if !inert then
         element match
           case _: ToolbarElement => activeToolbar = Some(nodeId)
           case _                 => ()
-      val children     = transformChildren(element, current, inert, disabled, cascade, unselectable, aware)
+      val children     =
+        if stylesheet.isEmpty then
+          transformChildren(styled, current, inert, disabled, childCascade, unselectable, aware)
+        else
+          val outerAncestors = ancestors
+          ancestors = outerAncestors :+ AncestorMeta(
+            element.debugName,
+            element.props.styleId,
+            element.props.styleClasses,
+            selectorSt,
+          )
+          val result         = transformChildren(styled, current, inert, disabled, childCascade, unselectable, aware)
+          ancestors = outerAncestors
+          result
       activeToolbar = outerToolbar
       val withTooltip  = updateTooltip(current, children, inert, disabled, path)
-      recordWrapped(element, withTooltip, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
+      recordWrapped(styled, withTooltip, nodeId, rolesFor(element, inert, disabled, unselectable), aware, inert, path)
         .withChildren(children)
 
     private def updateTooltip(
@@ -207,13 +254,69 @@ private[dsl] object FocusPass:
       val isTooltip = element match
         case _: TooltipElement => true
         case _                 => false
-      val hoverCue  = element.props.hoverStyle.isDefined || states.hovered != Style.Default || isTooltip
-      val pressCue  = element.props.pressedStyle.isDefined || states.pressed != Style.Default
+      val hoverCue  =
+        element.props.hoverStyle.isDefined || states.hovered != Style.Default || isTooltip || stylesheet.hasHoverRule
+      val pressCue  =
+        element.props.pressedStyle.isDefined || states.pressed != Style.Default || stylesheet.hasPressedRule
       // a pressed cue asks too: once the button comes back up the control returns to hovered or plain, and only
       // motion reports say which
       if hoverCue || pressCue || element.props.pointerShape.isDefined then sinks.onMotionDemand()
       // a hover or pressed cue is what makes a change of hovered/pressed target change the next frame
       if hoverCue || pressCue then sinks.onCueDemand()
+
+    /** Computes the interaction state that pseudo-classes observe before `inputWrapped` advances the counters. */
+    private def currentSelectorState(element: Element, inert: Boolean, disabled: Boolean): SelectorState =
+      val isFocusableTarget = !inert && element.props.focusable && !disabled
+      val isPointerTarget   = !inert && !isFocusableTarget && isPointerCandidate(element)
+      val isFocused         = isFocusableTarget && counter == tracker.focusedIndex
+      val liveTarget        =
+        if isFocusableTarget then Some(InputTarget.Focus(counter))
+        else if isPointerTarget then Some(InputTarget.Pointer(pointerCounter))
+        else None
+      val isHovered         = !disabled && liveTarget.isDefined &&
+        tracker.isSame(tracker.hoveredTarget, tracker.hoveredKey, liveTarget, element.props.focusKey)
+      val isPressed         = !disabled && liveTarget.isDefined &&
+        tracker.isSame(tracker.pressedTarget, tracker.pressedKey, liveTarget, element.props.focusKey)
+      SelectorState(focused = isFocused, hovered = isHovered, pressed = isPressed, disabled = disabled)
+
+    private def isPointerCandidate(element: Element): Boolean =
+      element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
+        element.builtinMouseHandler.isDefined || element.previewMouseHandler.isDefined || element.pointerShape.isDefined
+
+    /** Layers resolved stylesheet properties beneath explicit inline fluent builders. */
+    private def applyStylesheet(element: Element, resolved: ResolvedStyle): Element =
+      if resolved.isEmpty then element
+      else
+        val nextStyle   =
+          if resolved.style == Style.Default then element.props.style
+          else resolved.style.patch(element.props.style)
+        val nextOpacity =
+          if element.props.opacity == 1.0 then resolved.opacity.getOrElse(1.0)
+          else element.props.opacity
+        val nextTint    = element.props.tint.orElse(resolved.tint)
+        val withProps   = element.withProps(
+          element.props.copy(style = nextStyle, opacity = nextOpacity, tint = nextTint)
+        )
+        withProps match
+          case panel: PanelElement =>
+            val nextFrame  =
+              if resolved.frameStyle == Style.Default then panel.frameStyle
+              else if panel.frameStyle == theme.border || panel.frameStyle == Style.Default then
+                panel.frameStyle.patch(resolved.frameStyle)
+              else resolved.frameStyle.patch(panel.frameStyle)
+            val nextBorder =
+              resolved.borderType match
+                case Some(bt) if panel.borderType == io.worxbend.tui.widgets.BorderType.Plain => bt
+                case _                                                                        => panel.borderType
+            panel.copy(frameStyle = nextFrame, borderType = nextBorder)
+          case win: WindowElement  =>
+            val nextFrame =
+              if resolved.frameStyle == Style.Default then win.frameStyle
+              else if win.frameStyle == theme.border || win.frameStyle == Style.Default then
+                win.frameStyle.patch(resolved.frameStyle)
+              else resolved.frameStyle.patch(win.frameStyle)
+            win.copy(frameStyle = nextFrame)
+          case other               => other
 
     /** The themed node, wrapped as a focus target, a pointer target, or not at all. */
     private def inputWrapped(
@@ -229,8 +332,7 @@ private[dsl] object FocusPass:
       // a node that only asks for a pointer shape is a pointer target too: the shape is resolved by hit-testing, so a
       // `link` with no handler still has to record where it painted. A disabled control is one as well — it is out of
       // the tab order, but a press on it must land on it (and do nothing) rather than on whatever is drawn beneath.
-      else if element.props.focusable || element.props.onMouse.isDefined || element.props.onMouseContext.isDefined ||
-        element.builtinMouseHandler.isDefined || element.previewMouseHandler.isDefined || element.pointerShape.isDefined
+      else if isPointerCandidate(element)
       then pointerWrapped(element, built, disabled, states, inherited)
       else themed(element, focused = false, disabled, None, states, inherited)
 

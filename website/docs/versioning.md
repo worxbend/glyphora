@@ -77,10 +77,10 @@ Recompile downstream applications when moving from `0.21.2`:
   `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
   consumers and a source break for callers passing an explicit `AnimatedValue[A]` context
   argument). `AnimatedValue` is deprecated in favor of `io.worxbend.tui.core.Interpolable`.
-- **`ElementProps` grew from 27 to 31 fields** (`opacity`, `tint`, `zIndex`, `sticky`). This changes the
-  primary constructor, `apply`, `copy`, `unapply`, and `$default$N` descriptors for bytecode
-  referencing `ElementProps` directly; source callers using factories and fluent builders
-  remain compatible.
+- **`ElementProps` grew from 27 to 33 fields** (`opacity`, `tint`, `zIndex`, `sticky`, `styleId`,
+  `styleClasses`). This changes the primary constructor, `apply`, `copy`, `unapply`, and
+  `$default$N` descriptors for bytecode referencing `ElementProps` directly; source callers
+  using factories and fluent builders remain compatible.
 - **`Heatmap` now takes `HeatmapOptions` instead of `style: Style`.** This breaks both
   source and binary callers passing `style` positionally or by name, reading `.style`, calling
   `.copy(style = ...)`, or destructuring `case Heatmap(values, style)`:

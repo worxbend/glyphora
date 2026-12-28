@@ -202,12 +202,18 @@ final class ElementHost:
   def render(frame: Frame, theme: Theme, view: View)(using scope: ReactiveScope): Unit =
     renderComposed(frame, theme, view, () => ())
 
-  private[dsl] def renderComposed(frame: Frame, theme: Theme, view: View, beforeFocus: () => Unit)(using
+  private[dsl] def renderComposed(
+      frame: Frame,
+      theme: Theme,
+      view: View,
+      beforeFocus: () => Unit,
+      stylesheet: Stylesheet = Stylesheet.Empty,
+  )(using
       scope: ReactiveScope
   ): Unit =
     val resolved = session.resolve(view, Size(frame.area.width, frame.area.height), theme)
     beforeFocus()
-    renderFrame(resolved, theme.focus, tree => paintWithCaret(frame, tree), theme.disabled, theme)
+    renderFrame(resolved, theme.focus, tree => paintWithCaret(frame, tree), theme.disabled, theme, stylesheet)
 
   /** Paints `tree` into `frame`, then parks the frame's caret where the focused text node said its insertion point is.
     *
@@ -252,6 +258,7 @@ final class ElementHost:
       paint: Element => Unit,
       disabledStyle: Style = Style.Default.dim,
       theme: Theme = Theme.default,
+      stylesheet: Stylesheet = Stylesheet.Empty,
   ): Unit =
     val raw      = frame.tree
     val analysis = frame.analysis
@@ -285,6 +292,7 @@ final class ElementHost:
       onTargetNode = (target, node) => targetNodes(target) = node,
       tooltips = Some(tooltips),
       tooltipClock = clock,
+      stylesheet = stylesheet,
     )
     tooltips.endFrame()
     targetTopology = targetNodes.iterator.map { (target, node) =>

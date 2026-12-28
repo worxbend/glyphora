@@ -104,6 +104,96 @@ trait TuiApp:
     */
   def theme: Theme = Theme.auto
 
+  /** Optional TCSS-lite [[Stylesheet]] applied during the focus pass beneath explicit inline styles. Read once per
+    * frame on the render thread; override or call [[watchStylesheet]] for live hot-reload.
+    */
+  def stylesheet: Option[Stylesheet] = None
+
+  /** Watches `path` as a theme file (`Theme.parse`), reloads it on a daemon thread onto this run's render loop, and
+    * auto-closes the watcher in teardown. Invalid or oversized edits keep the last valid theme and show a warning
+    * toast.
+    */
+  protected final def watchThemeFile(
+      path: Path,
+      debounce: FiniteDuration = FileReloadWatcher.DefaultDebounce,
+  ): Either[String, FileReloadWatcher] =
+    startConfigWatcher(
+      path = path,
+      debounce = debounce,
+      label = "Theme",
+      applyText = text =>
+        Theme.parse(text).map { parsed =>
+          watchedTheme.set(Some(parsed))
+          requestRedraw()
+        },
+    )
+
+  /** Watches `path` as a TCSS-lite stylesheet ([[Stylesheet.parse]]), reloads it on a daemon thread onto this run's
+    * render loop, and auto-closes the watcher in teardown. Invalid or oversized edits keep the last valid stylesheet
+    * and show a warning toast.
+    */
+  protected final def watchStylesheet(
+      path: Path,
+      debounce: FiniteDuration = FileReloadWatcher.DefaultDebounce,
+  ): Either[String, FileReloadWatcher] =
+    startConfigWatcher(
+      path = path,
+      debounce = debounce,
+      label = "Stylesheet",
+      applyText = text =>
+        Stylesheet.parse(text).left.map(_.head.toString).map { parsed =>
+          watchedStylesheet.set(Some(parsed))
+          requestRedraw()
+        },
+    )
+
+  /** Watches `path` as a user keymap (`Keymap.validate` against this app's [[bindings]] and [[frameworkKeys]]), reloads
+    * it on a daemon thread onto this run's render loop, and auto-closes the watcher in teardown. Invalid or oversized
+    * edits keep the last valid keymap and show a warning toast.
+    */
+  protected final def watchKeymap(
+      path: Path,
+      debounce: FiniteDuration = FileReloadWatcher.DefaultDebounce,
+  )(using leader: KeyLeader): Either[String, FileReloadWatcher] =
+    watchedKeyLeader = leader
+    startConfigWatcher(
+      path = path,
+      debounce = debounce,
+      label = "Keymap",
+      applyText = text =>
+        Keymap.validate(text, bindings, frameworkKeys)(using leader).map { parsed =>
+          watchedKeymap.set(Some(parsed))
+          requestRedraw()
+        },
+    )
+
+  private def startConfigWatcher(
+      path: Path,
+      debounce: FiniteDuration,
+      label: String,
+      applyText: String => Either[Any, Unit],
+  ): Either[String, FileReloadWatcher] =
+    def warn(detail: Any): Unit =
+      val name = Option(path.getFileName).fold(path.toString)(_.toString)
+      notify(s"$label reload failed ($name): $detail", NoticeLevel.Warning)
+
+    def handle(result: Either[String, String]): Unit =
+      result match
+        case Left(err)   => warn(err)
+        case Right(text) =>
+          applyText(text) match
+            case Right(()) => ()
+            case Left(err) => warn(err)
+
+    handle(FileReloadWatcher.readBoundedUtf8(path, FileReloadWatcher.MaxFileBytes))
+    val started = FileReloadWatcher.watch(path, handle, debounce = debounce, maxBytes = FileReloadWatcher.MaxFileBytes)
+    started match
+      case Right(watcher) =>
+        val _ = activeWatchers.updateAndGet(_ :+ watcher)
+      case Left(err)      =>
+        warn(err)
+    started
+
   /** Called once on the render thread, after the terminal is ready and before the first frame is composed.
     *
     * This is the app's "now I am running" seam, and the only correct place to arm repeating background work. `Async`
@@ -238,7 +328,7 @@ trait TuiApp:
     * exactly [[bindings]].
     */
   protected final def activeBindings(using scope: ReactiveScope): KeyBindings =
-    merged(screenStack.top(using scope))
+    merged(screenStack.top(using scope), effectiveAppBindingsTracked(using scope))
       .snapshot(keyModeSignal.get(using scope), pendingKeys.signal.get(using scope).map(_.sequence))
 
   /** [[activeBindings]] read without subscribing: the spelling for the event path, which must not add a dependency to
@@ -246,7 +336,20 @@ trait TuiApp:
     * accessor, so they cannot disagree about which keys exist.
     */
   private def activeBindingsNow: KeyBindings =
-    merged(screenStack.topNow).snapshot(keyModeSignal.peek, pendingKeys.current.map(_.sequence))
+    merged(screenStack.topNow, effectiveAppBindings)
+      .snapshot(keyModeSignal.peek, pendingKeys.current.map(_.sequence))
+
+  private def effectiveAppBindings: KeyBindings =
+    val base = bindings
+    watchedKeymap.peek.fold(base)(km => base.rebindEither(km)(using watchedKeyLeader).getOrElse(base))
+
+  private def effectiveAppBindingsTracked(using scope: ReactiveScope): KeyBindings =
+    val base = bindings
+    watchedKeymap.get(using scope).fold(base)(km => base.rebindEither(km)(using watchedKeyLeader).getOrElse(base))
+
+  private def effectiveFrameworkKeys: FrameworkKeys =
+    val base = frameworkKeys
+    watchedKeymap.peek.fold(base)(km => base.rebindEither(km)(using watchedKeyLeader).getOrElse(base))
 
   /** How long a started key sequence waits for its next key before it is dropped — `g` of `g g` pressed and then
     * nothing. Checked on every tick; a run with no `config.tickRate` borrows ambient ticks while a prefix is pending.
@@ -299,11 +402,11 @@ trait TuiApp:
     * command-palette row — advertising a key that does nothing, or worse, does the screen's thing instead. An app
     * binding that answers to two keys of which the screen claims only one survives, because its other key still works.
     */
-  private def merged(top: Option[Screen]): KeyBindings =
-    top.fold(bindings) { screen =>
+  private def merged(top: Option[Screen], appBindings: KeyBindings): KeyBindings =
+    top.fold(appBindings) { screen =>
       val screenBindings = screen.bindings
       if screenBindings.bindings.isEmpty then
-        if screenBindings.modes.isEmpty then bindings else screenBindings.concat(bindings)
+        if screenBindings.modes.isEmpty then appBindings else screenBindings.concat(appBindings)
       else
         val claimed  = screenBindings.bindings.flatMap(_.triggers).toSet
         // `triggers.nonEmpty &&` matters: `forall` on an empty sequence answers true, so a command with no keys at all
@@ -311,7 +414,7 @@ trait TuiApp:
         // every one of its keys" and was dropped for as long as any screen was on the stack. A binding with no trigger
         // cannot be shadowed by anything, because there is nothing to shadow.
         val shadowed = (app: KeyBinding) => app.triggers.nonEmpty && app.triggers.forall(claimed.contains)
-        screenBindings.concat(bindings.filter(!shadowed(_)))
+        screenBindings.concat(appBindings.filter(!shadowed(_)))
     }
 
   /** An intro screen shown before the first `view` render — see [[SplashScreen]]. Any key skips it. */
@@ -848,14 +951,23 @@ trait TuiApp:
     activeHost.set(None)
     Cleanup.all(
       () => ambientTicker.cancel(run),
+      () => closeWatchers(),
       () => Messages.scoped(runMessages)(leaveRemainingScreens()),
       () => Messages.scoped(runMessages)(onStop()),
+      () => closeWatchers(),
       // the view's hooks: running effects are cancelled and in-flight `useTask`s closed with their app
       () => run.host.reset(),
       () => scope.dispose(),
       () => run.renderLoop.foreach(AnimationClock.releaseLoop),
       () => run.renderLoop.foreach(SignalMotion.releaseLoop),
     )
+
+  private def closeWatchers(): Unit =
+    val watchers = activeWatchers.getAndSet(Vector.empty)
+    watchers.foreach { watcher =>
+      try watcher.close()
+      catch case NonFatal(_) => ()
+    }
 
   /** Runs `Screen.onLeave` for active entries still on the stack when a run ends, innermost first, so every attempted
     * `onEnter` is matched exactly once however the run finished. Inactive retained entries owe no cleanup.
@@ -889,10 +1001,15 @@ trait TuiApp:
       // the inspector reads the bounds of the frame it is painted over, so that frame has to record them
       if inspectorMode != InspectorMode.Off || debugLayoutOn then run.host.enableFullBoundsRecording()
       // inside the generation, so a `Theme.auto` frame subscribes to the colour scheme and a mode 2031 report repaints
-      val resolved = resolvedTheme(using scope)
-      run.host.renderComposed(frame, resolved, effectiveView(resolved)(using scope), () => syncFocusLayers(run))(using
-        scope
-      )
+      val resolved         = resolvedTheme(using scope)
+      val activeStylesheet = watchedStylesheet.get(using scope).orElse(stylesheet).getOrElse(Stylesheet.Empty)
+      run.host.renderComposed(
+        frame,
+        resolved,
+        effectiveView(resolved)(using scope),
+        () => syncFocusLayers(run),
+        activeStylesheet,
+      )(using scope)
       effects.applyTo(frame, key => run.host.bounds.current.boundsOf(key))
       paintInspector(frame, run)
       syncTaskbar(using scope)
@@ -1041,7 +1158,7 @@ trait TuiApp:
         true
       case KeyMatch.NoMatch       =>
         val typed = prefix.keys :+ key
-        val keys  = frameworkKeys
+        val keys  = effectiveFrameworkKeys
         if keys.continues(typed) then
           pendingKeys.start(typed)
           true
@@ -1051,7 +1168,7 @@ trait TuiApp:
             .getOrElse(key.code == KeyCode.Escape || routeFresh(key, run, handle))
 
   private def routeFresh(key: KeyEvent, run: RunState, handle: RunnerHandle): Boolean =
-    val keys     = frameworkKeys
+    val keys     = effectiveFrameworkKeys
     val consumed = FrameworkKeys.current.withValue(keys)(run.host.dispatchTreeKey(key))
     val bound    = !consumed && !palette.isOpenNow && dispatchBinding(key)
     if consumed || bound || run.host.dispatchNavigationKey(key) then true else handleFrameworkKey(key, run, handle)
@@ -1077,7 +1194,7 @@ trait TuiApp:
     * without going through a signal; opening the palette and quitting each schedule their own redraw.
     */
   private def handleFrameworkKey(key: KeyEvent, run: RunState, handle: RunnerHandle): Boolean =
-    val keys = frameworkKeys
+    val keys = effectiveFrameworkKeys
     frameworkAction(keys.fires(_, key), run, handle).getOrElse {
       if keys.continues(Vector(key)) then
         pendingKeys.start(Vector(key))
@@ -1092,7 +1209,7 @@ trait TuiApp:
     * consumed before quit, including when no selection shows: a copy chord must never fall through to Ctrl+C.
     */
   private def frameworkAction(fired: KeySequence => Boolean, run: RunState, handle: RunnerHandle): Option[Boolean] =
-    val keys    = frameworkKeys
+    val keys    = effectiveFrameworkKeys
     val tracker = run.tracker
     if fired(keys.copySelection) then
       val _ = run.host.copySelection()
@@ -1136,7 +1253,7 @@ trait TuiApp:
     // subscribed before `theme` is asked and whether or not it answers `auto`, so an override that reads
     // `colorSchemeNow` to choose between two palettes of its own is repainted by a mode 2031 report too
     val scheme     = colorSchemeSignal.get(using scope)
-    val configured = theme
+    val configured = watchedTheme.get(using scope).getOrElse(theme)
     configured.resolve(scheme)
 
   /** The debug-border overlay and then the F12 overlay over the frame just composed — see [[Inspector]]. Painted after
@@ -1240,6 +1357,13 @@ trait TuiApp:
     * afterwards. `Unknown` until a run publishes the probe's answer, which every reader takes as dark.
     */
   private val colorSchemeSignal: Signal[ColorScheme] = Signal(ColorScheme.Unknown)
+
+  /** Hot-reloaded config overrides set by [[watchThemeFile]], [[watchStylesheet]], and [[watchKeymap]]. */
+  private val watchedTheme: Signal[Option[Theme]]                        = Signal(None)
+  private val watchedStylesheet: Signal[Option[Stylesheet]]              = Signal(None)
+  private val watchedKeymap: Signal[Option[Map[BindingId, KeySequence]]] = Signal(None)
+  @volatile private var watchedKeyLeader: KeyLeader                      = KeyLeader.default
+  private val activeWatchers: AtomicReference[Vector[FileReloadWatcher]] = AtomicReference(Vector.empty)
 
   /** [[debugLayout]], asked once per app instance rather than once per frame. */
   private lazy val debugLayoutOn: Boolean = debugLayout

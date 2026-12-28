@@ -775,6 +775,17 @@ extension [E <: Element](element: E)
   def key(name: String): element.Self =
     element.withProps(element.props.copy(focusKey = Some(name)))
 
+  /** Assigns a stylesheet `#id` selector identity to this element. Blank names clear the id. */
+  def id(name: String): element.Self =
+    val trimmed = name.trim
+    element.withProps(element.props.copy(styleId = Option.when(trimmed.nonEmpty)(trimmed)))
+
+  /** Adds one or more stylesheet `.class` names to this element (whitespace-separated tokens are also split). */
+  def classes(names: String*): element.Self =
+    val added = names.iterator.flatMap(_.split("\\s+")).map(_.trim).filter(_.nonEmpty).toSet
+    if added.isEmpty then element.withProps(element.props)
+    else element.withProps(element.props.copy(styleClasses = element.props.styleClasses ++ added))
+
 /** Layout constraints — how much space the element claims inside its container. */
 extension [E <: Element](element: E)
 
