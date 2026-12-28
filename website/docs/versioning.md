@@ -48,16 +48,28 @@ coordinates to `com.worxbend` when moving to `0.18.3`; Scala imports use `io.wor
 ## Upgrading to 0.22.0
 
 0.22.0 adds the optional published module `com.worxbend::tui-zio` (`io.worxbend.tui.zio`)
-for ZIO 2 effects, scoped fibers, `ZStream`, and `SubscriptionRef` integration; applications
-that do not opt into `tui-zio` do not pull in ZIO dependencies. See [ZIO 2 integration](./zio)
-for usage.
+for ZIO 2 effects, scoped fibers, `ZStream`, `SubscriptionRef`, and scoped subprocess
+streaming (`ZioProcess`, `ZioProcessConfig`, `ProcessStatus` — `Running`, `Exited`,
+`Terminated` — feeding `TerminalEmulator`/`TerminalViewState`); applications that do not
+opt into `tui-zio` do not pull in ZIO dependencies. See [ZIO 2 integration](./zio) for
+usage.
 
 It also adds translucent buffer compositing (`.opacity`, `.tint`, `.zIndex`,
 `Buffer.blitComposite`, `Buffer.applyTint`), generalized signal motion (`Interpolable[A]`
 and `signal.springTo`), overlay primitives (`Modal[A]`, `popover`, hover/focus `.tooltip`,
 and `drawer`), 2D horizontal `ScrollView` scrolling, `.sticky` pinned headers, compile-time
-`deriveTable`/`dataTableOf`, color `Heatmap`/`HeatmapOptions`, `Histogram`, and debounced
-`autocomplete.asyncSuggestions`.
+`deriveTable`/`dataTableOf`, color `Heatmap`/`HeatmapOptions`, `Histogram`, debounced
+`autocomplete.asyncSuggestions`, pure-Scala Sixel graphics with Kitty `f=100` PNG
+transmission and opt-in `tmux` DCS passthrough, high-resolution `SubCellBlitter` /
+`ImageBlitter` fallbacks, bounded 2D VT100/xterm `TerminalEmulator` and `TerminalView`,
+`TextArea` IDE ergonomics with Vim mode and four new built-in syntax lexers (`Rust`, `Go`,
+`Java`, `Toml`), TCSS-lite `Stylesheet` cascades with `FileReloadWatcher` live hot-reload,
+secret-safe `accessibleName` announcements across interactive widgets, transport-agnostic
+`StreamBackend` (with `Backend.usesProcessStdio`), opt-in Unix-domain-socket
+`DevToolsSink` (`RunnerConfig.devToolsSocket`, retaining a default-free 10-field `apply`
+overload to preserve binary compatibility), deterministic `FuzzHarness`, and interactive
+`GoldenReviewer` (`GoldenReviewSession`, `GoldenDiff`, `ReviewDecision`, `DiffViewMode`,
+`ReviewSummary`).
 
 Recompile downstream applications when moving from `0.21.2`:
 
@@ -71,16 +83,18 @@ Recompile downstream applications when moving from `0.21.2`:
   appended a trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`). Named
   construction and `copy` remain source-compatible; positional pattern matches
   (`case Image(pixels) =>`, `case PixelImageOptions(fit, aspect, bg) =>`) and bytecode
-  referencing `<init>`, `apply`, `copy`, `unapply`, or `$default$2`/`$default$4` descriptors
-  from `0.21.2` must be updated/recompiled.
+  referencing `<init>`, `apply`, `copy`, or `unapply` descriptors from `0.21.2` must be
+  updated/recompiled (`$default$2` on `Image` and `$default$4` on `PixelImageOptions` are
+  new in `0.22.0`).
 - **`Signal.animateTo` now takes `using Interpolable[A]`.** Its JVM descriptor changed from
   `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
   consumers and a source break for callers passing an explicit `AnimatedValue[A]` context
   argument). `AnimatedValue` is deprecated in favor of `io.worxbend.tui.core.Interpolable`.
 - **`ElementProps` grew from 27 to 33 fields** (`opacity`, `tint`, `zIndex`, `sticky`, `styleId`,
   `styleClasses`). This changes the primary constructor, `apply`, `copy`, `unapply`, and
-  `$default$N` descriptors for bytecode referencing `ElementProps` directly; source callers
-  using factories and fluent builders remain compatible.
+  `$default$N` descriptors for positional pattern matches (`case ElementProps(...)`) and
+  bytecode referencing `ElementProps` directly; source callers using factories and fluent
+  builders remain compatible.
 - **`Heatmap` now takes `HeatmapOptions` instead of `style: Style`.** This breaks both
   source and binary callers passing `style` positionally or by name, reading `.style`, calling
   `.copy(style = ...)`, or destructuring `case Heatmap(values, style)`:
@@ -101,9 +115,10 @@ Recompile downstream applications when moving from `0.21.2`:
   must be updated/recompiled.
 - **`Lexer.forName` / `Language.of` now resolve `rust`/`rs`, `go`/`golang`, `java`, and `toml`**
   to the new built-in lexers instead of returning `None` / `Language.Generic`.
-- **`ScrollView` inserted `showHorizontalScrollbar` and `contentWidth` before `contentIdentity`.**
+- **`ScrollView` grew from 6 to 8 fields (inserted `showHorizontalScrollbar: Boolean = true` and `contentWidth: Option[Int] = None` before `contentIdentity`).**
   This shifts `$default$4..$default$6` to `$default$6..$default$8`, changes its JVM
-  descriptors, and breaks positional 4-, 5-, or 6-argument callers against `0.21.2`.
+  descriptors, and breaks positional 4-, 5-, or 6-argument callers and positional
+  `case ScrollView(...)` pattern matches against `0.21.2`.
   Switch to named arguments:
 
   ```scala

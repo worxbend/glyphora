@@ -65,6 +65,8 @@ object Counter extends CounterApp
   frame is drawn.
 - `onUnhandledCause(cause)` runs on the render thread for failures and defects escaping
   forked effects. Pure interrupts are ignored. The default displays an error toast.
+- `forkZio(effect)` and `forkLatestZio(key)(effect)` fork scoped effects from handlers or
+  lifecycle hooks onto `zioBridge` (`forkLatestZio` cancels any prior fiber under `key`).
 - `onStop()` clears `zioBridge`, marks the bridge as stopping, and runs `onStopZio` on a ZIO
   worker thread while waiting on the render thread for at most `stopTimeout` (5 seconds by
   default, wall-clock). Because the render thread is waiting during shutdown, `onStopZio`
@@ -150,12 +152,31 @@ ordering rules:
 fallback, `ZioPrompt.scripted(answers, echo)` for tests and unattended runs):
 
 - `text`, `password`, `confirm`, `select`, `multiSelect`, `number`, `path`, `task`, `loader`
+- `required` (re-exported `Prompt.required` validator for non-blank input)
 - `form[A]` (compile-time `Mirror.ProductOf[A]` derivation, zero reflection) and
   `formOf(spec, validators*)`
 
 Interrupting a prompt fiber requests stop on any active inline prompt render loop and
 interrupts the worker thread cleanly, clearing its interrupt flag before returning it to
 the blocking pool.
+
+## Subprocess streaming (`ZioProcess`)
+
+`ZioProcess.spawn` (exported from `io.worxbend.tui.zio.*`) starts a scoped
+`ProcessBuilder` subprocess using explicit `argv` (never shell-interpolated) and feeds
+incrementally decoded UTF-8 output onto the `ZioBridge` render thread in coalesced
+batches:
+
+- `ZioProcessConfig`: `command`, `workingDirectory`, `environment`, `inheritEnvironment`,
+  `redirectErrorStream`, `chunkSize`, `flushInterval`, `shutdownGrace`,
+  `inputQueueCapacity`, and `maxPendingChars` (all validated before spawning).
+- `ProcessStatus`: `Running`, `Exited(exitCode)`, and `Terminated(exitCode)`.
+- `ZioProcess`: `pid`, `status`, `awaitExit`, bounded non-blocking `send(text)` /
+  `sendInput(bytes)`, and idempotent `terminate` (`destroy` → wait `shutdownGrace` →
+  `destroyForcibly`).
+- Both `spawn(config, target)` overloads accept either `TerminalEmulator` or
+  `TerminalViewState`. When `redirectErrorStream` is `false`, stdout and stderr are
+  flushed line-atomically per stream so competing output cannot splice mid-line.
 
 ## Example
 

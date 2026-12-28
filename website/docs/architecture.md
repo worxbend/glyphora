@@ -44,7 +44,7 @@ example, `tui-widgets` with a backend of your own, skipping the DSL entirely).
 | `tui-runtime` | `Signal`/`Computed`, render thread, runner loop, tick clocks (`Stopwatch`/`Timer`), `DevToolsSink` (opt-in Unix domain socket telemetry) | [tui-runtime](pathname:///api/runtime/) |
 | `tui-dsl` | `TuiApp`, `Element` tree, focus/mouse routing, chrome presets, screens/toasts/palette | [tui-dsl](pathname:///api/dsl/) |
 | `tui-macros` | `deriveForm`/`FormFieldType` — compile-time only, keeps native-image reflect-config-free | [tui-macros](pathname:///api/macros/) |
-| `tui-zio` | optional ZIO 2 integration (`ZioTuiApp`, `ZioTui`, `ZioBridge`, `ZStream` & `SubscriptionRef` adapters, hooks) | [tui-zio](pathname:///api/zio/) |
+| `tui-zio` | optional ZIO 2 integration (`ZioTuiApp`, `ZioTui`, `ZioBridge`, `ZioProcess`, `ZioPrompt`, `StreamStatus`, `ZStream` & `SubscriptionRef` adapters, hooks) | [tui-zio](pathname:///api/zio/) |
 | `tui-test` | `Pilot` driver, buffer assertions, golden frames, `GoldenReviewer`, `FuzzHarness` — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
 
 ## tui-core
@@ -105,6 +105,10 @@ maximum-stability tier everything else builds on:
   time they are handed: they hold no clock, own no thread, and touch no terminal,
   which is why they live down here where `tui-widgets` and `tui-runtime` can both
   reach them. See [Motion](./motion).
+- **Terminal emulation & graphics payloads**: `TerminalEmulator` (bounded 2D VT100/xterm
+  state machine with primary/alternate screens, scroll margins, SGR, and sanitized OSC 8
+  hyperlinks), `Interpolable[A]` (generalized signal interpolation), and
+  `GraphicPlacement` / `GraphicPayload` (validated terminal image payloads).
 
 ```scala
 import io.worxbend.tui.core.*
@@ -202,9 +206,9 @@ The second half — getting the payload to the terminal untouched — is
 The terminal backend layer. Everything above (`tui-runtime`, widgets, DSL) talks to
 `Backend` only:
 
-- **`Backend`** — raw mode, alternate screen, cursor visibility, mouse capture,
-  diff-based `draw(buffer)`, `readEvent(timeout)`. All fallible operations return
-  `Either[BackendError, A]`. A second group of operations is optional: `setTitle`
+- **`Backend`** — raw mode, alternate screen, cursor visibility **and position**,
+  mouse capture, diff-based `draw(buffer)`, `readEvent(timeout)`. All fallible operations
+  return `Either[BackendError, A]`. A second group of operations is optional: `setTitle`
   (the window or tab title), `clearRegion(ClearType)` (erase the whole display, or
   only from the cursor down, or only the current line — what an app that does not own
   the whole screen needs), `requestFullRedraw()` (throw away the diff baseline, so the
@@ -218,9 +222,6 @@ The terminal backend layer. Everything above (`tui-runtime`, widgets, DSL) talks
   so that it keeps its styling). Each has
   a default body that succeeds and does nothing, so a backend can implement as much or
   as little of it as its device supports.
-- **`Backend`** — raw mode, alternate screen, cursor visibility **and position**,
-  mouse capture, diff-based `draw(buffer)`, `readEvent(timeout)`. All fallible
-  operations return `Either[BackendError, A]`.
   `setCursorPosition(position)` parks the terminal's *own* caret on a cell. That
   caret is not the highlighted block a text widget paints: it is the one an input
   method editor (the software that turns keystrokes into a Chinese, Japanese or
@@ -341,6 +342,12 @@ The terminal backend layer. Everything above (`tui-runtime`, widgets, DSL) talks
   codes that several emulators do not implement — the encoder falls back to the
   absolute form for that run.
 - **`HeadlessBackend`** — in-memory backend for the `Pilot` end-to-end test harness.
+- **`StreamBackend`** — transport-agnostic `Backend` over an arbitrary
+  `(InputStream, OutputStream)` pair for SSH, WebSocket, and multi-session hosting.
+  Performs zero process-global `System.in`/`System.out`/TTY/signal mutations, overrides
+  `Backend.usesProcessStdio` to `false` (so `TuiApp` defaults `CaptureStdio.Off`),
+  serializes writes under a private lock, and exposes thread-safe `postResize(size)`,
+  `wake()`, and idempotent `close()`.
 
 The trait is deliberately JLine-free: a fake backend can implement it without
 importing a single JLine type, and every example runs against `HeadlessBackend` in
@@ -382,12 +389,6 @@ The mid-level framework tier:
   `MaxMessageBytes = 16_384`) drained on a daemon writer thread over non-blocking
   channels so the render thread never blocks. Configured via
   `RunnerConfig.withDevToolsSocket(path)` or `GLYPHORA_DEVTOOLS_SOCKET`.
-- **`StreamBackend` (in `tui-terminal`)** — transport-agnostic `Backend` over an
-  arbitrary `(InputStream, OutputStream)` pair for SSH, WebSocket, and multi-session
-  hosting. Performs zero process-global `System.in`/`System.out`/TTY/signal mutations,
-  overrides `Backend.usesProcessStdio` to `false` (so `TuiApp` defaults
-  `CaptureStdio.Off`), serializes writes under a private lock, and exposes thread-safe
-  `postResize(size)`, `wake()`, and idempotent `close()`.
 - **`CaptureStdio` / `LogRing` / `JulBridge`** — what the run does with
   `System.out`/`System.err`, a thread-safe bounded ring of `LogRecord`s, and the
   `java.util.logging.Handler` that feeds it (a handler, not a `System.LoggerFinder`, so
@@ -454,6 +455,19 @@ constraint that keeps GraalVM native-image builds free of reflect-config JSON.
   the original parser instances: parse errors precede construction of the candidate,
   and typed checks run after construction but before publication. See
   [Forms & validation](./forms-and-validation).
+- **`deriveTable[A]` / `TableCellType[A]` / `TableSpec[A]`** derive typed table
+  columns, alignments, and sort comparators from a case class via `Mirror.ProductOf`
+  (zero reflection) for `dataTableOf`.
+- **`Codec[A]` / `deriveCodec[A]`** and **`Pretty[A]` / `derivePretty[A]`** provide
+  compile-time serialization (backing `persisted`) and structured formatting (backing
+  `inspect`).
+
+## tui-zio
+
+Optional ZIO 2 integration (`com.worxbend::tui-zio`): `ZioTuiApp`/`SimpleZioTuiApp`,
+`ZioTui`, `ZioBridge[+R]`, `ZioSignals`, `ZioHooks` (including `StreamStatus[A]`),
+`ZioPrompt`, and scoped subprocess streaming via `ZioProcess` (`ZioProcessConfig`,
+`ProcessStatus`). See [ZIO 2 integration](./zio).
 
 CI enforces the zero-reflection rule with a grep over all main sources.
 

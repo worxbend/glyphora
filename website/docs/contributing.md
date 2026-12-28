@@ -98,7 +98,7 @@ python scripts/verify-packaged-consumer.py
 
 The workflow check downloads a checksum-verified actionlint binary for Linux x64 and
 checks action pins, timeouts, permissions, and the complete exact-tag publication gate.
-The packaged-consumer check resolves all seven staged artifacts outside the source
+The packaged-consumer check resolves all eight staged artifacts outside the source
 module graph. Neither command publishes remotely. `python scripts/ci-examples.py discover`
 lists the validated examples; `smoke-native` checks their built binaries with a bounded
 non-TTY run.

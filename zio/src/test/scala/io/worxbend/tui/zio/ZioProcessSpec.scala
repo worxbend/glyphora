@@ -491,6 +491,70 @@ final class ZioProcessSpec extends AnyFunSuite:
     capped.close()
     assert(exited.await(2L, java.util.concurrent.TimeUnit.SECONDS), "close() must unblock append()")
 
+  test("OutputCoalescer.appendStream keeps lines atomic across streams and flushes on finish or idle"):
+    val coalescer = new OutputCoalescer(maxPendingChars = 256, idleFlushNanos = 50_000_000L)
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stderr, "err-line-199")
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stdout, "STDOUT_OK\n")
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stderr, "9-xxxx\n")
+
+    val batch1 = coalescer.drain(System.nanoTime()).getOrElse(fail("expected atomic lines"))
+    assert(batch1.text == "STDOUT_OK\nerr-line-1999-xxxx\n")
+    coalescer.ack(batch1)
+
+    // Partial fragment stays buffered until idle deadline elapses.
+    val t0        = System.nanoTime()
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stdout, "prompt> ")
+    assert(coalescer.drain(t0 + 10_000_000L).isEmpty)
+    val idleBatch = coalescer.drain(t0 + 100_000_000L).getOrElse(fail("expected idle partial flush"))
+    assert(idleBatch.text == "prompt> ")
+    coalescer.ack(idleBatch)
+
+    // finishStream flushes trailing un-newlined data immediately without touching the other stream.
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stderr, "tail")
+    coalescer.appendStream(OutputCoalescer.StreamKind.Stdout, "still-open")
+    coalescer.finishStream(OutputCoalescer.StreamKind.Stderr)
+    val finBatch = coalescer.drain(System.nanoTime()).getOrElse(fail("expected finishStream flush"))
+    assert(finBatch.text == "tail")
+    coalescer.ack(finBatch)
+    coalescer.finishStream(OutputCoalescer.StreamKind.Stdout)
+    val outFin   = coalescer.drain(System.nanoTime()).getOrElse(fail("expected stdout finishStream flush"))
+    assert(outFin.text == "still-open")
+    coalescer.ack(outFin)
+
+    // Oversized un-newlined partial flushes into pending instead of deadlocking when maxPendingChars is reached.
+    val tight      = new OutputCoalescer(maxPendingChars = 8, idleFlushNanos = Long.MaxValue / 2L)
+    tight.appendStream(OutputCoalescer.StreamKind.Stderr, "12345678")
+    val writerDone = CountDownLatch(1)
+    val writer     = new Thread(() =>
+      tight.appendStream(OutputCoalescer.StreamKind.Stdout, "AB")
+      tight.appendStream(OutputCoalescer.StreamKind.Stderr, "90")
+      tight.finishStream(OutputCoalescer.StreamKind.Stdout)
+      tight.finishStream(OutputCoalescer.StreamKind.Stderr)
+      writerDone.countDown()
+    )
+    writer.setDaemon(true)
+    val collected  = new StringBuilder()
+    val stop       = AtomicBoolean(false)
+    val consumer   = new Thread(() =>
+      while !stop.get() do
+        tight.drain(0L).foreach { b =>
+          collected.synchronized { val _ = collected.append(b.text) }
+          tight.ack(b)
+        }
+        Thread.sleep(2L)
+    )
+    consumer.setDaemon(true)
+    consumer.start()
+    writer.start()
+    try
+      assert(writerDone.await(2L, java.util.concurrent.TimeUnit.SECONDS), "saturation must not deadlock")
+      waitUntil(collected.synchronized(collected.toString()).length == 12, timeoutMs = 2000L)
+    finally
+      stop.set(true)
+      tight.close()
+      consumer.join(2000L)
+      writer.join(2000L)
+
   test("makeFlushOnce never duplicates output when interrupted concurrently with render-thread delivery"):
     withBridge { bridge => loop =>
       given ZioBridge[Any] = bridge

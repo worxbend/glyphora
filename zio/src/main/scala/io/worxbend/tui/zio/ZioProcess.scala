@@ -42,7 +42,8 @@ final case class ZioProcessConfig(
   * Every operation is safe to call from any fiber:
   *   - [[send]] and [[sendInput]] perform non-blocking bounded enqueue onto a single stdin writer fiber.
   *   - [[awaitExit]] waits on a `Promise` that completes only after the process exits, reader fibers drain, and the
-  *     final output batch has been flushed on the render thread (or skipped if the bridge is already stopping).
+  *     final output batch has been flushed on the render thread (if the bridge is stopping, saturated, or the target
+  *     throws on the final flush, the remaining batch is dropped rather than hanging teardown).
   *   - [[terminate]] is idempotent and follows `destroy() -> wait(shutdownGrace) -> destroyForcibly()`.
   */
 final class ZioProcess private[zio] (
@@ -281,7 +282,12 @@ object ZioProcess:
       terminateStarted <- ZIO.succeed(AtomicBoolean(false))
       terminateDone    <- Promise.make[Nothing, Int]
       abortSignal      <- Promise.make[Nothing, Unit]
-      coalescer        <- ZIO.succeed(new OutputCoalescer(config.maxPendingChars))
+      coalescer        <- ZIO.succeed(
+        new OutputCoalescer(
+          config.maxPendingChars,
+          math.max(OutputCoalescer.DefaultIdleFlushNanos, config.flushInterval.toNanos * 4L),
+        )
+      )
       flushLock        <- Semaphore.make(1)
       stdoutDone       <- ZIO.succeed(CountDownLatch(1))
       stderrDone       <- ZIO.succeed(CountDownLatch(1))
@@ -340,6 +346,7 @@ object ZioProcess:
         config.chunkSize,
         state.coalescer,
         state.stdoutDone,
+        if config.redirectErrorStream then None else Some(OutputCoalescer.StreamKind.Stdout),
       ).interruptible.forkDaemon.map(started.track)
       stderrFiber <-
         if config.redirectErrorStream then
@@ -351,6 +358,7 @@ object ZioProcess:
             config.chunkSize,
             state.coalescer,
             state.stderrDone,
+            Some(OutputCoalescer.StreamKind.Stderr),
           ).interruptible.forkDaemon
             .map(fiber => Some(started.track(fiber)))
       flushOnce = makeFlushOnce(state.coalescer, state.flushLock, feedTarget)
@@ -471,6 +479,7 @@ object ZioProcess:
       chunkSize: Int,
       coalescer: OutputCoalescer,
       done: CountDownLatch,
+      streamKind: Option[OutputCoalescer.StreamKind],
   ): UIO[Unit] =
     ZIO
       .suspendSucceed {
@@ -479,22 +488,32 @@ object ZioProcess:
 
         def appendDecoded(text: String): UIO[Unit] =
           if text.isEmpty then ZIO.unit
-          else ZIO.attemptBlockingInterrupt(coalescer.append(text)).catchAll(_ => ZIO.unit)
+          else
+            streamKind match
+              case Some(kind) =>
+                ZIO.attemptBlockingInterrupt(coalescer.appendStream(kind, text)).catchAll(_ => ZIO.unit)
+              case None       => ZIO.attemptBlockingInterrupt(coalescer.append(text)).catchAll(_ => ZIO.unit)
+
+        def finishStream(): UIO[Unit] =
+          streamKind match
+            case Some(kind) => ZIO.succeed(coalescer.finishStream(kind))
+            case None       => ZIO.unit
 
         def readLoop: UIO[Unit] =
           ZIO
             .attemptBlockingInterrupt(stream.read(buffer))
             .flatMap { count =>
-              if count < 0 then appendDecoded(decoder.finish())
+              if count < 0 then appendDecoded(decoder.finish()) *> finishStream()
               else if count == 0 then readLoop
               else appendDecoded(decoder.decodeChunk(buffer, count)) *> readLoop
             }
-            .catchAll(_ => appendDecoded(decoder.finish()))
+            .catchAll(_ => appendDecoded(decoder.finish()) *> finishStream())
 
         readLoop
       }
       .ensuring(
         ZIO.succeed {
+          streamKind.foreach(coalescer.finishStream)
           closeQuietly(stream)
           done.countDown()
         }
@@ -523,11 +542,15 @@ object ZioProcess:
         for
           _ <- closeStdinAction
           _ <- awaitReader(stdoutStream, stdoutFiber, state.stdoutDone, state.abortSignal, config.shutdownGrace)
-          _ <- stderrFiber match
-            case Some(fiber) =>
-              awaitReader(stderrStream, fiber, state.stderrDone, state.abortSignal, config.shutdownGrace)
-            case None        => ZIO.unit
+            .zipPar(
+              stderrFiber match
+                case Some(fiber) =>
+                  awaitReader(stderrStream, fiber, state.stderrDone, state.abortSignal, config.shutdownGrace)
+                case None        => ZIO.unit
+            )
+            .unit
           _ <- tickerFiber.interrupt
+          _ <- ZIO.succeed(state.coalescer.flushAllPartials())
           // If the render bridge is stopping, saturated, or target throws, still finalize cleanly without hanging.
           _ <- flushOnce.catchAllCause(_ => ZIO.unit)
         yield ()
@@ -582,24 +605,76 @@ object ZioProcess:
   * Enforces `pendingChars + inFlightChars <= maxPendingChars` so fast producers block on backpressure rather than
   * exhausting heap memory, and stores requeued batches in an `ArrayDeque` for O(1) front requeue.
   */
-private[zio] final class OutputCoalescer(private val maxPendingChars: Int):
+private[zio] object OutputCoalescer:
+  enum StreamKind:
+    case Stdout, Stderr
+
+  private[zio] val DefaultIdleFlushNanos: Long = 100_000_000L
+
+private[zio] final class OutputCoalescer(
+    private val maxPendingChars: Int,
+    private val idleFlushNanos: Long = OutputCoalescer.DefaultIdleFlushNanos,
+):
+  import OutputCoalescer.StreamKind
+
   final class Batch private[OutputCoalescer] (val text: String):
     private val settled                           = AtomicBoolean(false)
     private[OutputCoalescer] def claim(): Boolean = settled.compareAndSet(false, true)
 
+  private final class PartialLine:
+    val buffer: java.lang.StringBuilder = new java.lang.StringBuilder()
+    var lastAppendNanos: Long           = 0L
+
   private val lock          = new AnyRef
   private val requeued      = new ArrayDeque[String]()
   private val pending       = new java.lang.StringBuilder()
+  private val stdoutPartial = new PartialLine
+  private val stderrPartial = new PartialLine
   private var pendingChars  = 0
+  private var partialChars  = 0
   private var inFlightChars = 0
   private var closed        = false
+
+  private def partialSlot(kind: StreamKind): PartialLine =
+    kind match
+      case StreamKind.Stdout => stdoutPartial
+      case StreamKind.Stderr => stderrPartial
+
+  private def safeTake(chunk: String, offset: Int, maxTake: Int): Int =
+    if maxTake > 1 && Character.isHighSurrogate(chunk.charAt(offset + maxTake - 1)) then maxTake - 1
+    else maxTake
+
+  private def flushPartialLocked(slot: PartialLine): Unit =
+    val slotLen = slot.buffer.length
+    if slotLen > 0 then
+      val _ = pending.append(slot.buffer)
+      pendingChars += slotLen
+      partialChars -= slotLen
+      slot.buffer.setLength(0)
+
+  private def flushPartialPrefixLocked(slot: PartialLine, chunk: String, start: Int, end: Int): Unit =
+    flushPartialLocked(slot)
+    val added = end - start
+    if added > 0 then
+      val _ = pending.append(chunk, start, end)
+      pendingChars += added
+
+  private def flushAllPartialsLocked(): Unit =
+    flushPartialLocked(stdoutPartial)
+    flushPartialLocked(stderrPartial)
+
+  private def flushIdlePartialsLocked(nowNanos: Long): Unit =
+    if stdoutPartial.buffer.length > 0 && nowNanos - stdoutPartial.lastAppendNanos >= idleFlushNanos then
+      flushPartialLocked(stdoutPartial)
+    if stderrPartial.buffer.length > 0 && nowNanos - stderrPartial.lastAppendNanos >= idleFlushNanos then
+      flushPartialLocked(stderrPartial)
 
   def append(chunk: String): Unit =
     if chunk.nonEmpty then
       lock.synchronized {
         var offset = 0
         while offset < chunk.length && !closed do
-          val space = maxPendingChars - pendingChars - inFlightChars
+          val space = maxPendingChars - pendingChars - inFlightChars - partialChars
           if space <= 0 then lock.wait()
           else
             val remaining = chunk.length - offset
@@ -608,13 +683,59 @@ private[zio] final class OutputCoalescer(private val maxPendingChars: Int):
               pendingChars += remaining
               offset = chunk.length
             else
-              var take = space
-              if take > 1 && Character.isHighSurrogate(chunk.charAt(offset + take - 1)) then take -= 1
+              val take = safeTake(chunk, offset, space)
               val end  = offset + take
               val _    = pending.append(chunk, offset, end)
               pendingChars += take
               offset = end
       }
+
+  /** Appends decoded output for one stream when stdout and stderr are unmerged.
+    *
+    * Complete `\n`-terminated prefixes are moved into the shared queue atomically under `lock` so competing streams
+    * cannot splice mid-line. Trailing incomplete fragments remain buffered until `\n`, [[finishStream]], idle expiry
+    * during [[drain]], or full-buffer saturation (to prevent backpressure deadlock).
+    */
+  def appendStream(kind: StreamKind, chunk: String): Unit =
+    if chunk.nonEmpty then
+      lock.synchronized {
+        val slot   = partialSlot(kind)
+        var offset = 0
+        while offset < chunk.length && !closed do
+          val used = pendingChars + inFlightChars + partialChars
+          if used >= maxPendingChars then
+            if pendingChars == 0 && inFlightChars == 0 && partialChars > 0 then flushAllPartialsLocked()
+            else lock.wait()
+          else
+            val space = maxPendingChars - used
+            val nlIdx = chunk.indexOf('\n', offset)
+            if nlIdx >= 0 && nlIdx - offset + 1 <= space then
+              flushPartialPrefixLocked(slot, chunk, offset, nlIdx + 1)
+              offset = nlIdx + 1
+            else if nlIdx >= 0 then
+              val take = safeTake(chunk, offset, space)
+              flushPartialPrefixLocked(slot, chunk, offset, offset + take)
+              offset += take
+            else
+              val remaining = chunk.length - offset
+              val take      =
+                if remaining <= space then remaining
+                else safeTake(chunk, offset, space)
+              val _         = slot.buffer.append(chunk, offset, offset + take)
+              partialChars += take
+              slot.lastAppendNanos = System.nanoTime()
+              offset += take
+      }
+
+  def finishStream(kind: StreamKind): Unit =
+    lock.synchronized {
+      if !closed then flushPartialLocked(partialSlot(kind))
+    }
+
+  def flushAllPartials(): Unit =
+    lock.synchronized {
+      if !closed then flushAllPartialsLocked()
+    }
 
   def requeueFront(batch: Batch): Unit =
     if batch.claim() then
@@ -633,8 +754,11 @@ private[zio] final class OutputCoalescer(private val maxPendingChars: Int):
         lock.notifyAll()
       }
 
-  def drain(): Option[Batch] =
+  def drain(): Option[Batch] = drain(System.nanoTime())
+
+  def drain(nowNanos: Long): Option[Batch] =
     lock.synchronized {
+      flushIdlePartialsLocked(nowNanos)
       if pendingChars == 0 then None
       else
         val text =
@@ -659,6 +783,9 @@ private[zio] final class OutputCoalescer(private val maxPendingChars: Int):
       requeued.clear()
       pending.setLength(0)
       pendingChars = 0
+      stdoutPartial.buffer.setLength(0)
+      stderrPartial.buffer.setLength(0)
+      partialChars = 0
       lock.notifyAll()
     }
 

@@ -325,4 +325,4 @@ The complete pattern is in [Async work & timers](./async-and-timers).
   render-thread rules.
 - [Widget catalog](./widgets) — choose the right building blocks.
 - [The app shell](./app-shell) — themes, sidebars, screens, toasts, and the palette.
-- [Examples](./examples) — run twelve complete applications from the repository.
+- [Examples](./examples) — run thirteen complete applications from the repository.

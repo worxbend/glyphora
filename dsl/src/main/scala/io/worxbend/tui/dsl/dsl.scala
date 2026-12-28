@@ -130,10 +130,11 @@ export Element.{
   windowStack,
   wizard,
 }
-// Form signatures are part of the one-import application surface too. `Codec` is the context bound of `persisted`, and
+// Form and table signatures are part of the one-import application surface too. `Codec` is the context bound of `persisted`, and
 // an app teaching the derivation about its own type writes `given Codec[Mine] = Codec.atom(...)`, so it is named here;
-// `deriveCodec` stays behind the macros import with `deriveForm`, because `Codec.derived` already summons it for every
-// mirrored type and the explicit form is only ever written beside a type definition.
+// `deriveCodec`, `deriveForm`, and `deriveTable` (along with `FormFieldType`/`TableCellType`) stay behind the macros
+// import, because `Codec.derived` already summons `deriveCodec` for every mirrored type and the explicit derivations
+// are only ever written beside a type definition.
 export io.worxbend.tui.macros.{
   Codec,
   DerivedField,
@@ -155,16 +156,16 @@ export io.worxbend.tui.macros.{Pretty, PrettyEntry, PrettyField, PrettyShape}
 // `Cell` and `Signal.apply` wants a `SignalEquality`, so each of those is here too; each spent several releases
 // missing, which is what `OneImportSurfaceSpec` now reads the constructors out of the sources to prevent. The
 // regression tests are that suite, `OneImportSpec` (compiled from a package other than this one) and the examples
-// directory — eight of the ten example apps take `io.worxbend.tui.dsl.*` and nothing else from glyphora; `form-demo`
-// adds only `io.worxbend.tui.macros.deriveForm`, a genuinely separate module a form-less app never touches, and
-// `loadtest` separately imports `io.worxbend.tui.runtime.Async`. An example that needs a second glyphora import means
-// this list is short.
+// directory — ten of the thirteen example apps take `io.worxbend.tui.dsl.*` and nothing else from glyphora;
+// `form-demo` adds only `io.worxbend.tui.macros.deriveForm`, `loadtest` separately imports `io.worxbend.tui.runtime.Async`,
+// and `zio-monitor` imports `io.worxbend.tui.zio.*`. An example that needs a second glyphora import means this list is short.
 //
 // The boundary runs where a name stops being something an application *writes* and becomes something it would only
 // write while implementing a lower tier. Backend-implementation vocabulary (`TerminalCapabilities`, `Support`,
 // `WindowSize`, `CursorShape`, …), `Frame` (the `ElementHost` embedding seam for a host that already owns a
 // `TerminalRunner`), the `Buffer`/`Line`/`Span` encoding knobs (`DiffDirective`, `TrailingCellPolicy`, `WidthMode`,
-// `StyledGrapheme`), the `deriveForm`/`FormFieldType`/`Field` derivation extension point and the `hex"…"` colour
+// `StyledGrapheme`), the `deriveForm`/`FormFieldType`/`deriveTable`/`TableCellType`/`Field` derivation extension points
+// and the `hex"…"` colour
 // literal stay behind `io.worxbend.tui.terminal`, `core` and `macros` on purpose: the code that needs them is already
 // a backend, a widget or a derivation, and is reaching into that module deliberately. (`key"…"` *is* forwarded, below,
 // because a binding is written in every app; a colour literal is written in a theme, which is `core` territory.)

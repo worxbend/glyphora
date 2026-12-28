@@ -16,6 +16,7 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `examples/zio-monitor`: first CI-verified `tui-zio` GraalVM `--no-fallback` example demonstrating `ZioTuiApp[MonitorService]`, `syncSubscriptionRefSampled`, `pipeStreamSampled`, `useZStreamSampled`, and `useZStreamStatus`.
   - `ZioTuiApp[R]` / `SimpleZioTuiApp` with managed `ZLayer` lifecycle, `onStartZio` / `onStopZio`, `onUnhandledCause`, and `forkZio` / `forkLatestZio` / `bindingZio` / `buttonZio` helpers.
   - `ZioTui.run` and `ZioTui.runWith` running a `TuiApp` on the blocking pool with clean fiber-interruption teardown.
+  - `ZioProcess`, `ZioProcessConfig`, and `ProcessStatus` (`Running`, `Exited`, `Terminated`): managed, scoped `ProcessBuilder` bridge decoding stdout/stderr incrementally as UTF-8 into coalesced batches on the `ZioBridge` render thread for `TerminalEmulator` or `TerminalViewState`, with bounded non-blocking stdin (`send`/`sendInput`), idempotent `terminate`, `awaitExit`, and per-stream line-atomic flushing when `redirectErrorStream = false`.
 - Translucent buffer compositing and general z-ordering:
   - `core`: `Buffer.applyTint(region, color, alpha)` and `Buffer.blitComposite(source, destination, opacity, tint)` (with a 1-arg overload defaulting to `source.area.position`), clamping alpha/opacity to `0.0..1.0` (`NaN` -> `0.0`), preserving underneath glyphs for unstyled blanks, and sharing wide-grapheme seam blanking with `blit`.
   - `dsl`: `.opacity(alpha)`, `.tint(color, alpha)`, and `.zIndex(z)` fluent builders backed by `ElementProps`, offscreen scratch-buffer compositing via `CompositeElement` in `FocusPass` and `PortalElement`, and stable `zIndex` sorting in `LayersElement` and `PortalQueue`.
@@ -60,21 +61,37 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `terminal`: added `StreamBackend` over arbitrary `(InputStream, OutputStream)` pairs for SSH, WebSocket, and multi-session hosting with zero process-global `System.in`/`System.out`/TTY/signal mutation, serialized writes, lazy daemon UTF-8 reader with exact EOF semantics, thread-safe `postResize(size)`, `wake()`, and idempotent `close()`. Added `Backend.usesProcessStdio: Boolean = true` (`StreamBackend` and `PrintBackend` override to `false`) so `TuiApp.withStdioDefault` leaves `CaptureStdio.Off` for session/print backends without `isInstanceOf`.
   - `runtime`: added `DevToolsSink` publishing bounded NDJSON telemetry over JDK 25 `UnixDomainSocketAddress` with symlink refusal, `0700`/`0600` private permissions, and a drop-oldest ring buffer (`MaxPending = 1024`, `MaxMessageBytes = 16_384`) drained non-blockingly on a daemon writer thread. Wired via `RunnerConfig.devToolsSocket` / `.withDevToolsSocket(path)` (preserving the default-free 10-field `MouseCaptureMode` `apply` overload) and optional `GLYPHORA_DEVTOOLS_SOCKET`; the runner automatically emits `frame_timing` and `event` (with `KeyCode.Char` payloads redacted), while `focus` and `log` require explicit calls to `DevToolsSink.emitFocus` / `emitLog`.
   - `test-support`: added deterministic SplitMix64 `FuzzGen` and `FuzzHarness` (`check`/`checkAt`) with exact seed/iteration failure replay, plus fuzz/property suites covering `AnsiParser`, `TerminalEmulator`, `LayoutSolver`, `GridLayout`, `Buffer.blitComposite`, `CharWidth`, `InputDecoder`, `MouseReports`, `SixelEncoder`, `AnsiSequences.tmuxPassthrough`, `MarkdownParser`, `Histogram.fromValues`, `SubCellBlitter`, `TextArea` (Vim modal transitions, bounded bracket matching, `toggleLineComment`), `TableSpec` derivation/sorting total-order laws, and `Stylesheet.parse`.
+  - `test-support`: added interactive `GoldenReviewer` and `GoldenReviewSession` with `GoldenDiff`, `ReviewDecision` (`Pending`, `Accepted`, `Rejected`), `DiffViewMode` (`SideBySide`, `Unified`), and `ReviewSummary`, depending only on `tui-core`, `tui-terminal`, and `tui-runtime` and writing accepted fixtures through `SafeFixtureName.writeUtf8ContainedNoFollow`.
+
+### Fixed
+
+- `dsl`: re-resolved `Stylesheet` `:focus` rules inside `A11yLint.focusCues` (`9afe8fa9`) so stylesheet-driven focus styles are recognized accurately by accessibility lint checks.
+- `examples/gallery`, `zio`: added gallery pages and golden fixtures for `0.22.0` factories (`drawer`, `histogram`, `popover`, `terminalView`) (`71368e27`).
+
+### Changed
+
+- `core`: memoized `Buffer.blitComposite` and `Buffer.applyTint` style blending (`fe37aa8c`) to eliminate repeated per-cell style allocations.
+- `widgets`, `dsl`: reduced per-pixel and per-node allocations in `SubCellBlitter` and `Stylesheet` (`5f8c625f`).
+- `core`, `terminal`, `dsl`: reduced allocations in `FrameEncoder`, `TerminalEmulator` scrolling, and `SignalMotion` (`772745e2`).
 
 ### Security
 
 - `core`, `terminal`: hardened `GraphicPayload.validateSixelBody` (shared with `SixelEncoder.validateBody`/`wrap`) to bound per-band `$` carriage-return passes (`MaxPassesPerBand = 256`), cap total expanded column writes (`MaxSixelExpandedColumns`) against `!4096~$` decompression-bomb floods, permit at most one `"` raster directive per body with declared width/height cross-checks (`col <= declaredWidth`, `bands <= (declaredHeight + 5) / 6`), and reject truncated or out-of-range raster and palette parameter sequences.
+- `scripts`: stripped `Authorization` headers when following approved GitHub Packages HTTPS blob storage redirects in `scripts/verify-packaged-consumer.py` (`f030cdc7`).
+- `terminal`, `dsl`: prevented `Long` overflow in deadline ceiling conversion (`ceilNanosToMillis`) in `StreamBackend` and `FileReloadWatcher`, and capped `StreamBackend.insertBefore` height at `InputDecoder.MaxWindowDimension` (`1202c98a`).
+- `test-support`: hardened `SafeFixtureName.writeUtf8ContainedNoFollow` (used by `GoldenReviewer`) with atomic temporary-file creation, `SecureDirectoryStream` traversal, and `NOFOLLOW_LINKS` checks against symlink/TOCTOU races (CWE-59, `02fc3290`).
+- Post-`v0.21.2` hardening commits: the four security commits `7df30a8c` (Markdown/table DoS, unsafe URL scheme clearing, `Modifiers.Hidden` redaction across `TextArea`/`TextSelection`/`SearchHighlight`/`Log`, KMP search, `PasteStore` bounds, `AsciicastRecorder` `NOFOLLOW_LINKS`/`0600`), `2154a7e3` (`SafeFixtureName`/`GoldenFrames`/`StyledGoldens`/`Tape` containment & regex safety, bounded example HTTP/process boundaries), `100144dc` (CI `autofix.yml` patch gate, anchored askpass regex, `docs.yml` main guard, `./mill` SHA-256 verification, `export-wiki.mjs` and `generate-width-table.py` hardening), and `c99f2fff` (fail-closed `website/audit-check.mjs`, `.npmrc` `ignore-scripts=true`, exact npm pins, `SECURITY.md`, issue templates, `.gitignore`) landed on `main` after tag `v0.21.2` (`63d61c73`) and ship in `0.22.0` rather than `0.21.2`.
 
 ### Breaking
 
 - `TerminalCapabilities` grew from 15 to 16 fields (appended trailing defaulted `sixelGraphics: Support = Support.Unknown`), and `ImageProtocol` gained `ImageProtocol.Sixel`.
 - `Image` grew from 1 to 2 fields (appended trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`) and `PixelImageOptions` grew from 3 to 4 fields (appended trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`). Named construction and `copy` remain source-compatible, while positional pattern matches (`case Image(pixels) =>`, `case PixelImageOptions(fit, aspect, bg) =>`) and pre-compiled `0.21.2` bytecode must be updated/recompiled.
 - `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments).
-- `ElementProps` grew from 27 to 33 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`, `styleId`, `styleClasses`).
+- `ElementProps` grew from 27 to 33 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`, `styleId`, `styleClasses`), breaking positional pattern matches (`case ElementProps(...)`) and bytecode referencing `ElementProps` directly.
 - `Heatmap`'s second parameter changed from `style: Style = Style.Default` to `options: HeatmapOptions = HeatmapOptions()` (binary and source break for positional/named `style`, `.style`, `.copy(style = ...)`, and pattern matching).
 - `TextAreaOptions` grew from 7 to 11 fields (appended trailing defaulted `autoIndent`, `highlightMatchingBrackets`, `lineCommentPrefix`, and `keymap`). Named construction and `copy` remain source-compatible; positional pattern matches and pre-compiled `0.21.2` bytecode must be updated/recompiled.
 - `Lexer.forName` and `Language.of` now resolve `rust`/`rs`, `go`/`golang`, `java`, and `toml` to the new built-in lexers instead of `None` / `Language.Generic`.
-- `ScrollView` inserted `showHorizontalScrollbar: Boolean = true` and `contentWidth: Option[Int] = None` before `contentIdentity`, `matchStyle`, and `currentMatchStyle`, shifting `$default$4..$default$6` to `$default$6..$default$8` and breaking positional 4/5/6-argument callers and pre-compiled `0.21.2` bytecode.
+- `ScrollView` grew from 6 to 8 fields (inserted `showHorizontalScrollbar: Boolean = true` and `contentWidth: Option[Int] = None` before `contentIdentity`, `matchStyle`, and `currentMatchStyle`), shifting `$default$4..$default$6` to `$default$6..$default$8` and breaking positional 4/5/6-argument callers, positional `case ScrollView(...)` pattern matches, and pre-compiled `0.21.2` bytecode.
 - See [Upgrading to 0.22.0](website/docs/versioning.md#upgrading-to-0220) for migration examples.
 
 ## 0.21.2
