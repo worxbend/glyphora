@@ -14,7 +14,13 @@ final class SyntaxHighlighterSpec extends AnyFunSuite:
     assert(Language.of("Scala") == Language.Scala)
     assert(Language.of("SH") == Language.Bash)
     assert(Language.of("json") == Language.Json)
-    assert(Language.of("rust") == Language.Generic)
+    assert(Language.of("rust") == Language.Rust)
+    assert(Language.of("RS") == Language.Rust)
+    assert(Language.of("go") == Language.Go)
+    assert(Language.of("golang") == Language.Go)
+    assert(Language.of("java") == Language.Java)
+    assert(Language.of("toml") == Language.Toml)
+    assert(Language.of("unknownlang") == Language.Generic)
     assert(Language.of("") == Language.Generic)
 
   test("Scala: keywords, strings and call sites get distinct styles"):
@@ -51,3 +57,107 @@ final class SyntaxHighlighterSpec extends AnyFunSuite:
     assert(styleOf(line, "\"x\"") == theme.string)
     assert(styleOf(line, "7") == theme.number)
     assert(styleOf(line, "thing = ") == theme.default) // no keyword styling in generic mode
+
+  test("Rust: keywords, macros, lifetimes, char literals, numbers, nested block comments and raw strings"):
+    val code =
+      """fn greet<'a>(s: &'a str) {
+        |  /* outer /* inner */ still comment
+        |  end */
+        |  let raw = r#"line 1
+        |  line 2"#;
+        |  let ch = 'x';
+        |  let n = 0xdead_beef + 42u32;
+        |  println!("{}", helper(s));
+        |}""".stripMargin
+    val text = SyntaxHighlighter.highlight(code, Language.Rust, theme)
+    assert(text.plainText == code)
+    assert(styleOf(text.lines(0), "fn") == theme.keyword)
+    assert(styleOf(text.lines(0), "'a") == theme.variable)
+    assert(styleOf(text.lines(1), "/* outer /* inner */ still comment") == theme.comment)
+    assert(styleOf(text.lines(2), "  end */") == theme.comment)
+    assert(styleOf(text.lines(3), "r#\"line 1") == theme.string)
+    assert(styleOf(text.lines(4), "  line 2\"#") == theme.string)
+    assert(styleOf(text.lines(5), "'x'") == theme.string)
+    assert(styleOf(text.lines(6), "0xdead_beef") == theme.number)
+    assert(styleOf(text.lines(6), "42u32") == theme.number)
+    assert(styleOf(text.lines(7), "println!") == theme.function)
+    assert(styleOf(text.lines(7), "helper") == theme.function)
+
+  test("Go: keywords, multiline raw strings, block comments, and hex numbers"):
+    val code =
+      """package main
+        |/* block
+        |comment */
+        |func f() {
+        |  s := `raw\
+        |line`
+        |  n := 0xFF
+        |  defer f()
+        |}""".stripMargin
+    val text = SyntaxHighlighter.highlight(code, Language.Go, theme)
+    assert(text.plainText == code)
+    assert(styleOf(text.lines(0), "package") == theme.keyword)
+    assert(text.lines(1).spans.forall(_.style == theme.comment))
+    assert(text.lines(2).spans.head.style == theme.comment)
+    assert(styleOf(text.lines(3), "func") == theme.keyword)
+    assert(styleOf(text.lines(3), "f") == theme.function)
+    assert(styleOf(text.lines(4), "`raw\\") == theme.string)
+    assert(styleOf(text.lines(5), "line`") == theme.string)
+    assert(styleOf(text.lines(6), "0xFF") == theme.number)
+    assert(styleOf(text.lines(7), "defer") == theme.keyword)
+
+  test("Java: keywords, text blocks, block comments, and hex numbers"):
+    val tq   = "\"\"\""
+    val code =
+      s"""public sealed class App {
+         |  /* javadoc
+         |  line */
+         |  String s = $tq
+         |    hello "world"
+         |    $tq;
+         |  int mask = 0x1F;
+         |}""".stripMargin
+    val text = SyntaxHighlighter.highlight(code, Language.Java, theme)
+    assert(text.plainText == code)
+    assert(styleOf(text.lines(0), "sealed") == theme.keyword)
+    assert(styleOf(text.lines(1), "/* javadoc") == theme.comment)
+    assert(styleOf(text.lines(2), "  line */") == theme.comment)
+    assert(styleOf(text.lines(3), tq) == theme.string)
+    assert(text.lines(4).spans.forall(_.style == theme.string))
+    assert(styleOf(text.lines(6), "0x1F") == theme.number)
+
+  test("Toml: tables, keys, inline tables, multiline basic/literal strings, booleans, numbers, dates and comments"):
+    val tq   = "\"\"\""
+    val code =
+      s"""# config
+         |[package]
+         |name = "glyphora"
+         |enabled = true
+         |count = 0x2a
+         |ratio = 3.14
+         |created = 2026-12-28T03:23:57Z
+         |[[items]]
+         |meta = { owner = "dev", rank = 1 }
+         |basic = $tq
+         |hello \\$tq world
+         |$tq
+         |lit = '''
+         |raw \\ line
+         |'''""".stripMargin
+    val text = SyntaxHighlighter.highlight(code, Language.Toml, theme)
+    assert(text.plainText == code)
+    assert(styleOf(text.lines(0), "# config") == theme.comment)
+    assert(styleOf(text.lines(1), "[package]") == theme.function)
+    assert(styleOf(text.lines(2), "name") == theme.variable)
+    assert(styleOf(text.lines(2), "\"glyphora\"") == theme.string)
+    assert(styleOf(text.lines(3), "true") == theme.keyword)
+    assert(styleOf(text.lines(4), "0x2a") == theme.number)
+    assert(styleOf(text.lines(5), "3.14") == theme.number)
+    assert(styleOf(text.lines(6), "2026-12-28T03:23:57Z") == theme.number)
+    assert(styleOf(text.lines(7), "[[items]]") == theme.function)
+    assert(styleOf(text.lines(8), "owner") == theme.variable)
+    assert(styleOf(text.lines(8), "rank") == theme.variable)
+    assert(styleOf(text.lines(9), tq) == theme.string)
+    assert(text.lines(10).spans.forall(_.style == theme.string))
+    assert(styleOf(text.lines(12), "'''") == theme.string)
+    assert(text.lines(13).spans.forall(_.style == theme.string))

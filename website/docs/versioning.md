@@ -93,6 +93,14 @@ Recompile downstream applications when moving from `0.21.2`:
   // 0.22.0
   Heatmap(values, HeatmapOptions(style = myStyle))
   ```
+- **`TextAreaOptions` grew from 7 to 11 fields** (appended trailing defaulted
+  `autoIndent: Boolean = false`, `highlightMatchingBrackets: Boolean = false`,
+  `lineCommentPrefix: Option[String] = None`, and `keymap: EditKeymap = EditKeymap.Standard`).
+  Named construction and `copy` remain source-compatible; positional pattern matches and
+  bytecode referencing `<init>`, `apply`, `copy`, or `unapply` descriptors from `0.21.2`
+  must be updated/recompiled.
+- **`Lexer.forName` / `Language.of` now resolve `rust`/`rs`, `go`/`golang`, `java`, and `toml`**
+  to the new built-in lexers instead of returning `None` / `Language.Generic`.
 - **`ScrollView` inserted `showHorizontalScrollbar` and `contentWidth` before `contentIdentity`.**
   This shifts `$default$4..$default$6` to `$default$6..$default$8`, changes its JVM
   descriptors, and breaks positional 4-, 5-, or 6-argument callers against `0.21.2`.

@@ -1,6 +1,14 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, CharWidth, Position, Rect, StatefulWidget, Style}
+import io.worxbend.tui.core.{Buffer, CharWidth, KeyCode, KeyEvent, KeyModifiers, Position, Rect, StatefulWidget, Style}
+
+/** Keymap mode for [[TextArea]]. */
+enum EditKeymap:
+  case Standard, Vim
+
+/** Active Vim editing mode when [[TextAreaOptions.keymap]] is [[EditKeymap.Vim]]. */
+enum VimMode:
+  case Normal, Insert, Visual
 
 /** Caller-owned multi-line editing state for [[TextArea]]: an [[EditBuffer]] of many lines.
   *
@@ -170,6 +178,305 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
 
   def newline(): Unit = insert("\n")
 
+  /** Inserts a newline carrying the leading whitespace before the caret (or selection start) onto the new line. */
+  def newlineWithIndent(): Unit =
+    val start  = selection.fold(caret)(_.start)
+    val indent = TextAreaState.leadingWhitespace(clusterLines(start.line).take(start.column))
+    insert("\n" + indent)
+
+  /** Toggles `prefix` across the selected lines (or the caret line when nothing is selected) as a single undo step.
+    * Removes `prefix` when every non-blank line in the range starts with it after leading whitespace; otherwise inserts
+    * it at the minimum leading indent of the non-blank lines (or at column zero on a single blank line).
+    */
+  def toggleLineComment(prefix: String): Unit =
+    if prefix.nonEmpty then
+      val (fromLine, toLine) = selection match
+        case None                      => (caret.line, caret.line)
+        case Some(TextRange(from, to)) =>
+          val last = if to.column == 0 && to.line > from.line then to.line - 1 else to.line
+          (from.line, last)
+      val lines              = clusterLines
+      val range              = fromLine to toLine
+      val rawLines           = range.map(idx => lines(idx).mkString)
+      val nonBlank           = rawLines.filter(line => !line.forall(Character.isWhitespace))
+      val removing           =
+        nonBlank.nonEmpty && nonBlank.forall { line =>
+          val indent = line.takeWhile(Character.isWhitespace).length
+          line.startsWith(prefix, indent)
+        }
+      val minIndent          =
+        if nonBlank.isEmpty then 0
+        else nonBlank.map(line => line.takeWhile(Character.isWhitespace).length).min
+      val updated            =
+        if removing then
+          rawLines.map { line =>
+            if line.forall(Character.isWhitespace) then line
+            else
+              val indent = line.takeWhile(Character.isWhitespace).length
+              line.take(indent) + line.drop(indent + prefix.length)
+          }
+        else if nonBlank.isEmpty then if range.size == 1 then Seq(prefix + rawLines.head) else rawLines
+        else
+          rawLines.map { line =>
+            if line.forall(Character.isWhitespace) then line
+            else line.take(minIndent) + prefix + line.drop(minIndent)
+          }
+      val originalCaret      = caret
+      val prefixClusters     = GraphemeEdit.clustersOf(prefix).size
+      val localIdx           = originalCaret.line - fromLine
+      val lineDelta          =
+        if localIdx >= 0 && localIdx < rawLines.size then
+          val lineText = rawLines(localIdx)
+          if removing && !lineText.forall(Character.isWhitespace) then
+            val indentClusters = TextAreaState.leadingWhitespace(lines(originalCaret.line)).length
+            if originalCaret.column > indentClusters then -prefixClusters else 0
+          else if !removing && ((nonBlank.isEmpty && range.size == 1) || !lineText.forall(Character.isWhitespace)) then
+            prefixClusters
+          else 0
+        else 0
+      breakUndoGroup()
+      replaceRange(
+        TextPosition(fromLine, 0),
+        TextPosition(toLine, lines(toLine).size),
+        updated.mkString("\n"),
+        EditKind.Other,
+      )
+      breakUndoGroup()
+      moveTo(TextPosition(originalCaret.line, math.max(0, originalCaret.column + lineDelta)))
+
+  /** Matching `()`, `[]`, or `{}` pair adjacent to the caret, within `maxScan` characters, in document order. */
+  def matchingBrackets(maxScan: Int = TextArea.MaxBracketScan): Option[(TextPosition, TextPosition)] =
+    TextArea.findMatchingBracket(clusterLines, caret, maxScan)
+
+  // --- Vim modal editing -----------------------------------------------------------------------------------------
+
+  private var currentVimMode: VimMode      = VimMode.Normal
+  private var vimPendingG: Boolean         = false
+  private var vimPendingOp: Option[Char]   = None
+  private var vimRegister: String          = ""
+  private var vimRegisterLinewise: Boolean = false
+
+  /** Active Vim editing mode; only consulted when [[TextAreaOptions.keymap]] is [[EditKeymap.Vim]]. */
+  def vimMode: VimMode = currentVimMode
+
+  /** Switches the active Vim mode, clearing any pending operator or `g` prefix. Leaving [[VimMode.Visual]] clears the
+    * selection.
+    */
+  def setVimMode(mode: VimMode): Unit =
+    currentVimMode = mode
+    vimPendingG = false
+    vimPendingOp = None
+    if mode != VimMode.Visual then clearSelection() else touch()
+
+  /** Dispatches one key event under Vim modal rules. Returns `true` when the event was consumed. In [[VimMode.Insert]]
+    * only `Esc` is consumed so normal typing, chords, and motion continue through the standard handler.
+    */
+  def handleVimKey(event: KeyEvent, autoIndent: Boolean = false, editable: Boolean = true): Boolean =
+    currentVimMode match
+      case VimMode.Insert =>
+        event.code match
+          case KeyCode.Escape =>
+            setVimMode(VimMode.Normal)
+            true
+          case _              => false
+      case VimMode.Normal => handleVimNormal(event, autoIndent, editable)
+      case VimMode.Visual => handleVimVisual(event, editable)
+
+  private def isVimChar(event: KeyEvent): Option[Char] =
+    val mods = event.modifiers
+    event.code match
+      case KeyCode.Char(c) if !mods.hasAny(KeyModifiers.Ctrl) && !mods.hasAny(KeyModifiers.Alt) =>
+        Some(c.toChar)
+      case _                                                                                    => None
+
+  private def moveVimWordForward(select: Boolean): Unit =
+    val line = clusterLines(caret.line)
+    val next = WordSpans.of(line).find(_._1 > caret.column).map(_._1)
+    next match
+      case Some(col)                          => moveTo(TextPosition(caret.line, col), select)
+      case None if caret.line < lineCount - 1 =>
+        val nextLine = clusterLines(caret.line + 1)
+        val first    = WordSpans.of(nextLine).headOption.fold(0)(_._1)
+        moveTo(TextPosition(caret.line + 1, first), select)
+      case None                               => moveTo(TextPosition(caret.line, line.size), select)
+
+  private def moveVimMotion(ch: Char, wasPendingG: Boolean, select: Boolean): Boolean =
+    ch match
+      case 'h' =>
+        if caret.column > 0 then moveLeft(select)
+        true
+      case 'l' =>
+        if caret.column < clusterLines(caret.line).size then moveRight(select)
+        true
+      case 'j' =>
+        moveDown(select)
+        true
+      case 'k' =>
+        moveUp(select)
+        true
+      case 'w' =>
+        moveVimWordForward(select)
+        true
+      case 'b' =>
+        moveWordLeft(select)
+        true
+      case '0' =>
+        moveHome(select)
+        true
+      case '$' =>
+        moveEnd(select)
+        true
+      case 'G' =>
+        moveTo(TextPosition(lineCount - 1, 0), select)
+        true
+      case 'g' =>
+        if wasPendingG then moveToStart(select)
+        else vimPendingG = true
+        true
+      case _   => false
+
+  private def handleVimNormal(event: KeyEvent, autoIndent: Boolean, editable: Boolean): Boolean =
+    val wasPendingG  = vimPendingG
+    val wasPendingOp = vimPendingOp
+    vimPendingG = false
+    vimPendingOp = None
+    event.code match
+      case KeyCode.Escape =>
+        val hadPending = wasPendingG || wasPendingOp.isDefined
+        if hadPending then touch()
+        hadPending
+      case KeyCode.Left   => { if caret.column > 0 then moveLeft(); true }
+      case KeyCode.Right  => { if caret.column < clusterLines(caret.line).size then moveRight(); true }
+      case KeyCode.Up     => { moveUp(); true }
+      case KeyCode.Down   => { moveDown(); true }
+      case KeyCode.Home   => { moveHome(); true }
+      case KeyCode.End    => { moveEnd(); true }
+      case _              =>
+        isVimChar(event) match
+          case Some(ch) =>
+            ch match
+              case 'd' if wasPendingOp.contains('d') && editable =>
+                vimDeleteCurrentLine()
+                true
+              case 'y' if wasPendingOp.contains('y')             =>
+                vimRegister = lineText(caret.line)
+                vimRegisterLinewise = true
+                true
+              case 'd' if editable                               =>
+                vimPendingOp = Some('d')
+                true
+              case 'y'                                           =>
+                vimPendingOp = Some('y')
+                true
+              case 'v'                                           =>
+                clearSelection()
+                currentVimMode = VimMode.Visual
+                touch()
+                true
+              case 'i' if editable                               =>
+                currentVimMode = VimMode.Insert
+                touch()
+                true
+              case 'a' if editable                               =>
+                if caret.column < clusterLines(caret.line).size then moveRight()
+                currentVimMode = VimMode.Insert
+                touch()
+                true
+              case 'o' if editable                               =>
+                moveEnd()
+                if autoIndent then newlineWithIndent() else newline()
+                currentVimMode = VimMode.Insert
+                touch()
+                true
+              case 'O' if editable                               =>
+                val indent = if autoIndent then TextAreaState.leadingWhitespace(clusterLines(caret.line)) else ""
+                moveHome()
+                insert(indent + "\n")
+                moveUp()
+                moveEnd()
+                currentVimMode = VimMode.Insert
+                touch()
+                true
+              case 'p' if editable                               =>
+                vimPaste()
+                true
+              case 'u' if editable                               =>
+                undo()
+                true
+              case 'x' if editable                               =>
+                val line = clusterLines(caret.line)
+                if caret.column < line.size then
+                  vimRegister = line(caret.column)
+                  vimRegisterLinewise = false
+                  breakUndoGroup()
+                  delete()
+                  breakUndoGroup()
+                true
+              case other                                         => moveVimMotion(other, wasPendingG, select = false)
+          case None     => false
+
+  private def handleVimVisual(event: KeyEvent, editable: Boolean): Boolean =
+    val wasPendingG = vimPendingG
+    vimPendingG = false
+    event.code match
+      case KeyCode.Escape =>
+        setVimMode(VimMode.Normal)
+        true
+      case KeyCode.Left   => { if caret.column > 0 then moveLeft(select = true); true }
+      case KeyCode.Right  => { if caret.column < clusterLines(caret.line).size then moveRight(select = true); true }
+      case KeyCode.Up     => { moveUp(select = true); true }
+      case KeyCode.Down   => { moveDown(select = true); true }
+      case KeyCode.Home   => { moveHome(select = true); true }
+      case KeyCode.End    => { moveEnd(select = true); true }
+      case _              =>
+        isVimChar(event) match
+          case Some('v')                   =>
+            setVimMode(VimMode.Normal)
+            true
+          case Some('y')                   =>
+            if selection.isDefined then
+              vimRegister = selectedText
+              vimRegisterLinewise = false
+            setVimMode(VimMode.Normal)
+            true
+          case Some('d' | 'x') if editable =>
+            if selection.isDefined then
+              vimRegister = selectedText
+              vimRegisterLinewise = false
+              breakUndoGroup()
+              delete()
+              breakUndoGroup()
+            setVimMode(VimMode.Normal)
+            true
+          case Some(other)                 => moveVimMotion(other, wasPendingG, select = true)
+          case None                        => false
+
+  private def vimDeleteCurrentLine(): Unit =
+    val line = caret.line
+    vimRegister = lineText(line)
+    vimRegisterLinewise = true
+    breakUndoGroup()
+    if lineCount == 1 then replaceRange(TextPosition(0, 0), TextPosition(0, clusterLines(0).size), "", EditKind.Other)
+    else if line < lineCount - 1 then replaceRange(TextPosition(line, 0), TextPosition(line + 1, 0), "", EditKind.Other)
+    else
+      val prevLen = clusterLines(line - 1).size
+      replaceRange(TextPosition(line - 1, prevLen), TextPosition(line, clusterLines(line).size), "", EditKind.Other)
+      moveHome()
+    breakUndoGroup()
+
+  private def vimPaste(): Unit =
+    if vimRegister.nonEmpty || vimRegisterLinewise then
+      breakUndoGroup()
+      if vimRegisterLinewise then
+        val targetLine = caret.line + 1
+        moveEnd()
+        insert("\n" + vimRegister)
+        moveTo(TextPosition(targetLine, 0))
+      else
+        if caret.column < clusterLines(caret.line).size then moveRight()
+        insert(vimRegister)
+      breakUndoGroup()
+
   // --- multi-line lexing ----------------------------------------------------------------------------------------
 
   // The state each line ends in under `lexedWith`, with the very cluster vector the line had when it was lexed. A line
@@ -306,6 +613,10 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
 
 object TextAreaState:
 
+  /** Leading whitespace prefix of `clusters`. */
+  private[widgets] def leadingWhitespace(clusters: Vector[String]): String =
+    clusters.takeWhile(_.codePoints().allMatch(Character.isWhitespace)).mkString
+
   /** The cluster of row `[from, until)` of `clusters` that display column `x` (from the row's start) falls in — the
     * cluster to its left when `x` lands inside a wide one. A row that is not its line's last cannot hold the caret at
     * `until` (that is the next row's start), so the column clamps onto its last cluster.
@@ -358,6 +669,14 @@ object TextAreaState:
   *   patched over every match of the state's search query
   * @param gutterStyle
   *   the line numbers' style
+  * @param autoIndent
+  *   carries leading whitespace from the current line when Enter inserts a newline
+  * @param highlightMatchingBrackets
+  *   highlights matching `()`, `[]`, or `{}` pairs adjacent to the caret within [[TextArea.MaxBracketScan]] characters
+  * @param lineCommentPrefix
+  *   when defined, enables `Ctrl+/` line comment toggling via [[TextAreaState.toggleLineComment]]
+  * @param keymap
+  *   standard modeless editing or opt-in Vim modal editing ([[EditKeymap.Vim]])
   */
 final case class TextAreaOptions(
     lexer: Option[Lexer] = None,
@@ -367,6 +686,10 @@ final case class TextAreaOptions(
     selectionStyle: Style = Style.Default.reverse,
     matchStyle: Style = Style.Default.underline,
     gutterStyle: Style = Style.Default.dim,
+    autoIndent: Boolean = false,
+    highlightMatchingBrackets: Boolean = false,
+    lineCommentPrefix: Option[String] = None,
+    keymap: EditKeymap = EditKeymap.Standard,
 )
 
 /** A multi-line text editor view: vertical and horizontal scroll follow the cursor, which renders as a highlighted cell
@@ -446,17 +769,19 @@ final case class TextArea(
         buffer.setString(area.x, row, " " * area.width, style)
         row += 1
     else if !area.isEmpty then
-      val layout  = layoutFor(area, state)
+      val layout   = layoutFor(area, state)
       state.wrapWidth = Option.when(options.wrap)(layout.text.width)
       state.scrollRow = layout.scrollRow
       state.scrollColumn = layout.scrollColumn
-      val visible = layout.scrollRow until math.min(layout.rowCount, layout.scrollRow + layout.text.height)
-      val found   =
+      val visible  = layout.scrollRow until math.min(layout.rowCount, layout.scrollRow + layout.text.height)
+      val found    =
         if visible.isEmpty then Map.empty
         else matchesByLine(state.matches, layout.row(visible.head).line, layout.row(visible.last).line)
+      val brackets =
+        if options.highlightMatchingBrackets then state.matchingBrackets(TextArea.MaxBracketScan) else None
       visible.foreach { index =>
         val row = layout.row(index)
-        renderRow(buffer, layout, row, layout.text.y + index - layout.scrollRow, state, searched, found)
+        renderRow(buffer, layout, row, layout.text.y + index - layout.scrollRow, state, searched, found, brackets)
       }
       for prompt <- layout.prompt; query <- state.search do
         buffer.setString(prompt.x, prompt.y, CharWidth.substringByWidth("/" + query, prompt.width), style)
@@ -580,6 +905,7 @@ final case class TextArea(
       state: TextAreaState,
       searched: Option[Highlighting],
       found: Map[Int, Vector[TextAreaState.Match]],
+      brackets: Option[(TextPosition, TextPosition)],
   ): Unit =
     val (cursorLine, cursorColumn) = state.cursor
     val clusters                   = state.clusterLines(row.line)
@@ -607,30 +933,41 @@ final case class TextArea(
       tokenStyles = options.lexer.fold(IndexedSeq.empty)(lexer =>
         state.tokenStylesOf(row.line, lexer, options.syntax)(start => tokenStyles(clusters, lexer, start))
       ),
-      highlights = highlightsOn(row.line, clusters.size, state, searched, found.getOrElse(row.line, Vector.empty)),
+      highlights =
+        highlightsOn(row.line, clusters.size, state, searched, found.getOrElse(row.line, Vector.empty), brackets),
       until = if row.last then clusters.size + 1 else row.end,
     )
 
-  /** Search matches `onLine` (those of `line`), then the selection over them, as cluster ranges of `line`. */
+  /** Search matches `onLine` (those of `line`), matching brackets, then the selection over them, as cluster ranges of
+    * `line`.
+    */
   private def highlightsOn(
       line: Int,
       size: Int,
       state: TextAreaState,
       searched: Option[Highlighting],
       onLine: Vector[TextAreaState.Match],
+      brackets: Option[(TextPosition, TextPosition)],
   ): Seq[ClusterRow.Highlight] =
     def styleOf(hit: TextAreaState.Match): Style = searched match
       case Some(painting) => if painting.current.contains(hit) then painting.currentStyle else painting.matchStyle
       case None           => options.matchStyle
     val found                                    =
       onLine.map(hit => ClusterRow.Highlight(hit.start.column, hit.end.column, styleOf(hit))).toList
+    val bracketHighlights                        = brackets.toList.flatMap { (first, second) =>
+      val onFirst  =
+        Option.when(first.line == line)(ClusterRow.Highlight(first.column, first.column + 1, options.matchStyle))
+      val onSecond =
+        Option.when(second.line == line)(ClusterRow.Highlight(second.column, second.column + 1, options.matchStyle))
+      onFirst.toList ++ onSecond.toList
+    }
     val selection                                = state.selection.toList.collect {
       case TextRange(from, to) if from.line <= line && to.line >= line =>
         val start = if from.line == line then from.column else 0
         val end   = if to.line == line then to.column else size
         ClusterRow.Highlight(start, end, options.selectionStyle)
     }
-    found ++ selection
+    found ++ bracketHighlights ++ selection
 
   /** One style per cluster from `lexer`, or none when its spans do not segment back into the same clusters — a lexer
     * that rewrote the text has its styling ignored rather than painted onto the wrong cells.
@@ -658,6 +995,107 @@ final case class TextArea(
     ClusterRow.columnOfCluster(clusters, scrolledTo)
 
 object TextArea:
+
+  /** Maximum number of characters scanned from the caret when matching `()`, `[]`, or `{}`. */
+  val MaxBracketScan: Int = 16_384
+
+  /** Finds the matching `()`, `[]`, or `{}` pair adjacent to `caret` (preferring the cluster under the caret, then the
+    * one immediately before it), scanning at most `maxScan` characters. Returns the pair in document order, or `None`
+    * when unmatched or beyond `maxScan`.
+    */
+  def findMatchingBracket(
+      lines: Vector[Vector[String]],
+      caret: TextPosition,
+      maxScan: Int = MaxBracketScan,
+  ): Option[(TextPosition, TextPosition)] =
+    if lines.isEmpty || maxScan <= 0 || caret.line < 0 || caret.line >= lines.size then None
+    else
+      val line      = lines(caret.line)
+      val candidate =
+        if caret.column >= 0 && caret.column < line.size && isBracket(line(caret.column)) then
+          Some((TextPosition(caret.line, caret.column), line(caret.column).charAt(0)))
+        else if caret.column > 0 && caret.column - 1 < line.size && isBracket(line(caret.column - 1)) then
+          Some((TextPosition(caret.line, caret.column - 1), line(caret.column - 1).charAt(0)))
+        else None
+      candidate.flatMap { (origin, ch) =>
+        ch match
+          case '(' => scanForward(lines, origin, '(', ')', maxScan).map(other => (origin, other))
+          case '[' => scanForward(lines, origin, '[', ']', maxScan).map(other => (origin, other))
+          case '{' => scanForward(lines, origin, '{', '}', maxScan).map(other => (origin, other))
+          case ')' => scanBackward(lines, origin, ')', '(', maxScan).map(other => (other, origin))
+          case ']' => scanBackward(lines, origin, ']', '[', maxScan).map(other => (other, origin))
+          case '}' => scanBackward(lines, origin, '}', '{', maxScan).map(other => (other, origin))
+          case _   => None
+      }
+
+  private def isBracket(cluster: String): Boolean =
+    if cluster.length != 1 then false
+    else
+      cluster.charAt(0) match
+        case '(' | ')' | '[' | ']' | '{' | '}' => true
+        case _                                 => false
+
+  private def scanForward(
+      lines: Vector[Vector[String]],
+      origin: TextPosition,
+      open: Char,
+      close: Char,
+      maxScan: Int,
+  ): Option[TextPosition] =
+    var line    = origin.line
+    var col     = origin.column + 1
+    var depth   = 1
+    var scanned = 0
+    var found   = Option.empty[TextPosition]
+    while found.isEmpty && line < lines.size && scanned <= maxScan do
+      val row = lines(line)
+      while found.isEmpty && col < row.size && scanned <= maxScan do
+        val cluster = row(col)
+        scanned += cluster.length
+        if scanned <= maxScan then
+          if cluster.length == 1 then
+            val c = cluster.charAt(0)
+            if c == open then depth += 1
+            else if c == close then
+              depth -= 1
+              if depth == 0 then found = Some(TextPosition(line, col))
+          col += 1
+      if found.isEmpty then
+        line += 1
+        col = 0
+        scanned += 1 // line break
+    found
+
+  private def scanBackward(
+      lines: Vector[Vector[String]],
+      origin: TextPosition,
+      close: Char,
+      open: Char,
+      maxScan: Int,
+  ): Option[TextPosition] =
+    var line    = origin.line
+    var col     = origin.column - 1
+    var depth   = 1
+    var scanned = 0
+    var found   = Option.empty[TextPosition]
+    while found.isEmpty && line >= 0 && scanned <= maxScan do
+      val row = lines(line)
+      while found.isEmpty && col >= 0 && scanned <= maxScan do
+        val cluster = row(col)
+        scanned += cluster.length
+        if scanned <= maxScan then
+          if cluster.length == 1 then
+            val c = cluster.charAt(0)
+            if c == close then depth += 1
+            else if c == open then
+              depth -= 1
+              if depth == 0 then found = Some(TextPosition(line, col))
+          col -= 1
+      if found.isEmpty then
+        line -= 1
+        if line >= 0 then col = lines(line).size - 1
+        scanned += 1 // line break
+    found
 
   /** Greedy soft wrap of one line into `[start, end)` cluster spans of at most `width` columns: a span that would
     * overflow ends after its last whitespace cluster when it has one, otherwise between graphemes. A cluster wider than

@@ -3,7 +3,15 @@ package io.worxbend.tui.widgets
 import java.util.Locale
 
 import io.worxbend.tui.core.{Line, Text}
-import io.worxbend.tui.widgets.lexers.{DiffLexer, KeywordLexer, KeywordSpec, MarkdownLexer, YamlLexer}
+import io.worxbend.tui.widgets.lexers.{
+  DiffLexer,
+  KeywordLexer,
+  KeywordSpec,
+  MarkdownLexer,
+  RustLexer,
+  TomlLexer,
+  YamlLexer,
+}
 
 /** Turns one line of source into styled [[io.worxbend.tui.core.Span]]s — the open extension point behind
   * [[SyntaxHighlighter]], a Markdown fence and `TextAreaOptions.lexer`.
@@ -151,8 +159,44 @@ object Lexer:
     */
   val Diff: Lexer = DiffLexer
 
+  val Rust: Lexer = RustLexer
+
+  val Go: Lexer = KeywordLexer(
+    "go",
+    Set("go", "golang"),
+    KeywordSpec(
+      keywords = words(
+        "break case chan const continue default defer else fallthrough for func go goto if import interface map " +
+          "package range return select struct switch type var true false nil iota"
+      ),
+      lineComment = Some("//"),
+      stringDelims = Set('"', '\''),
+      blockComment = Some(("/*", "*/")),
+      multilineStrings = Seq("`"),
+    ),
+  )
+
+  val Java: Lexer = KeywordLexer(
+    "java",
+    Set("java"),
+    KeywordSpec(
+      keywords = words(
+        "abstract assert boolean break byte case catch char class const continue default do double else enum extends " +
+          "final finally float for goto if implements import instanceof int interface long native new package private " +
+          "protected public record return sealed permits short static strictfp super switch synchronized this throw " +
+          "throws transient try var void volatile while yield true false null"
+      ),
+      lineComment = Some("//"),
+      stringDelims = Set('"', '\''),
+      blockComment = Some(("/*", "*/")),
+      multilineStrings = Seq("\"\"\""),
+    ),
+  )
+
+  val Toml: Lexer = TomlLexer
+
   /** Every lexer that ships with the library and claims a name — [[Generic]] is the fallback, not a member. */
-  val builtIn: Seq[Lexer] = Seq(Scala, Json, Bash, Python, TypeScript, Sql, Yaml, Markdown, Diff)
+  val builtIn: Seq[Lexer] = Seq(Scala, Json, Bash, Python, TypeScript, Sql, Yaml, Markdown, Diff, Rust, Go, Java, Toml)
 
   /** The built-in lexer answering to `name` (a fence info string; only its first word counts), or `None`. */
   def forName(name: String): Option[Lexer] = among(builtIn, name)

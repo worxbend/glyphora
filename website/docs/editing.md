@@ -79,12 +79,14 @@ space after a word, a caret move or a selection change starts a new step. The hi
 the newest 100 steps. Undo of a replacement restores the original selection and its direction.
 Call `breakUndoGroup()` to force a boundary from code.
 
-## Soft wrap, line numbers and syntax highlighting
+## Soft wrap, line numbers, syntax highlighting and IDE ergonomics
 
 ```scala
 textArea(notes).wrap.lineNumbers
 textArea(query).lexer(Lexer.Sql)
 textArea(source, TextAreaOptions(wrap = true, lineNumbers = true, gutterStyle = Style.Default.dim))
+textArea(code).lexer(Lexer.Rust).autoIndent.highlightMatchingBrackets.lineComment("// ")
+textArea(code).keymap(EditKeymap.Vim)
 ```
 
 `.wrap` breaks long lines at the editor's width instead of scrolling sideways. A line
@@ -97,6 +99,25 @@ re-wraps only the line being edited.
 `.lineNumbers` adds a gutter of right-aligned line numbers, one column wider than the
 largest number. The gutter grows by a column at line 10 and again at line 100. A wrapped
 line's continuation rows leave it blank.
+
+`.autoIndent` (`TextAreaOptions.autoIndent`) carries the leading whitespace before the
+caret onto the new line when `Enter` (or Vim `o`/`O`) splits a line.
+
+`.highlightMatchingBrackets` (`TextAreaOptions.highlightMatchingBrackets`) highlights the
+matching `()`, `[]`, or `{}` pair adjacent to the caret using `matchStyle`. The scan is
+bounded to `TextArea.MaxBracketScan` (`16_384`) characters so huge files never stall a frame.
+
+`.lineComment(prefix)` (`TextAreaOptions.lineCommentPrefix`) enables `Ctrl+/` (calling
+`TextAreaState.toggleLineComment(prefix)`) to add or remove the comment prefix across the
+selected lines — or the caret line when nothing is selected — as a single undo step. Blank
+lines in a multi-line selection are skipped; removing triggers when every non-blank line
+starts with the prefix after leading whitespace.
+
+`.keymap(EditKeymap.Vim)` (`TextAreaOptions.keymap`) opts into modal Vim editing on the
+editor (default is `EditKeymap.Standard`, leaving all existing behavior unchanged). The
+active mode is exposed on `TextAreaState.vimMode` (`VimMode.Normal`, `VimMode.Insert`,
+`VimMode.Visual`). Supported bindings: `h`/`j`/`k`/`l`, `w`/`b`, `0`/`$`, `gg`/`G`,
+`i`/`a`/`o`/`O`, `v`, `dd`, `yy`, `p`, `u`, `x`, and `Esc` back to `Normal`.
 
 ## Search
 

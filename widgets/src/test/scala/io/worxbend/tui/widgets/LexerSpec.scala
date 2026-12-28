@@ -34,7 +34,13 @@ final class LexerSpec extends AnyFunSuite:
     assert(Lexer.forName("ts").contains(Lexer.TypeScript))
     assert(Lexer.forName("py").contains(Lexer.Python))
     assert(Lexer.forName("scala").contains(Language.Scala))
-    assert(Lexer.forName("rust").isEmpty)
+    assert(Lexer.forName("rust").contains(Lexer.Rust))
+    assert(Lexer.forName("rs").contains(Lexer.Rust))
+    assert(Lexer.forName("go").contains(Lexer.Go))
+    assert(Lexer.forName("golang").contains(Lexer.Go))
+    assert(Lexer.forName("java").contains(Lexer.Java))
+    assert(Lexer.forName("toml").contains(Lexer.Toml))
+    assert(Lexer.forName("unknownlang").isEmpty)
     assert(Language.of("yaml") == Lexer.Yaml)
 
   test("a Markdown fence picks a user lexer from MarkdownOptions.lexers by its info string"):

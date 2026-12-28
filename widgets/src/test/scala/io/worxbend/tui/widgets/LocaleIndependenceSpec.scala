@@ -128,7 +128,13 @@ final class LocaleIndependenceSpec extends AnyFunSuite:
     "udiff"      -> Lexer.Diff,
     "yaml title" -> Lexer.Yaml,     // only the info string's first word names the lexer
     "  scala"    -> Language.Scala, // the info string is trimmed before it is folded
-    "rust"       -> Language.Generic,
+    "rust"       -> Language.Rust,
+    "rs"         -> Language.Rust,
+    "go"         -> Language.Go,
+    "golang"     -> Language.Go,
+    "java"       -> Language.Java,
+    "toml"       -> Language.Toml,
+    "unknown"    -> Language.Generic,
     ""           -> Language.Generic,
   )
 

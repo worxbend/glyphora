@@ -537,6 +537,18 @@ final case class TextAreaElement(
   /** Draws a line-number gutter. */
   def lineNumbers: TextAreaElement = copy(options = options.copy(lineNumbers = true))
 
+  /** Carries leading whitespace onto the new line when Enter is pressed. */
+  def autoIndent: TextAreaElement = copy(options = options.copy(autoIndent = true))
+
+  /** Highlights matching `()`, `[]`, and `{}` pairs adjacent to the caret (bounded scan). */
+  def highlightMatchingBrackets: TextAreaElement = copy(options = options.copy(highlightMatchingBrackets = true))
+
+  /** Enables `Ctrl+/` line comment toggling with `prefix`. */
+  def lineComment(prefix: String): TextAreaElement = copy(options = options.copy(lineCommentPrefix = Some(prefix)))
+
+  /** Selects the editor keymap ([[io.worxbend.tui.widgets.EditKeymap.Standard]] or `Vim`). */
+  def keymap(keymap: w.EditKeymap): TextAreaElement = copy(options = options.copy(keymap = keymap))
+
   /** Replaces every widget option at once. */
   def options(options: w.TextAreaOptions): TextAreaElement = copy(options = options)
 
@@ -643,17 +655,25 @@ final case class TextAreaElement(
       case _                                                                                     => false
 
   private def editKey(event: KeyEvent): Boolean =
-    if !editable && !isNonEditing(event) then false
-    else
-      val secret  = isSecret
-      val handled =
+    val isCommentToggle =
+      event.code == KeyCode.Char('/') && event.modifiers == KeyModifiers.Ctrl && options.lineCommentPrefix.isDefined
+    val secret          = isSecret
+    val handled         =
+      if isCommentToggle && editable then
+        options.lineCommentPrefix.foreach(state.toggleLineComment)
+        true
+      else if options.keymap == w.EditKeymap.Vim && state.handleVimKey(event, options.autoIndent, editable) then true
+      else if options.keymap == w.EditKeymap.Vim && state.vimMode != w.VimMode.Insert then false
+      else if !editable && !isNonEditing(event) then false
+      else
         editingChords(state, text => state.insert(w.PasteText.multiline(text)), secret)(event) || (event match
           case KeyEvent(KeyCode.Char(c), _) if isPlainTyping(event) =>
             state.insert(Character.toString(c))
             true
           case _                                                    =>
             unmodified(keys {
-              case KeyEvent(KeyCode.Enter, _)     => state.newline()
+              case KeyEvent(KeyCode.Enter, _)     =>
+                if options.autoIndent then state.newlineWithIndent() else state.newline()
               case KeyEvent(KeyCode.Backspace, _) => state.backspace()
               case KeyEvent(KeyCode.Delete, _)    => state.delete()
               case KeyEvent(KeyCode.Left, _)      => state.moveLeft()
@@ -663,8 +683,8 @@ final case class TextAreaElement(
               case KeyEvent(KeyCode.Home, _)      => state.moveHome()
               case KeyEvent(KeyCode.End, _)       => state.moveEnd()
             })(event))
-      if handled && secret then state.clearUndoHistory()
-      handled
+    if handled && secret then state.clearUndoHistory()
+    handled
 
 /** A tag (chip) field over a caller-owned [[io.worxbend.tui.widgets.TagInputState]]: committed tags draw as chips that
   * wrap onto further rows through [[io.worxbend.tui.widgets.Flow Flow]], followed by the text being typed. While

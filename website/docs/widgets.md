@@ -1027,12 +1027,13 @@ text(SyntaxHighlighter.highlight(patch, Lexer.Diff, SyntaxTheme(comment = Style.
 ```
 
 A `Lexer` turns one line into styled spans. The built-in ones are `Lexer.Scala`, `Json`,
-`Bash`, `Python`, `TypeScript` (which also answers to `js`), `Sql`, `Yaml`, `Markdown`
-and `Diff`; `Lexer.builtIn` lists them all and `Lexer.Generic` is the strings-and-numbers
-fallback. `Diff` paints `+` lines in `SyntaxTheme.inserted` and `-` lines in `deleted`. The
-0.19 `Language` names still work: `Language` is now a type alias for `Lexer`, and
-`Language.Scala`, `Json`, `Bash` and `Generic` are those same lexers. Positional calls are
-unchanged. Named calls to `SyntaxHighlighter.highlight` and `highlightLine` use
+`Bash`, `Python`, `TypeScript` (which also answers to `js`), `Sql`, `Yaml`, `Markdown`,
+`Diff`, `Rust` (`rs`), `Go` (`golang`), `Java` and `Toml`; `Lexer.builtIn` lists them all
+and `Lexer.Generic` is the strings-and-numbers fallback. `Diff` paints `+` lines in
+`SyntaxTheme.inserted` and `-` lines in `deleted`. The 0.19 `Language` names still work:
+`Language` is now a type alias for `Lexer`, and `Language.Scala`, `Json`, `Bash`, `Rust`,
+`Go`, `Java`, `Toml` and `Generic` are those same lexers. Positional calls are unchanged.
+Named calls to `SyntaxHighlighter.highlight` and `highlightLine` use
 `lexer = Language.Scala` (the 0.19 parameter name was `language`).
 
 `Lexer` is an open trait, so you can add a language with a `name`, its info-string
@@ -1577,7 +1578,7 @@ glyph reserves two.
 | Widget | State | Notes |
 |---|---|---|
 | `input` | `TextInputState` | one line, horizontal scrolling, paste folds newlines; `.masked()` draws each character as `•` (or `.masked("*")`) for a password |
-| `textArea` | `TextAreaState` | multiple lines, soft wrap (`.wrap`), line numbers (`.lineNumbers`), `.lexer(…)`, search (`Ctrl+F`), `.readOnly` viewer |
+| `textArea` | `TextAreaState` | multiple lines, soft wrap (`.wrap`), line numbers (`.lineNumbers`), `.lexer(…)`, `.autoIndent`, `.highlightMatchingBrackets`, `.lineComment(…)`, `.keymap(EditKeymap.Vim)`, search (`Ctrl+F`), `.readOnly` viewer |
 | `promptComposer` | `PromptComposerState` | LLM-CLI prompt: Enter submits, history, `Ctrl+R`, ghost suggestions, `/` and `@` completion, paste compaction |
 | `numberInput` | `TextInputState` | whole numbers only; add `.decimal` to accept one decimal point |
 | `templateInput` | `TextInputState` | template field: `#` digit, `A` letter, other characters are literals |

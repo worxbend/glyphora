@@ -5,12 +5,16 @@ package io.worxbend.tui.widgets
   */
 type Language = Lexer
 
-/** The four lexers `Language` used to enumerate, plus the info-string resolver. */
+/** Built-in lexers under the 0.19 `Language` namespace, plus the info-string resolver. */
 object Language:
   val Scala: Lexer   = Lexer.Scala
   val Json: Lexer    = Lexer.Json
   val Bash: Lexer    = Lexer.Bash
   val Generic: Lexer = Lexer.Generic
+  val Rust: Lexer    = Lexer.Rust
+  val Go: Lexer      = Lexer.Go
+  val Java: Lexer    = Lexer.Java
+  val Toml: Lexer    = Lexer.Toml
 
   /** Resolves a fence info-string / name (case-insensitive) to a built-in [[Lexer]]; unknown names map to [[Generic]].
     */

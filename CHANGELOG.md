@@ -45,6 +45,10 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `core`: added `TerminalEmulator` (`VersionedState`), clamping dimensions to `1..500`, scrollback to `0..50_000`, and CSI/OSC/DCS/APC strings to `4096`, with primary/alternate screens (`?47`/`?1047`/`?1049`), `DECSTBM` scroll margins, `DECAWM` auto-wrap, cursor visibility/application-cursor/bracketed-paste modes, saved cursor (`ESC 7/8`, `CSI s/u`), `CUP`/`HVP`/`ED`/`EL`/`IL`/`DL`/`ICH`/`DCH`/`ECH`/`SU`/`SD`/`RI`/`IND`/`NEL`/`RIS`, SGR (via shared `AnsiParser.applySgr`), sanitized `http`/`https`/`mailto` OSC 8 hyperlinks, sanitized/capped OSC 0/2 window titles, wide-grapheme handling via `CharWidth`, and `encodeKey`/`encodePaste` (linear-time bracketed-paste breakout stripping).
   - `widgets`: added `TerminalViewState`, `TerminalViewOptions`, and `TerminalView`.
   - `dsl`: added `TerminalViewElement` and `terminalView(state, options, onInput)` (forwarding encoded keys/pastes and wheel scrollback), exporting `TerminalEmulator`, `TerminalViewOptions`, `TerminalViewState`, and `terminalView`.
+- `TextArea` IDE ergonomics and four new stateful syntax lexers (`Rust`, `Go`, `Java`, `Toml`):
+  - `widgets`: added `EditKeymap` (`Standard`, `Vim`) and `VimMode` (`Normal`, `Insert`, `Visual`), appended `autoIndent`, `highlightMatchingBrackets`, `lineCommentPrefix`, and `keymap` to `TextAreaOptions`, added bounded bracket matching (`TextArea.MaxBracketScan = 16_384`, `TextArea.findMatchingBracket`, `TextAreaState.matchingBrackets`), `TextAreaState.newlineWithIndent`, single-undo `TextAreaState.toggleLineComment(prefix)`, and Vim Normal/Insert/Visual modal dispatch (`TextAreaState.vimMode`, `setVimMode`, `handleVimKey`).
+  - `dsl`: exported `EditKeymap` and `VimMode`, added `.autoIndent`, `.highlightMatchingBrackets`, `.lineComment(prefix)`, and `.keymap(keymap)` on `TextAreaElement`, and wired `Ctrl+/` comment toggling, auto-indent on Enter, and opt-in Vim dispatch.
+  - `widgets`: added stateful, linear-time, regex-free built-in lexers `Lexer.Rust` (`rs`), `Lexer.Go` (`golang`), `Lexer.Java`, and `Lexer.Toml` (also exposed on `Language`), with nested block comments and raw strings in Rust, multiline raw backtick strings in Go, text blocks in Java, multiline basic/literal strings, tables, inline tables, and ISO dates in TOML, and `0x`/`0b`/`0o` number prefix scanning in `LexerSupport`.
 
 ### Breaking
 
@@ -53,6 +57,8 @@ note in [Versioning & releases](website/docs/versioning.md).
 - `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments).
 - `ElementProps` grew from 27 to 31 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`).
 - `Heatmap`'s second parameter changed from `style: Style = Style.Default` to `options: HeatmapOptions = HeatmapOptions()` (binary and source break for positional/named `style`, `.style`, `.copy(style = ...)`, and pattern matching).
+- `TextAreaOptions` grew from 7 to 11 fields (appended trailing defaulted `autoIndent`, `highlightMatchingBrackets`, `lineCommentPrefix`, and `keymap`). Named construction and `copy` remain source-compatible; positional pattern matches and pre-compiled `0.21.2` bytecode must be updated/recompiled.
+- `Lexer.forName` and `Language.of` now resolve `rust`/`rs`, `go`/`golang`, `java`, and `toml` to the new built-in lexers instead of `None` / `Language.Generic`.
 - `ScrollView` inserted `showHorizontalScrollbar: Boolean = true` and `contentWidth: Option[Int] = None` before `contentIdentity`, `matchStyle`, and `currentMatchStyle`, shifting `$default$4..$default$6` to `$default$6..$default$8` and breaking positional 4/5/6-argument callers and pre-compiled `0.21.2` bytecode.
 - See [Upgrading to 0.22.0](website/docs/versioning.md#upgrading-to-0220) for migration examples.
 

@@ -31,9 +31,20 @@ private[widgets] object LexerSupport:
       else i += 1
     if close < 0 then line.length else math.min(close, line.length)
 
-  /** The end of a number literal starting at `start`. */
+  /** The end of a number literal starting at `start`, supporting `0x`/`0b`/`0o` prefixes and `_` separators. */
   def scanNumber(line: String, start: Int): Int =
-    scanWhile(line, start, ch => ch.isDigit || ch == '.' || ch == 'x' || ch == 'e' || ch == '_')
+    val n = line.length
+    if line.charAt(start) == '0' && start + 1 < n then
+      val prefix = line.charAt(start + 1)
+      if prefix == 'x' || prefix == 'X' then scanWhile(line, start + 2, isHexDigitOrUnderscore)
+      else if prefix == 'b' || prefix == 'B' then scanWhile(line, start + 2, ch => ch == '0' || ch == '1' || ch == '_')
+      else if prefix == 'o' || prefix == 'O' then
+        scanWhile(line, start + 2, ch => (ch >= '0' && ch <= '7') || ch == '_')
+      else scanWhile(line, start, ch => ch.isDigit || ch == '.' || ch == 'e' || ch == 'E' || ch == '_')
+    else scanWhile(line, start, ch => ch.isDigit || ch == '.' || ch == 'x' || ch == 'e' || ch == 'E' || ch == '_')
+
+  private def isHexDigitOrUnderscore(ch: Char): Boolean =
+    ch.isDigit || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == '_'
 
   /** A whole line in one style — the shape of a diff line or a comment line. */
   def whole(line: String, style: Style): Line = if line.isEmpty then Line(Seq.empty) else Line(Seq(Span(line, style)))
