@@ -95,16 +95,24 @@ Import `io.worxbend.tui.zio.*` for render-thread-safe adapters:
 
 - `signal.getZio`, `signal.setZio(value)`, `signal.updateZio(f)`
 - `pipeStreamToSignal(stream, target)` and `pipeStreamToSignal(stream, target, onError)` —
-  the 3-arg overload routes typed stream failures to `onError` on the render thread.
+  the 3-arg overload routes typed `Throwable` stream failures to `onError: Throwable => Unit`
+  **on the render thread** (defects still escape to `ZioBridge.onCause`).
 - `pipeStreamDebounced(stream, target, window)` — debounces emissions before writing to
   `target` on the render thread. A 5-arg overload accepts `(retry, onError)`
-  (`retry: Schedule[Any, Throwable, Any]`, `onError: Throwable => UIO[Unit]`) to report every
-  non-interruption failure, retry according to `retry`, and complete cleanly once retries are
-  exhausted.
+  (`retry: Schedule[R, Throwable, Any]`, `onError: Throwable => UIO[Unit]`) to report every
+  typed `Throwable` failure **on the ZIO fiber thread** (call `bridge.onRenderThread` or
+  `signal.*Zio` before mutating UI state; defects still escape to `ZioBridge.onCause`), retry
+  according to `retry`, and complete cleanly once retries are exhausted.
 - `pipeStreamSampled(stream, target, interval)` — conflates high-frequency streams into a
   single latest-value slot, delivering at most one render-thread write per `interval` and
-  flushing the final element on completion. A matching 5-arg overload accepts
-  `(retry, onError)` to report and retry non-interruption failures.
+  flushing the final element on completion. If the sampling ticker stops due to bridge
+  shutdown, loop retirement, or a render-queue defect, the stream fiber stops as well rather
+  than draining indefinitely. A matching 5-arg overload accepts `(retry, onError)`
+  (`retry: Schedule[R, Throwable, Any]`, `onError: Throwable => UIO[Unit]`), flushing the
+  latest unsent value on a best-effort basis before running `onError` **on the ZIO fiber
+  thread** for typed `Throwable` failures only (call `bridge.onRenderThread` or
+  `signal.*Zio` before mutating UI state; defects still escape to `ZioBridge.onCause`),
+  retrying according to `retry`, and completing cleanly once retries are exhausted.
 - `syncSubscriptionRef(ref, target)` — pushes the current value immediately and forks a
   scoped fiber forwarding `ref.changes` until the enclosing `Scope` closes.
 - `syncSubscriptionRefSampled(ref, target, interval)` — pushes the initial value immediately
@@ -127,9 +135,13 @@ ordering rules:
 - `useZStreamStatus(deps*)(stream)` — subscribes to `stream` and reports its lifecycle state
   as `StreamStatus[A]` (`Idle`, `Running(latest)`, `Failed(error, latest)`,
   `Completed(latest)`), with `latestOption`, `isRunning`, and `errorOption` helpers. Returns
-  `Idle` when the bridge is inactive/stopping, starts in `Running(None)`, preserves the most
-  recent emitted value on completion and failure, and interrupts stale fibers on `deps` change
-  or unmount.
+  `Idle` without evaluating `stream` when the bridge is inactive/stopping; otherwise `stream`
+  is evaluated lazily on the forked ZIO fiber, starts in `Running(None)`, preserves the most
+  recent emitted value on completion and single non-fatal typed `Throwable` failure (including
+  synchronous non-fatal throws during `stream` construction), and interrupts stale fibers on
+  `deps` change or unmount. Defects (`Cause.Die`, including `RejectedExecutionException` from
+  render-queue saturation), fatal errors (`VirtualMachineError | LinkageError`), and composite
+  multi-failure causes route to `ZioBridge.onCause` instead of `StreamStatus.Failed`.
 
 ## Prompt workflows (`ZioPrompt`)
 

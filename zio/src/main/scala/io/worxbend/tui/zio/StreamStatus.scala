@@ -21,7 +21,7 @@ enum StreamStatus[+A]:
     case Running(_) => true
     case _          => false
 
-  /** The terminal failure, if the stream failed with a non-interruption cause. */
+  /** The terminal failure, if the stream failed with a single non-fatal typed failure. */
   def errorOption: Option[Throwable] = this match
     case Failed(error, _) => Some(error)
     case _                => None

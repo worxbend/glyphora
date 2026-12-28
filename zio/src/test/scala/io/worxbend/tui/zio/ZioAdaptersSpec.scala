@@ -390,3 +390,241 @@ final class ZioAdaptersSpec extends AnyFunSuite:
       waitUntil(finalizedIds.contains(5))
       waitUntil(pilot.screenText.contains("unmounted"))
     }
+
+  test("useZStreamStatus skips evaluating stream when bridge is inactive"):
+    val evaluated = AtomicBoolean(false)
+
+    val app = new SimpleZioTuiApp:
+      override def onStart(): Unit =
+        super.onStart()
+        zioBridge.close()
+
+      def view(using ReactiveScope, Theme): Element =
+        useZStreamStatus("inactive") {
+          evaluated.set(true)
+          ZStream("should-never-run")
+        } match
+          case StreamStatus.Idle => text("status:idle")
+          case other             => text(s"unexpected:$other")
+
+    Pilot.using(Size(40, 4))(backend => app.runWith(backend)) { pilot =>
+      pilot.waitForIdle()
+      assert(pilot.screenText.contains("status:idle"))
+      assert(!evaluated.get(), "stream thunk must not be evaluated when bridge is inactive")
+    }
+
+  test("useZStreamStatus evaluates stream lazily off the render thread and catches non-fatal sync throws"):
+    val sawRenderThread = AtomicBoolean(true)
+    val app             = new SimpleZioTuiApp:
+      def view(using ReactiveScope, Theme): Element =
+        useZStreamStatus("sync-throw") {
+          sawRenderThread.set(RenderThread.isRenderThread)
+          throw IllegalStateException("sync-boom")
+        } match
+          case StreamStatus.Failed(err, None) => text(s"failed:${err.getMessage}")
+          case other                          => text(s"other:$other")
+
+    Pilot.using(Size(40, 4))(backend => app.runWith(backend)) { pilot =>
+      waitUntil(pilot.screenText.contains("failed:sync-boom"))
+      assert(!sawRenderThread.get(), "stream must be constructed on the forked ZIO fiber, not the render thread")
+    }
+
+  test("useZStreamStatus routes defects to onUnhandledCause instead of StreamStatus.Failed"):
+    val causes = new java.util.concurrent.ConcurrentLinkedQueue[zio.Cause[Throwable]]()
+    val boom   = IllegalStateException("defect-boom")
+    val app    = new SimpleZioTuiApp:
+      override def onUnhandledCause(cause: zio.Cause[Throwable]): Unit =
+        val _ = causes.add(cause)
+
+      def view(using ReactiveScope, Theme): Element =
+        useZStreamStatus("defect") {
+          ZStream.die(boom)
+        } match
+          case StreamStatus.Running(None) => text("status:running")
+          case StreamStatus.Failed(e, _)  => text(s"status:failed:${e.getMessage}")
+          case other                      => text(s"status:$other")
+
+    Pilot.using(Size(40, 4))(backend => app.runWith(backend)) { pilot =>
+      waitUntil(causes.size() == 1)
+      assert(causes.peek().dieOption.exists(_ eq boom))
+      assert(pilot.screenText.contains("status:running"))
+      assert(!pilot.screenText.contains("status:failed"))
+    }
+
+  test("useZStreamStatus stops without retrying Failed when commit hits RejectedExecutionException"):
+    val scope     = runZio(Scope.make)
+    val loopRef   = AtomicReference[RenderThread.RenderLoop]()
+    val ready     = java.util.concurrent.CountDownLatch(1)
+    val drainNow  = java.util.concurrent.CountDownLatch(1)
+    val drained   = java.util.concurrent.CountDownLatch(1)
+    val owner     = new Thread(() => {
+      val ownLoop = RenderThread.register(Thread.currentThread())
+      loopRef.set(ownLoop)
+      ready.countDown()
+      try
+        val _ = drainNow.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        RenderThread.drainPending(ownLoop)
+        drained.countDown()
+      finally RenderThread.unregister()
+    })
+    owner.start()
+    assert(ready.await(3, java.util.concurrent.TimeUnit.SECONDS))
+    val loop      = loopRef.get()
+    val saturated = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    val emissions = AtomicInteger(0)
+    var i         = 0
+    while i < 1024 do
+      val _ = loop.execute(())
+      i += 1
+
+    try
+      val app = new SimpleZioTuiApp:
+        def view(using ReactiveScope, Theme): Element =
+          given ZioBridge[Any] = saturated
+          useZStreamStatus("sat")(
+            ZStream("val-1", "val-2").tap(_ => ZIO.succeed(emissions.incrementAndGet()))
+          ) match
+            case StreamStatus.Running(None) => text("status:running")
+            case StreamStatus.Failed(e, _)  => text(s"status:failed:${e.getMessage}")
+            case other                      => text(s"status:$other")
+
+      Pilot.using(Size(40, 4))(backend => app.runWith(backend)) { pilot =>
+        pilot.waitForIdle()
+        waitUntil(emissions.get() == 1 && saturated.activeFiberCount == 0)
+        // Drain after the fiber exits so any erroneously enqueued Failed status would render now.
+        drainNow.countDown()
+        assert(drained.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        pilot.waitForIdle()
+        assert(emissions.get() == 1)
+        assert(!pilot.screenText.contains("status:failed"))
+      }
+    finally
+      drainNow.countDown()
+      saturated.close()
+      owner.join(3000L)
+
+  test("pipeStreamSampled stops draining when bridge closes on a standalone fiber"):
+    withBridge { bridge => _ =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val ticks            = AtomicInteger(0)
+      val stream           = ZStream.repeatZIO(ZIO.succeed(ticks.incrementAndGet()))
+      val fiber            = runZio(pipeStreamSampled(stream, target, 15.millis).forkDaemon)
+      waitUntil(ticks.get() > 0)
+      bridge.close()
+      val exit             = runZio(fiber.await)
+      assert(exit.isInterrupted)
+    }
+
+  test("pipeStreamSampled stops draining and propagates defect when render queue is saturated"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val fillDone         = java.util.concurrent.CountDownLatch(1)
+      val filler           = new Thread(() => {
+        try
+          var i = 0
+          while i < 1024 do
+            val _ = loop.execute(())
+            i += 1
+        finally fillDone.countDown()
+      })
+      filler.start()
+      assert(fillDone.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+      try
+        val stream = ZStream.succeed(7) ++ ZStream.never
+        val fiber  = runZio(pipeStreamSampled(stream, target, 15.millis).forkDaemon)
+        val exit   = runZio(fiber.await)
+        exit match
+          case zio.Exit.Failure(cause) =>
+            assert(cause.dieOption.exists {
+              case _: java.util.concurrent.RejectedExecutionException => true
+              case _                                                  => false
+            })
+          case other                   =>
+            fail(s"expected RejectedExecutionException defect, got $other")
+      finally RenderThread.drainPending(loop)
+    }
+
+  test("pipeStreamSampled flushes the latest pre-failure value before interval elapses"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val target           = Signal(0)
+      val errors           = new java.util.concurrent.ConcurrentLinkedQueue[Throwable]()
+      val boom             = IllegalStateException("early-boom")
+      val stream           = ZStream(42) ++ ZStream.fail(boom)
+
+      val fiber = runZio(
+        pipeStreamSampled(
+          stream,
+          target,
+          5.seconds,
+          Schedule.stop,
+          err => ZIO.succeed { val _ = errors.add(err) },
+        ).forkDaemon
+      )
+
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(fiber.poll).isDefined
+      }
+      runZio(fiber.join)
+      assert(target.peek == 42)
+      assert(errors.size() == 1)
+      assert(errors.peek() eq boom)
+    }
+
+  test("pipeStreamDebounced and pipeStreamSampled accept environment-dependent retry schedules"):
+    trait RetryPolicy:
+      def shouldRetry: Boolean
+
+    val scope                    = runZio(Scope.make)
+    val loop                     = RenderThread.register(Thread.currentThread())
+    val policy                   = new RetryPolicy:
+      def shouldRetry: Boolean = true
+    given ZioBridge[RetryPolicy] =
+      new ZioBridge[RetryPolicy](loop, Runtime.default, zio.ZEnvironment(policy), scope, _ => ())
+    try
+      val target    = Signal(0)
+      val envRetry  = Schedule
+        .recurWhileZIO[RetryPolicy, Throwable](_ => ZIO.serviceWith[RetryPolicy](_.shouldRetry))
+        .&&[RetryPolicy, Throwable, Long](Schedule.recurs(1))
+      val attempts1 = AtomicInteger(0)
+      val attempts2 = AtomicInteger(0)
+      val boom      = IllegalStateException("env-retry")
+      val s1        = ZStream.suspend {
+        if attempts1.incrementAndGet() == 1 then ZStream.fail(boom) else ZStream(11)
+      }
+      val s2        = ZStream.suspend {
+        if attempts2.incrementAndGet() == 1 then ZStream.fail(boom) else ZStream(22)
+      }
+
+      val f1 = runZio(
+        pipeStreamDebounced(s1, target, 10.millis, envRetry, _ => ZIO.unit)
+          .provideEnvironment(zio.ZEnvironment(policy))
+          .forkDaemon
+      )
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(f1.poll).isDefined
+      }
+      runZio(f1.join)
+      assert(attempts1.get() == 2)
+      assert(target.peek == 11)
+
+      val f2 = runZio(
+        pipeStreamSampled(s2, target, 10.millis, envRetry, _ => ZIO.unit)
+          .provideEnvironment(zio.ZEnvironment(policy))
+          .forkDaemon
+      )
+      waitUntil {
+        RenderThread.drainPending(loop)
+        runZio(f2.poll).isDefined
+      }
+      runZio(f2.join)
+      assert(attempts2.get() == 2)
+      assert(target.peek == 22)
+    finally
+      summon[ZioBridge[RetryPolicy]].close()
+      RenderThread.unregister()

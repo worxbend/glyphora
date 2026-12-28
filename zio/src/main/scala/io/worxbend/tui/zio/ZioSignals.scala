@@ -1,7 +1,7 @@
 package io.worxbend.tui.zio
 
 import io.worxbend.tui.runtime.Signal
-import zio.{Duration, Schedule, Scope, UIO, URIO, ZIO}
+import zio.{Cause, Duration, Schedule, Scope, UIO, URIO, ZIO}
 import zio.stream.{SubscriptionRef, ZStream}
 
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
@@ -52,20 +52,23 @@ object ZioSignals:
     stream.debounce(window).runForeach(value => target.setZio(value))
 
   /** Drains `stream` after debouncing emissions by `window`, writing each settled value into `target` on the render
-    * thread. Every non-interruption failure is passed to `onError` and retried according to `retry`; once retries are
-    * exhausted the effect completes without failing.
+    * thread. Every typed `Throwable` failure is passed to `onError` on the ZIO fiber thread (call
+    * `bridge.onRenderThread` or `signal.*Zio` before mutating UI state; defects still escape to [[ZioBridge]]'s
+    * `onCause` handler) and retried according to `retry`; once retries are exhausted the effect completes cleanly.
     */
   def pipeStreamDebounced[R, A](
       stream: ZStream[R, Throwable, A],
       target: Signal[A],
       window: Duration,
-      retry: Schedule[Any, Throwable, Any],
+      retry: Schedule[R, Throwable, Any],
       onError: Throwable => UIO[Unit],
   )(using bridge: ZioBridge[R]): URIO[R, Unit] =
     runWithRetry(pipeStreamDebounced(stream, target, window), retry, onError)
 
   /** Drains `stream` with conflated latest-value sampling, writing at most one value per `interval` onto `target` on
-    * the render thread and flushing the final element when `stream` completes.
+    * the render thread and flushing the final element when `stream` completes. If the sampling ticker stops due to
+    * bridge shutdown/loop retirement or a render-queue defect, the stream fiber stops too rather than draining
+    * indefinitely; on a typed stream failure, the latest unsent value is flushed on a best-effort basis.
     *
     * Because at most one render-thread write is ever in flight and intermediate values overwrite a single atomic slot,
     * high-frequency streams cannot saturate the render loop queue.
@@ -78,22 +81,24 @@ object ZioSignals:
     pipeStreamSampledTyped(stream, target, interval)
 
   /** Drains `stream` with conflated latest-value sampling over `interval`, writing at most one value per `interval`
-    * onto `target` on the render thread and flushing the final element when `stream` completes. Every non-interruption
-    * failure is passed to `onError` and retried according to `retry`; once retries are exhausted the effect completes
-    * without failing.
+    * onto `target` on the render thread and flushing the final element when `stream` completes. Every typed `Throwable`
+    * failure flushes the latest unsent value on a best-effort basis, passes the error to `onError` on the ZIO fiber
+    * thread (call `bridge.onRenderThread` or `signal.*Zio` before mutating UI state; defects still escape to
+    * [[ZioBridge]]'s `onCause` handler), and retries according to `retry`; once retries are exhausted the effect
+    * completes cleanly.
     */
   def pipeStreamSampled[R, A](
       stream: ZStream[R, Throwable, A],
       target: Signal[A],
       interval: Duration,
-      retry: Schedule[Any, Throwable, Any],
+      retry: Schedule[R, Throwable, Any],
       onError: Throwable => UIO[Unit],
   )(using bridge: ZioBridge[R]): URIO[R, Unit] =
     runWithRetry(pipeStreamSampled(stream, target, interval), retry, onError)
 
   private def runWithRetry[R](
       effect: ZIO[R, Throwable, Unit],
-      retry: Schedule[Any, Throwable, Any],
+      retry: Schedule[R, Throwable, Any],
       onError: Throwable => UIO[Unit],
   ): URIO[R, Unit] =
     effect.tapError(onError).retry(retry).ignore
@@ -141,13 +146,18 @@ object ZioSignals:
             ZIO.unit
       }
 
-      val ticker = (ZIO.sleep(interval) *> flushOnce).forever.interruptible
+      val ticker = (ZIO.sleep(interval) *> flushOnce).forever
+      val drain  = stream.runForeach(value => ZIO.succeed(latest.set(Some((seq.incrementAndGet(), value)))))
 
-      ZIO.uninterruptibleMask { restore =>
-        ticker.fork.flatMap { tickerFiber =>
-          restore(stream.runForeach(value => ZIO.succeed(latest.set(Some((seq.incrementAndGet(), value))))))
-            .ensuring(tickerFiber.interrupt)
-            .flatMap(_ => restore(flushOnce))
-        }
-      }
+      val flushOnStreamError: Cause[E] => UIO[Unit] = cause =>
+        // Best-effort pre-failure flush: must not mask the stream failure or re-submit onto a saturated queue.
+        if !cause.isInterruptedOnly && cause.dieOption.isEmpty then flushOnce.exit.unit
+        else ZIO.unit
+
+      // `raceFirst` links ticker termination/defects (e.g. bridge stopping or RejectedExecutionException) back to
+      // `drain` so callers never silently keep consuming the stream after the ticker stops.
+      drain
+        .raceFirst(ticker)
+        .onError(flushOnStreamError)
+        .flatMap(_ => flushOnce)
     }
