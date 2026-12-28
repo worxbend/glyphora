@@ -384,13 +384,14 @@ final class StreamBackend(
   override def insertBefore(height: Int, widget: Widget): Either[BackendError, Unit] =
     if height <= 0 then Right(())
     else
-      Backend.attempt(Backend.renderBlock(terminalSize.width, height, widget)).flatMap { buffer =>
+      val bounded = math.min(height, InputDecoder.MaxWindowDimension)
+      Backend.attempt(Backend.renderBlock(terminalSize.width, bounded, widget)).flatMap { buffer =>
         Backend.attempt {
           writeLock.synchronized {
             ensureOpen()
             val buf = StringBuilder()
             var y   = 0
-            while y < height do
+            while y < bounded do
               buf ++= frameEncoder.encodeRow(buffer, y)
               buf ++= "\r\n"
               y += 1
@@ -632,7 +633,7 @@ final class StreamBackend(
                 else
                   val leftNanos = deadline - System.nanoTime()
                   if leftNanos <= 0L then -1L
-                  else (leftNanos + StreamBackend.NanosPerMilli - 1L) / StreamBackend.NanosPerMilli
+                  else StreamBackend.ceilNanosToMillis(leftNanos)
               if remainingMillis < 0L then done = true
               else
                 try wakeSignal.wait(remainingMillis)
@@ -668,9 +669,13 @@ final class StreamBackend(
 
 object StreamBackend:
 
-  private val ReadBufferSize: Int = 8192
-  private val NanosPerMilli: Long = 1_000_000L
-  private val MaxWaitMillis: Long = Long.MaxValue / NanosPerMilli
+  private val ReadBufferSize: Int           = 8192
+  private[terminal] val NanosPerMilli: Long = 1_000_000L
+  private[terminal] val MaxWaitMillis: Long = Long.MaxValue / NanosPerMilli
+
+  /** Overflow-free ceiling conversion for a positive nanosecond duration to milliseconds. */
+  private[terminal] def ceilNanosToMillis(nanos: Long): Long =
+    (nanos - 1L) / NanosPerMilli + 1L
 
   /** Minimal incremental UTF-8 byte-to-UTF-16-code-unit decoder confined to one reader thread. Invalid or truncated
     * sequences produce U+FFFD rather than throwing or stalling.

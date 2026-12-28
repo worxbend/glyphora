@@ -61,6 +61,12 @@ object FileReloadWatcher:
   /** Default debounce interval for coalescing rapid editor writes. */
   val DefaultDebounce: FiniteDuration = 100.millis
 
+  private[dsl] val NanosPerMilli: Long = 1_000_000L
+
+  /** Overflow-free ceiling conversion for a positive nanosecond duration to milliseconds. */
+  private[dsl] def ceilNanosToMillis(nanos: Long): Long =
+    (nanos - 1L) / NanosPerMilli + 1L
+
   /** Starts watching `path` on a daemon thread, debouncing rapid saves and delivering bounded UTF-8 file contents (or
     * validation errors) onto the captured [[RenderThread.RenderLoop]].
     *
@@ -252,7 +258,7 @@ object FileReloadWatcher:
               pendingDeadline = None
               deliver()
             else
-              val waitMs = math.max(1L, (remainingNanos + 999_999L) / 1_000_000L)
+              val waitMs = FileReloadWatcher.ceilNanosToMillis(remainingNanos)
               val maybe  = Option(service.poll(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS))
               maybe match
                 case Some(key) =>

@@ -7,7 +7,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream, PipedInputStream, PipedOutputStream}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{Duration, DurationInt, FiniteDuration}
 
 final class StreamBackendSpec extends AnyFunSuite:
 
@@ -216,3 +216,60 @@ final class StreamBackendSpec extends AnyFunSuite:
     finally
       gate.countDown()
       val _ = backend.close()
+
+  test("readEvent does not time out prematurely for MaxWaitMillis, Duration.Inf, or Long.MaxValue nanos"):
+    val cases = Seq[Duration](
+      FiniteDuration(StreamBackend.MaxWaitMillis, TimeUnit.MILLISECONDS),
+      Duration.Inf,
+      FiniteDuration(Long.MaxValue, TimeUnit.NANOSECONDS),
+    )
+    cases.foreach { timeout =>
+      val pipeOut = PipedOutputStream()
+      val pipeIn  = PipedInputStream(pipeOut)
+      val out     = ByteArrayOutputStream()
+      val backend = StreamBackend(pipeIn, out, Size(20, 5))
+      try
+        val waker = new Thread(() => {
+          Thread.sleep(100L)
+          backend.wake()
+        })
+        waker.setDaemon(true)
+        val start = System.nanoTime()
+        waker.start()
+        val res   = backend.readEvent(timeout)
+        val ms    = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        waker.join(2000L)
+        assert(!waker.isAlive)
+        assert(res == Right(None), s"unexpected result for timeout $timeout: $res")
+        assert(ms >= 50L, s"readEvent($timeout) timed out prematurely in ${ms}ms")
+      finally
+        val _ = backend.close()
+        pipeOut.close()
+    }
+
+  test("insertBefore caps height to MaxWindowDimension matching reserveInlineRows"):
+    val in                          = ByteArrayInputStream(Array.emptyByteArray)
+    val out                         = ByteArrayOutputStream()
+    val backend                     = StreamBackend(in, out, Size(10, 5))
+    var observedHeight: Option[Int] = None
+    try
+      val result      = backend.insertBefore(
+        InputDecoder.MaxWindowDimension + 50,
+        (area, _) => observedHeight = Some(area.height),
+      )
+      assert(result == Right(()))
+      assert(observedHeight.contains(InputDecoder.MaxWindowDimension))
+      val emittedRows = out.toString(UTF_8).count(_ == '\n')
+      assert(emittedRows == InputDecoder.MaxWindowDimension)
+    finally
+      val _ = backend.close()
+
+  test("ceilNanosToMillis converts positive nanosecond boundaries without Long overflow"):
+    val nsPerMs = StreamBackend.NanosPerMilli
+    val maxWait = StreamBackend.MaxWaitMillis
+    assert(StreamBackend.ceilNanosToMillis(1L) == 1L)
+    assert(StreamBackend.ceilNanosToMillis(nsPerMs) == 1L)
+    assert(StreamBackend.ceilNanosToMillis((maxWait - 1L) * nsPerMs) == maxWait - 1L)
+    assert(StreamBackend.ceilNanosToMillis(maxWait * nsPerMs) == maxWait)
+    assert(StreamBackend.ceilNanosToMillis(Long.MaxValue - nsPerMs) == maxWait)
+    assert(StreamBackend.ceilNanosToMillis(Long.MaxValue) == maxWait + 1L)

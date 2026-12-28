@@ -7,8 +7,9 @@ import io.worxbend.tui.testsupport.Pilot
 import org.scalatest.funsuite.AnyFunSuite
 
 import java.nio.file.{Files, Path}
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
 
 final class FileReloadWatcherSpec extends AnyFunSuite:
 
@@ -188,3 +189,33 @@ final class FileReloadWatcherSpec extends AnyFunSuite:
         assert(count.get() == before + 1)
       }
     finally deleteAll(file, dir)
+
+  test("watch with FiniteDuration(Long.MaxValue, NANOSECONDS) debounce does not spin or deliver after 1 ms"):
+    val dir  = Files.createTempDirectory("glyphora-watch-max-debounce")
+    val file = dir.resolve("app.tcss")
+    Files.writeString(file, "text.msg { fg: green; }\n")
+
+    val reloads = new java.util.concurrent.CopyOnWriteArrayList[Either[String, String]]()
+    val watcher = FileReloadWatcher
+      .watch(file, result => reloads.add(result), debounce = FiniteDuration(Long.MaxValue, TimeUnit.NANOSECONDS))
+      .fold(err => fail(err), identity)
+    try
+      Files.writeString(file, "text.msg { fg: red; }\n")
+      Thread.sleep(250L)
+      RenderThread.drainPending()
+      assert(reloads.isEmpty, s"expected no premature reload with max debounce, got ${reloads.size()} deliveries")
+      watcher.close()
+      assert(watcher.isClosed)
+    finally
+      watcher.close()
+      deleteAll(file, dir)
+
+  test("ceilNanosToMillis converts positive nanosecond boundaries without Long overflow"):
+    val nsPerMs = FileReloadWatcher.NanosPerMilli
+    val maxWait = Long.MaxValue / nsPerMs
+    assert(FileReloadWatcher.ceilNanosToMillis(1L) == 1L)
+    assert(FileReloadWatcher.ceilNanosToMillis(nsPerMs) == 1L)
+    assert(FileReloadWatcher.ceilNanosToMillis((maxWait - 1L) * nsPerMs) == maxWait - 1L)
+    assert(FileReloadWatcher.ceilNanosToMillis(maxWait * nsPerMs) == maxWait)
+    assert(FileReloadWatcher.ceilNanosToMillis(Long.MaxValue - nsPerMs) == maxWait)
+    assert(FileReloadWatcher.ceilNanosToMillis(Long.MaxValue) == maxWait + 1L)
