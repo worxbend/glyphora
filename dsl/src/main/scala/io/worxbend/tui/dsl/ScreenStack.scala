@@ -18,16 +18,16 @@ import io.worxbend.tui.runtime.{ReactiveScope, Signal}
 private[dsl] final class ScreenStack:
 
   /** Identity belongs to a push, not a Screen: the same screen value may occupy several stack entries. */
-  private final class Entry(val id: Long, val screen: Screen):
+  private final class Entry(val id: Long, val screen: Screen, val onDiscard: () => Unit = () => ()):
     var active: Boolean = false
 
   private val stack: Signal[List[Entry]] = Signal(Nil)
   private var running: Boolean           = false
   private var nextId: Long               = 0L
 
-  private def newEntry(screen: Screen): Entry =
+  private def newEntry(screen: Screen, onDiscard: () => Unit = () => ()): Entry =
     nextId += 1
-    Entry(nextId, screen)
+    Entry(nextId, screen, onDiscard)
 
   def entriesNow: Vector[(Long, Screen)] = stack.peek.reverseIterator.map(e => (e.id, e.screen)).toVector
 
@@ -71,6 +71,10 @@ private[dsl] final class ScreenStack:
       entry.active = false
       entry.screen.onLeave()
 
+  private def discard(entry: Entry): Unit =
+    if entry.active then leave(entry)
+    else entry.onDiscard()
+
   /** Writes navigation before callbacks, so hooks observe the new depth. */
   private def swap(f: List[Entry] => List[Entry]): Option[Entry] =
     val outgoing = stack.peek.headOption
@@ -87,40 +91,43 @@ private[dsl] final class ScreenStack:
     * enters it during a run. Used by `Modal` so resolving synchronously inside `onEnter` already knows its own entry
     * id.
     */
-  def pushWithId(screen: Screen)(onId: Long => Unit): Unit =
-    val entry = newEntry(screen)
+  def pushWithId(screen: Screen, onDiscard: () => Unit = () => ())(onId: Long => Unit): Unit =
+    val entry = newEntry(screen, onDiscard)
     onId(entry.id)
     stack.update(entry :: _)
     enter(entry)
 
-  /** Removes the entry with `id` wherever it sits on the stack and leaves it if active. No-op when not present. */
+  /** Removes the entry with `id` wherever it sits on the stack and leaves it if active (or calls `onDiscard` if it was
+    * never entered). No-op when not present.
+    */
   def removeEntry(id: Long): Unit =
-    var removed: Option[Entry] = None
-    stack.update { current =>
-      val (matching, rest) = current.partition(_.id == id)
-      removed = matching.headOption
-      rest
-    }
-    removed.foreach(leave)
+    if stack.peek.exists(_.id == id) then
+      var removed: Option[Entry] = None
+      stack.update { current =>
+        val (matching, rest) = current.partition(_.id == id)
+        removed = matching.headOption
+        rest
+      }
+      removed.foreach(discard)
 
-  /** Pops the top screen and leaves it if active. No-op on an empty stack. */
-  def pop(): Unit = swap(_.drop(1)).foreach(leave)
+  /** Pops the top screen and leaves it if active (or discards it if unentered). No-op on an empty stack. */
+  def pop(): Unit = swap(_.drop(1)).foreach(discard)
 
   /** Swaps the top screen for `screen` in a single write, so the layer underneath never shows for a frame. On an empty
     * stack this does the same thing as [[push]].
     */
   def replace(screen: Screen): Unit =
     val entry = newEntry(screen)
-    swap(entry :: _.drop(1)).foreach(leave)
+    swap(entry :: _.drop(1)).foreach(discard)
     enter(entry)
 
-  /** Unwinds everything at once, leaving active entries innermost first. An already-empty stack writes an equal value,
-    * which a `Signal` reports to nobody, so no redundant frame is scheduled.
+  /** Unwinds everything at once, leaving active entries (and discarding unentered ones) innermost first. An
+    * already-empty stack writes an equal value, which a `Signal` reports to nobody, so no redundant frame is scheduled.
     */
   def reset(): Unit =
     val unwound = stack.peek
     stack.set(Nil)
-    leaveEntries(unwound)
+    io.worxbend.tui.runtime.Cleanup.all(unwound.map(entry => () => discard(entry))*)
 
   /** Deactivates retained entries innermost first without clearing navigation. Navigation from cleanup creates inactive
     * entries for a later run. Every active entry's cleanup is attempted even if an earlier one throws.

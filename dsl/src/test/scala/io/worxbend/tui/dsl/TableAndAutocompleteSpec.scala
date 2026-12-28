@@ -154,3 +154,69 @@ final class TableAndAutocompleteSpec extends AnyFunSuite with PilotFixture:
     assert(lookupRan.get() == 0)
     pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
     assert(pilot.awaitTermination())
+
+  test("asyncSuggestions reports provider failures via onError and lastError"):
+    val state   = AutocompleteState()
+    val errors  = scala.collection.mutable.ArrayBuffer.empty[Throwable]
+    val boom    = IllegalStateException("backend down")
+    val backend = HeadlessBackend(Size(30, 6))
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(binding("ctrl+q", "quit")(quit()))
+      def view(using ReactiveScope, Theme): Element =
+        column(
+          autocomplete(Seq.empty, state).asyncSuggestions(
+            provider = q => if q == "bad" then throw boom else Seq(s"ok-$q"),
+            debounce = 0.millis,
+            onError = err => errors += err,
+          )
+        )
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.typeText("bad")
+    pilot.waitUntil("error reported")(errors.nonEmpty)
+    assert(errors.toSeq == Seq(boom))
+    assert(state.lastError.contains(boom))
+    assert(!state.isLoading)
+    assert(state.currentAsyncSuggestions.isEmpty)
+
+    // Subsequent successful query clears lastError
+    pilot.typeText("!")
+    pilot.waitUntil("recovery result displayed")(pilot.screenLines.exists(_.contains("ok-bad!")))
+    assert(state.lastError.isEmpty)
+    pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
+    assert(pilot.awaitTermination())
+
+  test("asyncSuggestions clears cached suggestions on unmount and handles closed-scope rejection"):
+    val state   = AutocompleteState()
+    val show    = Signal(true)
+    val errors  = scala.collection.mutable.ArrayBuffer.empty[Throwable]
+    val backend = HeadlessBackend(Size(30, 6))
+    val app     = new TuiApp:
+      override def bindings: KeyBindings            = KeyBindings(
+        binding("ctrl+x", "hide")(show.set(false)),
+        binding("ctrl+q", "quit")(quit()),
+      )
+      def view(using ReactiveScope, Theme): Element =
+        if show.get then
+          column(
+            autocomplete(Seq.empty, state).asyncSuggestions(
+              provider = q => Seq(s"item-$q"),
+              debounce = 0.millis,
+              onError = err => errors += err,
+            )
+          )
+        else text("gone")
+    val pilot   = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.typeText("x")
+    pilot.waitUntil("async result cached")(pilot.screenLines.exists(_.contains("item-x")))
+    assert(state.currentAsyncSuggestions == Seq("item-x"))
+
+    pilot.pressKey(KeyCode.Char('x'), KeyModifiers.Ctrl).waitForIdle()
+    assert(state.currentAsyncSuggestions.isEmpty, "cancelAsync must clear stale asyncItems on unmount")
+    assert(state.lastError.isEmpty)
+
+    // After termination the runner's scope is closed; invoking syncAsyncQuery surfaces the failure via onError
+    pilot.pressKey(KeyCode.Char('q'), KeyModifiers.Ctrl)
+    assert(pilot.awaitTermination())
+    state.syncAsyncQuery("after", _ => Seq("never"), 0.millis, onError = err => errors += err)
+    assert(!state.isLoading)
+    assert(state.currentAsyncSuggestions.isEmpty)

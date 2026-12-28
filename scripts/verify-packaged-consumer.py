@@ -33,8 +33,11 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
 _GITHUB_PACKAGES_HOST = "maven.pkg.github.com"
-_GITHUB_PACKAGES_BLOB_SUFFIXES = (".githubusercontent.com", ".blob.core.windows.net")
-_HOSTNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+_GITHUB_PACKAGES_EXACT_BLOB_HOSTS = frozenset({
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+})
+_GITHUB_PACKAGES_BLOB_HOST_RE = re.compile(r"productionresultssa[0-9]+\.blob\.core\.windows\.net")
 
 
 def authenticated_opener(url: str) -> urllib.request.OpenerDirector:
@@ -51,8 +54,10 @@ def authenticated_opener(url: str) -> urllib.request.OpenerDirector:
             expected == ("https", _GITHUB_PACKAGES_HOST, 443)
             and scheme == "https"
             and port == 443
-            and _HOSTNAME_RE.fullmatch(hostname) is not None
-            and any(hostname.endswith(suffix) for suffix in _GITHUB_PACKAGES_BLOB_SUFFIXES)
+            and (
+                hostname in _GITHUB_PACKAGES_EXACT_BLOB_HOSTS
+                or _GITHUB_PACKAGES_BLOB_HOST_RE.fullmatch(hostname) is not None
+            )
         )
 
     expected = origin(url)

@@ -305,6 +305,10 @@ final case class ScrollView(
     val (found, painted) = active.cachedMatches(key) match
       case Some(cached) => (cached, None)
       case None         =>
+        require(
+          document.cellCount <= ScrollView.MaxSearchCells,
+          s"ScrollView search area $document covers ${document.cellCount} cells, exceeding MaxSearchCells (${ScrollView.MaxSearchCells})",
+        )
         val whole   = Buffer(document)
         content.render(document, whole)
         val matches = SearchHighlight.find(SearchHighlight.glyphsIn(whole, document), active.query)
@@ -334,8 +338,10 @@ final case class ScrollView(
     val padLeft  = if state.offsetX > 0 then 1 else 0
     val padRight = if state.offsetX.toLong + viewW.toLong < effectiveContentW.toLong then 1 else 0
     val bufX     = state.offsetX - padLeft
-    val bufW     = math.min(effectiveContentW - bufX, viewW + padLeft + padRight)
-    val bufH     = math.min(viewH, contentHeight - state.offset)
+    val bufW     = math
+      .max(0L, math.min(effectiveContentW.toLong - bufX.toLong, viewW.toLong + padLeft.toLong + padRight.toLong))
+      .toInt
+    val bufH     = math.max(0L, math.min(viewH.toLong, contentHeight.toLong - state.offset.toLong)).toInt
     val windowed = Buffer(Rect(bufX, state.offset, bufW, bufH))
     content.render(document, windowed)
     windowed
@@ -349,6 +355,9 @@ final case class ScrollView(
     )
 
 object ScrollView:
+
+  /** Maximum number of cells allocated for a full-document search scan to prevent heap exhaustion on extreme sizes. */
+  val MaxSearchCells: Long = 4_000_000L
 
   /** Computes `(viewportWidth, viewportHeight, verticalBarWidth, horizontalBarHeight)` for `area`, resolving mutual
     * scrollbar overflow (adding one bar shrinks the opposite axis by one cell, which can tip that axis into overflow).

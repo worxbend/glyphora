@@ -363,7 +363,7 @@ trait TuiApp:
     */
   protected final def pushModal[A](modal: Modal[A])(onResult: Option[A] => Unit): Unit =
     val bound = modal.bind(screenStack, onResult)
-    screenStack.pushWithId(bound.screen)(bound.bindId)
+    screenStack.pushWithId(bound.screen, bound.onDiscard)(bound.bindId)
 
   /** Pops the top screen and, if active, runs its `Screen.onLeave`. No-op on an empty stack. */
   protected final def popScreen(): Unit = screenStack.pop()

@@ -20,8 +20,10 @@ final class AutocompleteState extends Versioned:
   private var highlight                           = 0
   private var writes                              = 0L
   private var asyncItems: Seq[String]             = Seq.empty
+  private var asyncError: Option[Throwable]       = None
   private var asyncLoading: Boolean               = false
   private var lastAsyncQuery: String              = ""
+  private var rejectedQuery: Option[String]       = None
   private var scope: Option[TaskScope]            = None
   private var pendingDebounce: Option[Cancelable] = None
   private var activeLookup: Option[Cancelable]    = None
@@ -39,6 +41,9 @@ final class AutocompleteState extends Versioned:
   /** Whether an asynchronous suggestion lookup or debounce is currently pending. */
   def isLoading: Boolean = asyncLoading
 
+  /** The failure from the most recent asynchronous suggestion lookup, or `None` after success, clear, or unmount. */
+  def lastError: Option[Throwable] = asyncError
+
   /** The most recently delivered async suggestions (empty while cleared or before any lookup completes). */
   private[dsl] def currentAsyncSuggestions: Seq[String] = asyncItems
 
@@ -47,89 +52,113 @@ final class AutocompleteState extends Versioned:
 
   /** Replaces the typed text with `choice` (what accepting a suggestion does). */
   def accept(choice: String): Unit =
-    pendingDebounce.foreach(_.cancel())
-    pendingDebounce = None
-    activeLookup.foreach(_.cancel())
-    activeLookup = None
+    cancelPending()
     input.clear()
     input.insert(choice)
     highlighted = 0
     asyncItems = Seq.empty
+    asyncError = None
     asyncLoading = false
     lastAsyncQuery = choice
+    rejectedQuery = None
 
   /** Schedules a debounced, latest-wins background lookup for `query` through `TaskScope.latest`. */
   private[dsl] def syncAsyncQuery(
       query: String,
       provider: String => Seq[String],
       debounce: FiniteDuration,
+      onError: Throwable => Unit = _ => (),
+      retryRejected: Boolean = false,
   ): Unit =
-    if query != lastAsyncQuery then
-      lastAsyncQuery = query
-      pendingDebounce.foreach(_.cancel())
-      pendingDebounce = None
-      activeLookup.foreach(_.cancel())
-      activeLookup = None
+    if query != lastAsyncQuery && (retryRejected || !rejectedQuery.contains(query)) then
+      cancelPending()
       if query.isEmpty then
-        asyncItems = Seq.empty
-        asyncLoading = false
-        writes += 1
-        requestFrame()
+        lastAsyncQuery = ""
+        rejectedQuery = None
+        finishAsync(Seq.empty, None)
       else
-        val currentScope = scope.orElse {
-          val acquired = Async.scopeIfRunning()
-          scope = acquired
-          acquired
-        }
-        currentScope match
+        acquireScope() match
           case None       =>
             asyncLoading = false
+            lastAsyncQuery = ""
           case Some(pool) =>
-            asyncLoading = true
-            val launch: () => Unit = () =>
-              try
-                activeLookup = Some(
-                  pool.latest(this)(provider(query)) {
-                    case Right(items) =>
-                      if lastAsyncQuery == query then
-                        asyncItems = items
-                        asyncLoading = false
-                        writes += 1
-                        requestFrame()
-                    case Left(_)      =>
-                      if lastAsyncQuery == query then
-                        asyncItems = Seq.empty
-                        asyncLoading = false
-                        writes += 1
-                        requestFrame()
-                  }
-                )
-              catch
-                case _: RejectedExecutionException | _: IllegalStateException =>
-                  dropScope()
-                  asyncLoading = false
-                  writes += 1
-                  requestFrame()
-            if debounce <= Duration.Zero then launch()
-            else
-              try pendingDebounce = Some(pool.after(debounce)(launch()))
-              catch
-                case _: RejectedExecutionException | _: IllegalStateException =>
-                  dropScope()
-                  asyncLoading = false
-                  writes += 1
-                  requestFrame()
+            scheduleLookup(pool, query, provider, debounce, onError)
 
-  /** Cancels any pending debounce or in-flight lookup and closes the owned `TaskScope`. Safe to call repeatedly. */
+  /** Cancels any pending debounce or in-flight lookup, clears cached results, and closes the owned `TaskScope`. Safe to
+    * call repeatedly.
+    */
   private[dsl] def cancelAsync(): Unit =
+    cancelPending()
+    dropScope()
+    asyncItems = Seq.empty
+    asyncError = None
+    asyncLoading = false
+    lastAsyncQuery = ""
+    rejectedQuery = None
+    requestFrame = () => ()
+
+  private def scheduleLookup(
+      pool: TaskScope,
+      query: String,
+      provider: String => Seq[String],
+      debounce: FiniteDuration,
+      onError: Throwable => Unit,
+  ): Unit =
+    lastAsyncQuery = query
+    rejectedQuery = None
+    asyncError = None
+    asyncLoading = true
+    val launch: () => Unit = () =>
+      if lastAsyncQuery == query then
+        try
+          activeLookup = Some(
+            pool.latest(this)(provider(query)) {
+              case Right(items) =>
+                if lastAsyncQuery == query then finishAsync(items, None)
+              case Left(err)    =>
+                if lastAsyncQuery == query then
+                  finishAsync(Seq.empty, Some(err))
+                  onError(err)
+            }
+          )
+        catch
+          case err @ (_: RejectedExecutionException | _: IllegalStateException) =>
+            handleScheduleFailure(query, err, onError)
+    if debounce <= Duration.Zero then launch()
+    else
+      try pendingDebounce = Some(pool.after(debounce)(launch()))
+      catch
+        case err @ (_: RejectedExecutionException | _: IllegalStateException) =>
+          handleScheduleFailure(query, err, onError)
+
+  private def handleScheduleFailure(query: String, error: RuntimeException, onError: Throwable => Unit): Unit =
+    error match
+      case _: IllegalStateException => dropScope()
+      case _                        => ()
+    lastAsyncQuery = ""
+    rejectedQuery = Some(query)
+    finishAsync(Seq.empty, Some(error))
+    onError(error)
+
+  private def finishAsync(items: Seq[String], error: Option[Throwable]): Unit =
+    asyncItems = items
+    asyncError = error
+    asyncLoading = false
+    writes += 1
+    requestFrame()
+
+  private def acquireScope(): Option[TaskScope] =
+    scope.orElse {
+      val acquired = Async.scopeIfRunning()
+      scope = acquired
+      acquired
+    }
+
+  private def cancelPending(): Unit =
     pendingDebounce.foreach(_.cancel())
     pendingDebounce = None
     activeLookup.foreach(_.cancel())
     activeLookup = None
-    dropScope()
-    asyncLoading = false
-    lastAsyncQuery = ""
-    requestFrame = () => ()
 
   private def dropScope(): Unit =
     val previous = scope

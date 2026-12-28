@@ -246,3 +246,32 @@ final class ScrollView2DSpec extends AnyFunSuite with PilotFixture:
     host.render(buffer.area, buffer, Theme.Dark, view)
     assert(!host.dispatchKey(KeyEvent(KeyCode.Right, KeyModifiers.None)))
     assert(!host.dispatchKey(KeyEvent(KeyCode.Left, KeyModifiers.None)))
+
+  test("decorated root column (TrackedElement / PointerElement) masks pinned sticky child from scrolled body"):
+    val host       = ElementHost()
+    host.enableBoundsRecording()
+    val state      = ScrollViewState()
+    val header     = text("PINNED").bg(Color.Blue).sticky.length(1)
+    val rows       = (0 until 8).map(i => text(f"row $i%02d").length(1))
+    // .focusable wraps the root column in TrackedElement; .onMouse wraps in PointerElement
+    val tracked    = column((header +: rows)*).focusable.key("root-col")
+    val view: View = scrollView(tracked, state)
+    val buffer     = Buffer(Rect(0, 0, 16, 4))
+
+    host.render(buffer.area, buffer, Theme.Dark, view)
+    state.scrollTo(3)
+    host.render(buffer.area, buffer, Theme.Dark, view)
+    val trackedLines = screenLines(buffer)
+    assert(trackedLines.count(_.contains("PINNED")) == 1, trackedLines.mkString("\n"))
+    assert(trackedLines(0).startsWith("PINNED"), trackedLines.mkString("\n"))
+
+    val pointerHost       = ElementHost()
+    val pointerCol        = column((header +: rows)*).onMouse(_ => false)
+    val pointerView: View = scrollView(pointerCol, state)
+    state.scrollTo(0)
+    pointerHost.render(buffer.area, buffer, Theme.Dark, pointerView)
+    state.scrollTo(3)
+    pointerHost.render(buffer.area, buffer, Theme.Dark, pointerView)
+    val pointerLines      = screenLines(buffer)
+    assert(pointerLines.count(_.contains("PINNED")) == 1, pointerLines.mkString("\n"))
+    assert(pointerLines(0).startsWith("PINNED"), pointerLines.mkString("\n"))

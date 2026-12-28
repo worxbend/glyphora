@@ -515,3 +515,98 @@ final class OverlaysSpec extends AnyFunSuite with PilotFixture:
     assert(!pilot.screenText.contains("Item1"))
     assert(dismisses == 2)
     quitCtrlQ(pilot)
+
+  test("Modal.resolve still delivers onResult once when onLeave throws"):
+    val stack   = ScreenStack()
+    stack.beginRun()
+    val results = mutable.ArrayBuffer.empty[Option[String]]
+    val modal   = Modal[String](onLeave = () => throw IllegalStateException("leave boom")) { _ =>
+      text("x")
+    }
+    var handle  = Option.empty[ModalOutcome[String]]
+    val bound   = modal.bind(stack, r => results += r)
+    stack.pushWithId(bound.screen, bound.onDiscard)(bound.bindId)
+    val caught  = intercept[IllegalStateException] {
+      val _ = bound.screen.view(using io.worxbend.tui.runtime.ReactiveScope.untracked, Theme.Dark)
+      stack.removeEntry(1L)
+    }
+    assert(caught.getMessage == "leave boom")
+    assert(results.toSeq == Seq(None))
+
+    // Also test settlement via resolve when onLeave throws
+    val results2 = mutable.ArrayBuffer.empty[Option[String]]
+    val modal2   = Modal[String](onLeave = () => throw IllegalStateException("resolve leave boom")) { outcome =>
+      handle = Some(outcome)
+      text("y")
+    }
+    val bound2   = modal2.bind(stack, r => results2 += r)
+    stack.pushWithId(bound2.screen, bound2.onDiscard)(bound2.bindId)
+    val _        = bound2.screen.view(using io.worxbend.tui.runtime.ReactiveScope.untracked, Theme.Dark)
+    val caught2  = intercept[IllegalStateException](handle.foreach(_.resolve("ok")))
+    assert(caught2.getMessage == "resolve leave boom")
+    assert(results2.toSeq == Seq(Some("ok")))
+
+  test("Modal.resolve called off the render thread throws without settling the modal"):
+    val results                                = mutable.ArrayBuffer.empty[Option[String]]
+    var captured: Option[ModalOutcome[String]] = None
+    val backend                                = HeadlessBackend(Size(40, 12))
+    val app                                    = new TuiApp:
+      private val modal: Modal[String]              = Modal[String]() { outcome =>
+        captured = Some(outcome)
+        centered(20, 5)(panel("ThreadCheck")(text("open")))
+      }
+      override def bindings: KeyBindings            = KeyBindings(
+        binding("o", "open")(pushModal(modal)(r => results += r)),
+        binding("ctrl+q", "quit")(quit()),
+      )
+      def view(using ReactiveScope, Theme): Element = text("home")
+
+    val pilot = startPilot(backend)(app.runWith(backend)).waitForIdle()
+    pilot.pressKey(KeyCode.Char('o')).waitForIdle()
+    assert(pilot.screenText.contains("open"))
+
+    val offThread = intercept[IllegalStateException](captured.foreach(_.resolve("bad")))
+    assert(offThread.getMessage.contains("render thread"))
+    assert(results.isEmpty)
+
+    // Subsequent Escape must still close the modal and deliver None
+    pilot.pressKey(KeyCode.Escape).waitForIdle()
+    assert(!pilot.screenText.contains("open"))
+    assert(results.toSeq == Seq(None))
+    quitCtrlQ(pilot)
+
+  test("unentered Modal notifies onResult(None) on pop, and leaveAll removes settled Modal"):
+    val stack    = ScreenStack()
+    val results1 = mutable.ArrayBuffer.empty[Option[String]]
+    val modal1   = Modal[String]()(_ => text("pre-run"))
+    val bound1   = modal1.bind(stack, r => results1 += r)
+    stack.pushWithId(bound1.screen, bound1.onDiscard)(bound1.bindId)
+    stack.pop()
+    assert(results1.toSeq == Seq(None))
+
+    // Active modal settled by leaveAll is removed from stack so next run won't re-enter it
+    stack.beginRun()
+    val results2 = mutable.ArrayBuffer.empty[Option[String]]
+    val modal2   = Modal[String]()(_ => text("active"))
+    val bound2   = modal2.bind(stack, r => results2 += r)
+    stack.pushWithId(bound2.screen, bound2.onDiscard)(bound2.bindId)
+    assert(stack.depthNow == 1)
+    stack.leaveAll()
+    assert(results2.toSeq == Seq(None))
+    assert(stack.depthNow == 0)
+
+  test("TooltipDwellTracker.hasDue ignores already-shown tooltips while another is dwelling"):
+    val tracker = TooltipDwellTracker()
+    tracker.beginFrame()
+    assert(!tracker.evaluate("a", active = true, "tip A", 100.millis, 0L))
+    tracker.endFrame()
+
+    // Tooltip A becomes shown at t=100ms; tooltip B starts dwelling at t=100ms
+    tracker.beginFrame()
+    assert(tracker.evaluate("a", active = true, "tip A", 100.millis, 100_000_000L))
+    assert(!tracker.evaluate("b", active = true, "tip B", 200.millis, 100_000_000L))
+    tracker.endFrame()
+
+    assert(tracker.isWaiting)
+    assert(!tracker.hasDue(150_000_000L), "shown tooltip A must not trigger hasDue while B is still dwelling")
+    assert(tracker.hasDue(300_000_000L), "hasDue must turn true once B reaches its delay")

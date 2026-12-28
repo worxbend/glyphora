@@ -54,7 +54,10 @@ for usage.
 
 It also adds translucent buffer compositing (`.opacity`, `.tint`, `.zIndex`,
 `Buffer.blitComposite`, `Buffer.applyTint`), generalized signal motion (`Interpolable[A]`
-and `signal.springTo`), 2D horizontal `ScrollView` scrolling, and `.sticky` pinned headers.
+and `signal.springTo`), overlay primitives (`Modal[A]`, `popover`, hover/focus `.tooltip`,
+and `drawer`), 2D horizontal `ScrollView` scrolling, `.sticky` pinned headers, compile-time
+`deriveTable`/`dataTableOf`, color `Heatmap`/`HeatmapOptions`, `Histogram`, and debounced
+`autocomplete.asyncSuggestions`.
 
 Recompile downstream applications when moving from `0.21.2`:
 
@@ -66,6 +69,37 @@ Recompile downstream applications when moving from `0.21.2`:
   primary constructor, `apply`, `copy`, `unapply`, and `$default$N` descriptors for bytecode
   referencing `ElementProps` directly; source callers using factories and fluent builders
   remain compatible.
+- **`Heatmap` now takes `HeatmapOptions` instead of `style: Style`.** This breaks both
+  source and binary callers passing `style` positionally or by name, reading `.style`, calling
+  `.copy(style = ...)`, or destructuring `case Heatmap(values, style)`:
+
+  ```scala
+  // 0.21.2
+  Heatmap(values, myStyle)
+  Heatmap(values, style = myStyle)
+
+  // 0.22.0
+  Heatmap(values, HeatmapOptions(style = myStyle))
+  ```
+- **`ScrollView` inserted `showHorizontalScrollbar` and `contentWidth` before `contentIdentity`.**
+  This shifts `$default$4..$default$6` to `$default$6..$default$8`, changes its JVM
+  descriptors, and breaks positional 4-, 5-, or 6-argument callers against `0.21.2`.
+  Switch to named arguments:
+
+  ```scala
+  // 0.21.2
+  ScrollView(content, height, showScrollbar, Some(id), matchStyle, currentMatchStyle)
+
+  // 0.22.0
+  ScrollView(
+    content,
+    height,
+    showScrollbar = showScrollbar,
+    contentIdentity = Some(id),
+    matchStyle = matchStyle,
+    currentMatchStyle = currentMatchStyle,
+  )
+  ```
 
 ## Upgrading to 0.21.2
 

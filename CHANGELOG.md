@@ -28,10 +28,18 @@ note in [Versioning & releases](website/docs/versioning.md).
 - 2D horizontal `ScrollView` and `.sticky` pinned headers:
   - `widgets`: extended `ScrollViewState` with `offsetX`, `scrollX`, `contentWidth`, `viewportWidth`, `maxScrollX`, `scrollRight`, `scrollLeft`, `scrollToX`, `scrollByX`, `firstX`, `lastX`, and `revealX`, bumping `Versioned` version on changes. Extended `ScrollView` with `showHorizontalScrollbar` and `contentWidth: Option[Int]` (6 defaulted params, within `WidgetOptionsDisciplineSpec`), mutual vertical/horizontal scrollbar reservation with a clean bottom-right corner, and one-column horizontal gutters so wide graphemes cut at either edge are blanked in the owner's style.
   - `dsl`: appended `sticky: Boolean = false` to `ElementProps`, added `.sticky` on `Element`, added `.horizontalScroll(contentWidth)`, `.horizontalScrollbar(show)`, and `.scrollX` on `ScrollViewElement`, routed `ScrollLeft`/`ScrollRight`, `Shift+ScrollUp`/`Shift+ScrollDown`, and focused/bubbled `Left`/`Right` arrow keys to horizontal scrolling, translated `boundsOf`/`FrameCoordinates`/mouse hit-testing by `offsetX`, and pinned direct `.sticky` children (of `scrollView` or its root `column`) at the top of the viewport with accurate hit-testing and focus coordinates.
+- Table derivation, color `Heatmap`, `Histogram`, and async autocomplete:
+  - `macros`: added compile-time, reflection-free `deriveTable[A]`, `TableCellType[A]`, `TableColumnAlign`, `TableColumnSpec[A]`, and `TableSpec[A]` (with `rename`, `hide`, and `humanize`).
+  - `dsl`: added `dataTableOf(rows, state, spec, widths)` deriving headers, alignments, and typed sort comparators from `TableSpec[A]`, added the `histogram` factory, and added `autocomplete(...).asyncSuggestions(provider, debounce, onError)` with `AutocompleteState.isLoading` and `AutocompleteState.lastError`.
+  - `widgets`: added `HeatmapOptions` with optional `ColorRamp`, row/column labels, and legend; added `Histogram`, `HistogramBucket`, and `HistogramOptions` with `Histogram.fromValues`.
 
 ### Breaking
 
-- `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments). `ElementProps` grew from 27 to 31 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`). See [Upgrading to 0.22.0](website/docs/versioning.md#upgrading-to-0220).
+- `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments).
+- `ElementProps` grew from 27 to 31 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`).
+- `Heatmap`'s second parameter changed from `style: Style = Style.Default` to `options: HeatmapOptions = HeatmapOptions()` (binary and source break for positional/named `style`, `.style`, `.copy(style = ...)`, and pattern matching).
+- `ScrollView` inserted `showHorizontalScrollbar: Boolean = true` and `contentWidth: Option[Int] = None` before `contentIdentity`, `matchStyle`, and `currentMatchStyle`, shifting `$default$4..$default$6` to `$default$6..$default$8` and breaking positional 4/5/6-argument callers and pre-compiled `0.21.2` bytecode.
+- See [Upgrading to 0.22.0](website/docs/versioning.md#upgrading-to-0220) for migration examples.
 
 ## 0.21.2
 

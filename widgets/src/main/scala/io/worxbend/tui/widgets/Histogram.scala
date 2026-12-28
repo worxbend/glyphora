@@ -42,74 +42,87 @@ final case class HistogramOptions(
   *
   * Build buckets from raw numeric samples with [[Histogram.fromValues]].
   */
-final class Histogram(
-    val buckets: Seq[HistogramBucket],
-    val options: HistogramOptions = HistogramOptions(),
+final case class Histogram(
+    buckets: Seq[HistogramBucket],
+    options: HistogramOptions = HistogramOptions(),
 ) extends Widget:
 
   def render(area: Rect, buffer: Buffer): Unit =
     if !area.isEmpty && buckets.nonEmpty then
-      val data = buckets.map(bucket => bucket.label -> bucket.count)
+      val data   = buckets.map(bucket => bucket.label -> bucket.count)
+      val barGap = math.max(0, options.barGap)
       options.direction match
-        case Direction.Vertical   =>
-          val count     = buckets.size
-          val totalGap  = options.barGap.toLong * math.max(0, count - 1)
-          val available = area.width.toLong - totalGap
-          val barWidth  = math.max(1, (available / count).toInt)
-          BarChart(
-            data,
-            BarChartOptions(
-              direction = Direction.Vertical,
-              barHeight = 1,
-              barWidth = barWidth,
-              barGap = options.barGap,
-              showValues = options.showCounts,
-              barStyle = options.barStyle,
-              labelStyle = options.labelStyle,
-              valueStyle = options.countStyle,
-              barSet = options.barSet,
-            ),
-          ).render(area, buffer)
-        case Direction.Horizontal =>
-          val countWidth  = buckets.iterator.map(_.count.toString.length).maxOption.getOrElse(0)
-          val countGutter = if options.showCounts && area.width > countWidth + 2 then countWidth + 1 else 0
-          val barArea     = area.copy(width = area.width - countGutter)
-          BarChart(
-            data,
-            BarChartOptions(
-              direction = Direction.Horizontal,
-              barHeight = 1,
-              barWidth = 1,
-              barGap = options.barGap,
-              showValues = false,
-              barStyle = options.barStyle,
-              labelStyle = options.labelStyle,
-              valueStyle = options.countStyle,
-              barSet = options.barSet,
-            ),
-          ).render(barArea, buffer)
-          if countGutter > 0 then
-            val stride = ColumnChart.stride(1, options.barGap).toInt
-            val startX = area.right - countWidth
-            buckets.iterator.zipWithIndex.foreach { (bucket, index) =>
-              val y = area.y.toLong + index.toLong * stride.toLong
-              if y < area.bottom.toLong then
-                val text = bucket.count.toString
-                val pad  = countWidth - text.length
-                val _    = buffer.setString(startX + pad, y.toInt, text, options.countStyle, countWidth)
-            }
+        case Direction.Vertical   => renderVertical(area, buffer, data, barGap)
+        case Direction.Horizontal => renderHorizontal(area, buffer, data, barGap)
+
+  private def renderVertical(area: Rect, buffer: Buffer, data: Seq[(String, Long)], barGap: Int): Unit =
+    val count     = buckets.size.toLong
+    val totalGap  = barGap.toLong * math.max(0L, count - 1L)
+    val available = area.width.toLong - totalGap
+    val barWidth  = math.max(1L, math.min(area.width.toLong, available / count)).toInt
+    BarChart(
+      data,
+      BarChartOptions(
+        direction = Direction.Vertical,
+        barHeight = 1,
+        barWidth = barWidth,
+        barGap = barGap,
+        showValues = options.showCounts,
+        barStyle = options.barStyle,
+        labelStyle = options.labelStyle,
+        valueStyle = options.countStyle,
+        barSet = options.barSet,
+      ),
+    ).render(area, buffer)
+
+  private def renderHorizontal(area: Rect, buffer: Buffer, data: Seq[(String, Long)], barGap: Int): Unit =
+    val countWidth  = buckets.iterator.map(_.count.toString.length).maxOption.getOrElse(0)
+    val countGutter = if options.showCounts && area.width > countWidth + 2 then countWidth + 1 else 0
+    val barArea     = area.copy(width = area.width - countGutter)
+    BarChart(
+      data,
+      BarChartOptions(
+        direction = Direction.Horizontal,
+        barHeight = 1,
+        barWidth = 1,
+        barGap = barGap,
+        showValues = false,
+        barStyle = options.barStyle,
+        labelStyle = options.labelStyle,
+        valueStyle = options.countStyle,
+        barSet = options.barSet,
+      ),
+    ).render(barArea, buffer)
+    if countGutter > 0 then
+      val stride = RowChart.stride(1, barGap)
+      val startX = area.right - countWidth
+      buckets.iterator.zipWithIndex.foreach { (bucket, index) =>
+        val y = RowChart.barTopAt(area, index, stride)
+        if RowChart.fits(area, y, 1) then
+          val text = bucket.count.toString
+          val pad  = countWidth - text.length
+          val _    = buffer.setString(startX + pad, y.toInt, text, options.countStyle, countWidth)
+      }
 
 object Histogram:
+
+  /** Maximum allowed number of buckets accepted by [[fromValues]] to prevent unbounded array allocation. */
+  val MaxBuckets: Int = 65_536
 
   /** Bins finite values from `values` into `bucketCount` equal-width buckets.
     *
     * Non-finite values (`NaN`, `Infinity`, `-Infinity`) are ignored. Returns an empty sequence when there are no finite
-    * values or when `bucketCount <= 0`. When all finite values are identical, returns a single bucket spanning `[v, v]`
-    * with the total count. Safe against extreme finite ranges whose `max - min` overflows `Double`.
+    * values or when `bucketCount <= 0`. Throws `IllegalArgumentException` when `bucketCount > MaxBuckets`. When all
+    * finite values are identical, returns a single bucket spanning `[v, v]` with the total count. Safe against extreme
+    * finite ranges whose `max - min` overflows `Double`.
     */
   def fromValues(values: Iterable[Double], bucketCount: Int = 8): Seq[HistogramBucket] =
     if bucketCount <= 0 then Vector.empty
     else
+      require(
+        bucketCount <= MaxBuckets,
+        s"Histogram bucketCount ($bucketCount) exceeds maximum ($MaxBuckets)",
+      )
       val finite = values.iterator.filter(java.lang.Double.isFinite).toVector
       if finite.isEmpty then Vector.empty
       else

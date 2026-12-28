@@ -69,3 +69,33 @@ final class HistogramSpec extends AnyFunSuite:
     widget.render(Rect(0, 0, 0, 0), Buffer(Rect(0, 0, 1, 1)))
     val tiny   = rendered(widget, width = 1, height = 1)
     assert(tiny.area == Rect(0, 0, 1, 1))
+
+  test("Histogram is a case class with structural equality"):
+    val buckets = Seq(HistogramBucket(0, 10, 2))
+    assert(Histogram(buckets) == Histogram(buckets, HistogramOptions()))
+
+  test("fromValues rejects bucketCount exceeding MaxBuckets"):
+    val err = intercept[IllegalArgumentException] {
+      val _ = Histogram.fromValues(Seq(1.0, 2.0), bucketCount = Histogram.MaxBuckets + 1)
+    }
+    assert(err.getMessage.contains("exceeds maximum"))
+
+  test("handles extreme barGap values without Int overflow or negative clamping issues"):
+    val buckets = Seq(HistogramBucket(0, 5, 1), HistogramBucket(5, 10, 4))
+    // Negative barGap in vertical mode clamps to 0 instead of overflowing barWidth
+    val negBuf  = rendered(
+      Histogram(buckets, HistogramOptions(direction = Direction.Vertical, barGap = Int.MinValue)),
+      width = 10,
+      height = 4,
+    )
+    assert(negBuf.area == Rect(0, 0, 10, 4))
+
+    // Int.MaxValue barGap in horizontal mode places only the first bar and count (row 0)
+    val maxBuf = rendered(
+      Histogram(buckets, HistogramOptions(direction = Direction.Horizontal, barGap = Int.MaxValue, showCounts = true)),
+      width = 20,
+      height = 4,
+    )
+    val lines  = trimmedLines(maxBuf)
+    assert(lines.head.contains("1"))
+    assert(!lines(1).contains("4"), lines.mkString("\n"))

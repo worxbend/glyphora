@@ -1517,7 +1517,7 @@ glyph reserves two.
 | `promptComposer` | `PromptComposerState` | LLM-CLI prompt: Enter submits, history, `Ctrl+R`, ghost suggestions, `/` and `@` completion, paste compaction |
 | `numberInput` | `TextInputState` | whole numbers only; add `.decimal` to accept one decimal point |
 | `templateInput` | `TextInputState` | template field: `#` digit, `A` letter, other characters are literals |
-| `autocomplete` | `AutocompleteState` | input plus selectable suggestions and accept callback; `.maxSuggestions(n)` caps the list; `.asyncSuggestions(provider, debounce)` runs debounced latest-wins background lookups via `TaskScope.latest` |
+| `autocomplete` | `AutocompleteState` | input plus selectable suggestions and accept callback; `.maxSuggestions(n)` caps the list; `.asyncSuggestions(provider, debounce, onError)` runs debounced latest-wins background lookups via `TaskScope.latest` and reports failures via `onError` and `AutocompleteState.lastError` |
 | `filePicker` | `FilePickerState` | navigable file selection; explicitly load its root before showing |
 
 The raw `TextArea` widget highlights its visible rows through a lexer:

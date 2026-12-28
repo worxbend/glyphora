@@ -240,6 +240,7 @@ final case class SearchBarElement(
 private[dsl] final case class AsyncSuggestionsConfig(
     provider: String => Seq[String],
     debounce: scala.concurrent.duration.FiniteDuration,
+    onError: Throwable => Unit = _ => (),
 )
 
 /** A text input with a live suggestion dropdown: typing filters `suggestions` (subsequence match) or triggers a
@@ -275,8 +276,9 @@ final case class AutocompleteElement(
   def asyncSuggestions(
       provider: String => Seq[String],
       debounce: scala.concurrent.duration.FiniteDuration = scala.concurrent.duration.DurationInt(150).millis,
+      onError: Throwable => Unit = _ => (),
   ): AutocompleteElement =
-    val config = AsyncSuggestionsConfig(provider, debounce)
+    val config = AsyncSuggestionsConfig(provider, debounce, onError)
     ViewState.maybeCurrent.foreach { store =>
       if store.startResources then
         store.trackResource(
@@ -285,7 +287,7 @@ final case class AutocompleteElement(
             def dispose(): Unit = state.cancelAsync(),
         )
         state.setAsyncRequestFrame(store.requestFrame)
-        state.syncAsyncQuery(state.input.value, config.provider, config.debounce)
+        state.syncAsyncQuery(state.input.value, config.provider, config.debounce, config.onError)
     }
     copy(asyncConfig = Some(config))
 
@@ -336,7 +338,9 @@ final case class AutocompleteElement(
     syncAsyncIfConfigured()
 
   private def syncAsyncIfConfigured(): Unit =
-    asyncConfig.foreach(config => state.syncAsyncQuery(state.input.value, config.provider, config.debounce))
+    asyncConfig.foreach { config =>
+      state.syncAsyncQuery(state.input.value, config.provider, config.debounce, config.onError, retryRejected = true)
+    }
 
   private def handleKey(event: KeyEvent): Boolean =
     val before = state.input.value

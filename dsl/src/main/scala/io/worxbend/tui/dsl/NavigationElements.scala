@@ -277,9 +277,10 @@ final case class ScrollViewElement(
       val padLeft    = if offsetX > 0 then 1 else 0
       val padRight   = if offsetX.toLong + viewW.toLong < docWidth.toLong then 1 else 0
       val bufX       = offsetX - padLeft
-      val bufW       = math.min(docWidth - bufX, viewW + padLeft + padRight)
+      val bufW       =
+        math.max(0L, math.min(docWidth.toLong - bufX.toLong, viewW.toLong + padLeft.toLong + padRight.toLong)).toInt
       val headerBuf  = Buffer(Rect(bufX, 0, bufW, entry.pinnedHeight))
-      headerBuf.fill(headerWin, Cell(" ", entry.element.props.style))
+      headerBuf.fill(headerWin, Cell(" ", unwrapToBase(entry.element).props.style))
       val transform  = ViewportTransform(area.x - offsetX, area.y + entry.pinTop, stickyArea)
       val target     = if entry.isRoot then unwrapViewport(entry.element) else entry.element
       val placedDoc  = Rect(entry.placed.x, 0, entry.placed.width, entry.placed.height)
@@ -346,8 +347,14 @@ final case class ScrollViewElement(
 
   /** Whether content rect `rect` is inside the window the view just painted. */
   private def shows(rect: Rect): Boolean =
-    val showsY = rect.y >= state.offset && rect.bottom <= state.offset + state.viewportRows
-    val showsX = !canScrollX || (rect.x >= state.offsetX && rect.right <= state.offsetX + state.viewportCols)
+    val showsY =
+      rect.y.toLong >= state.offset.toLong &&
+        rect.y.toLong + rect.height.toLong <= state.offset.toLong + state.viewportRows.toLong
+    val showsX =
+      !canScrollX || (
+        rect.x.toLong >= state.offsetX.toLong &&
+          rect.x.toLong + rect.width.toLong <= state.offsetX.toLong + state.viewportCols.toLong
+      )
     showsY && showsX
 
   /** What the searched view compares to decide whether the matches it found last frame still hold: the content subtree
@@ -473,6 +480,8 @@ private def mapRootColumn(node: Element)(f: ColumnElement => ColumnElement): Ele
   case caret: CaretOcclusionElement    => caret.copy(inner = mapRootColumn(caret.inner)(f))
   case composite: CompositeElement     => composite.copy(inner = mapRootColumn(composite.inner)(f))
   case reveal: RevealElement           => reveal.copy(inner = mapRootColumn(reveal.inner)(f))
+  case tracked: TrackedElement         => tracked.copy(inner = mapRootColumn(tracked.inner)(f))
+  case pointer: PointerElement         => pointer.copy(inner = mapRootColumn(pointer.inner)(f))
   case col: ColumnElement              => f(col)
   case other                           => other
 

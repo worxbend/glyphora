@@ -1,24 +1,25 @@
 package io.worxbend.tui.dsl
 
-import io.worxbend.tui.runtime.{ReactiveScope, Signal}
+import io.worxbend.tui.runtime.{ReactiveScope, RenderThread, Signal}
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 
 /** Completion handle handed to a [[Modal]]'s view so it can finish with a typed value or cancel itself.
   *
-  * Both methods are idempotent and safe to call more than once: only the first settlement ([[resolve]], [[cancel]], or
-  * dismissal via `Escape`, `ClickOutside`, or `onLeave`) pops the modal and delivers a result to `pushModal`'s
-  * callback.
+  * Both methods are render-thread-only (matching [[ScreenStack]]'s `Signal`), idempotent, and safe to call more than
+  * once: only the first settlement ([[resolve]], [[cancel]], or dismissal via `Escape`, `ClickOutside`, or `onLeave`)
+  * pops the modal and delivers a result to `pushModal`'s callback.
   */
 final class ModalOutcome[-A] private[dsl] (
     private val onResolve: A => Unit,
     private val onCancel: () => Unit,
 ):
 
-  /** Finishes this modal with `value`, pops it from the stack, and invokes `onResult(Some(value))`. */
+  /** Finishes this modal with `value`, pops it from the stack, and invokes `onResult(Some(value))`. Render-thread-only.
+    */
   def resolve(value: A): Unit = onResolve(value)
 
-  /** Cancels this modal, pops it from the stack, and invokes `onResult(None)`. */
+  /** Cancels this modal, pops it from the stack, and invokes `onResult(None)`. Render-thread-only. */
   def cancel(): Unit = onCancel()
 
 /** A typed modal [[Screen]] description that completes with an `Option[A]` when pushed through `TuiApp.pushModal` or
@@ -61,17 +62,27 @@ final class Modal[+A] private (
     val entryId = AtomicLong(-1L)
 
     def finish(result: Option[B]): Unit =
+      RenderThread.checkRenderThread()
       if settled.compareAndSet(false, true) then
         val id = entryId.get()
-        if id >= 0L then stack.removeEntry(id)
-        onResult(result)
+        try if id >= 0L then stack.removeEntry(id)
+        finally onResult(result)
+
+    val onDismiss: () => Unit = () =>
+      val id = entryId.get()
+      if id >= 0L then stack.removeEntry(id)
+      if settled.compareAndSet(false, true) then onResult(None)
 
     val outcome = ModalOutcome[B](value => finish(Some(value)), () => finish(None))
-    val screen  = makeScreen(outcome, () => if settled.compareAndSet(false, true) then onResult(None))
-    ModalBinding(screen, entryId)
+    val screen  = makeScreen(outcome, onDismiss)
+    ModalBinding(screen, onDismiss, entryId)
 
 /** Per-push handle connecting a bound [[Modal]]'s `Screen` to its `ScreenStack` entry id before `onEnter` runs. */
-private[dsl] final class ModalBinding(val screen: Screen, private val entryId: AtomicLong):
+private[dsl] final class ModalBinding(
+    val screen: Screen,
+    val onDiscard: () => Unit,
+    private val entryId: AtomicLong,
+):
   def bindId(id: Long): Unit = entryId.set(id)
 
 object Modal:

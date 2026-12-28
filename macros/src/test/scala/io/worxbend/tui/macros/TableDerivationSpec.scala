@@ -153,3 +153,28 @@ final class TableDerivationSpec extends AnyFunSuite:
       final case class Unsupported(x: java.io.File)
       deriveTable[Unsupported]
     """)
+
+  test("deriveTable rejects inaccessible fields or mismatched Mirror types at compile time"):
+    assertDoesNotCompile("""
+      import scala.deriving.Mirror
+      final case class Secret(x: String):
+        private val y: Int = 1
+      given Mirror.ProductOf[Secret] = new Mirror.ProductOf[Secret]:
+        type MirroredMonoType    = Secret
+        type MirroredLabel       = "Secret"
+        type MirroredElemLabels  = ("x", "y")
+        type MirroredElemTypes   = (String, Int)
+        def fromProduct(p: Product): Secret = Secret(p.productElement(0).asInstanceOf[String])
+      deriveTable[Secret]
+    """)
+    assertDoesNotCompile("""
+      import scala.deriving.Mirror
+      final case class WrongType(x: String)
+      given Mirror.ProductOf[WrongType] = new Mirror.ProductOf[WrongType]:
+        type MirroredMonoType    = WrongType
+        type MirroredLabel       = "WrongType"
+        type MirroredElemLabels  = ("x",)
+        type MirroredElemTypes   = (Int,)
+        def fromProduct(p: Product): WrongType = WrongType(p.productElement(0).toString)
+      deriveTable[WrongType]
+    """)

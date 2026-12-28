@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Style, Widget}
+import io.worxbend.tui.core.{Buffer, Rect, Style, Widget}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -258,3 +258,12 @@ final class ScrollViewSpec extends AnyFunSuite:
     state.scrollToX(5)
     val _     = rendered(ScrollView(tallContent, contentHeight = 0, contentWidth = Some(20)), state, 10, 3)
     assert(state.offset == 0 && state.offsetX == 0 && state.contentWidth == 0)
+
+  test("searched ScrollView rejects extreme document dimensions exceeding MaxSearchCells"):
+    val state  = ScrollViewState()
+    val search = SearchState()
+    search.query = "needle"
+    val huge   = ScrollView(tallContent, contentHeight = 10_000, contentWidth = Some(1_000))
+    val buffer = Buffer(Rect(0, 0, 20, 5))
+    val err    = intercept[IllegalArgumentException](huge.render(buffer.area, buffer, state, search))
+    assert(err.getMessage.contains("MaxSearchCells"))

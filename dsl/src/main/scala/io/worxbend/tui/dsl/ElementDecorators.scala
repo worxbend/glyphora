@@ -716,7 +716,7 @@ object StyleScopeElement:
   * global timers. Owned by one [[ElementHost]] and touched only on its render thread.
   */
 private[dsl] final class TooltipDwellTracker:
-  private final case class Entry(activeSinceNanos: Long, text: String, delayNanos: Long)
+  private final case class Entry(activeSinceNanos: Long, text: String, delayNanos: Long, shown: Boolean)
 
   private val entries = scala.collection.mutable.HashMap.empty[String, Entry]
   private val seen    = scala.collection.mutable.HashSet.empty[String]
@@ -729,9 +729,11 @@ private[dsl] final class TooltipDwellTracker:
   /** Whether any hovered or focused tooltip on the last frame is still waiting for its dwell delay to elapse. */
   def isWaiting: Boolean = waiting
 
-  /** Whether any waiting tooltip's delay has elapsed as of `nowNanos`. */
+  /** Whether any unshown waiting tooltip's delay has elapsed as of `nowNanos`. */
   def hasDue(nowNanos: Long): Boolean =
-    waiting && entries.valuesIterator.exists(entry => nowNanos - entry.activeSinceNanos >= entry.delayNanos)
+    waiting && entries.valuesIterator.exists(entry =>
+      !entry.shown && nowNanos - entry.activeSinceNanos >= entry.delayNanos
+    )
 
   /** Records whether tooltip `id` is currently hovered or focused; returns `true` once its dwell delay has elapsed. */
   def evaluate(id: String, active: Boolean, text: String, delay: FiniteDuration, nowNanos: Long): Boolean =
@@ -744,11 +746,13 @@ private[dsl] final class TooltipDwellTracker:
       val entry   = entries.get(id) match
         case Some(existing) if existing.text == text && existing.delayNanos == delayNs => existing
         case _                                                                         =>
-          val created = Entry(nowNanos, text, delayNs)
+          val created = Entry(nowNanos, text, delayNs, shown = false)
           entries.put(id, created)
           created
       val elapsed = nowNanos - entry.activeSinceNanos
-      if elapsed >= delayNs then true
+      if elapsed >= delayNs then
+        if !entry.shown then entries.put(id, entry.copy(shown = true))
+        true
       else
         waiting = true
         false

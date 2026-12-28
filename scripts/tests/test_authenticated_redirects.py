@@ -125,7 +125,13 @@ class AuthenticatedRedirectTests(unittest.TestCase):
                        "https://evil-githubusercontent.com/leak",
                        "https://evil.blob.core.windows.net.attacker.test/leak",
                        "https://evil..blob.core.windows.net/leak",
-                       "https://evil.blob.core.windows.net./leak"):
+                       "https://evil.blob.core.windows.net./leak",
+                       "https://raw.githubusercontent.com/owner/repo/main/file",
+                       "https://attacker.blob.core.windows.net/container/blob",
+                       "https://sub.objects.githubusercontent.com/artifact",
+                       "https://sub.release-assets.githubusercontent.com/artifact",
+                       "https://sub.productionresultssa0.blob.core.windows.net/artifact",
+                       "https://productionresultssa.blob.core.windows.net/artifact"):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "authenticated redirect"):
                 self.fetch([target])
             self.assertEqual(self.transport.delivered, [(ORIGIN + "/start", FIXTURE_AUTH)])

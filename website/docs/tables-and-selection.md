@@ -34,6 +34,36 @@ a six-row latency summary that could be highlighted but never acted on invites a
 click that does nothing. The `table(rows, widths*)` factory omits the header, so
 add one with `.header(...)`, and a bottom-pinned summary row with `.footer(...)`.
 
+## Derive a `DataTable` from a case class
+
+For case-class rows, `deriveTable[A]` generates headers, column alignments, and
+typed sort comparators at compile time with zero runtime reflection. Like
+`deriveForm`, the derivation macro and `TableCellType` live in
+`io.worxbend.tui.macros`:
+
+```scala
+import java.time.Duration
+import io.worxbend.tui.dsl.*
+import io.worxbend.tui.macros.{TableCellType, deriveTable}
+
+final case class Job(name: String, retries: Int, elapsed: Duration)
+
+private val jobSpec: TableSpec[Job] =
+  deriveTable[Job].rename("elapsed", "Duration")
+
+val jobState: DataTableState[Int] = DataTableState()
+
+def view(rows: Seq[Job])(using ReactiveScope, Theme): Element =
+  dataTableOf(rows, jobState, jobSpec, Seq(Constraint.Fill(1), Constraint.Length(8), Constraint.Length(10)))
+```
+
+Built-in `TableCellType` instances cover `String`, `Int`, `Long`, `Double`,
+`BigDecimal`, `Boolean`, `java.time.LocalDate`, `LocalTime`, `LocalDateTime`,
+`Duration`, and `Option` of those. For domain types, define a
+`given TableCellType[YourType]` in the type's companion object (using
+`TableCellType(TableColumnAlign.Center)(format)(compare)`), matching the
+custom-field pattern in [Forms & validation](./forms-and-validation).
+
 ## Colour one cell without colouring the row
 
 `table` takes `String`s, and a `String` has no style of its own: the whole table

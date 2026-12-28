@@ -194,17 +194,26 @@ private[macros] object TableDerivationMacro:
           }
           val getterExpr   = '{ (row: A) =>
             ${
-              val rowRef = 'row.asTerm
-              val member = target.typeSymbol.fieldMember(fieldName)
-              val sym    =
-                if member != Symbol.noSymbol then member
-                else
-                  target.typeSymbol.methodMember(fieldName).headOption.getOrElse {
-                    report.errorAndAbort(
-                      s"deriveTable: cannot access field '$fieldName' on ${target.show}"
-                    )
-                  }
-              Select(rowRef, sym).asExprOf[v]
+              val rowRef                             = 'row.asTerm
+              val owner                              = target.typeSymbol
+              def isAccessible(sym: Symbol): Boolean =
+                sym != Symbol.noSymbol && !sym.flags.is(Flags.Private) && !sym.flags.is(Flags.Protected)
+
+              val methodSym = owner.methodMember(fieldName).find(sym => isAccessible(sym) && sym.paramSymss.isEmpty)
+              val sym       = methodSym
+                .orElse(Some(owner.fieldMember(fieldName)).filter(isAccessible))
+                .getOrElse {
+                  report.errorAndAbort(
+                    s"deriveTable: cannot access public zero-arg member '$fieldName' on ${target.show}"
+                  )
+                }
+              val select    = Select(rowRef, sym)
+              if !(select.tpe <:< fieldType) then
+                report.errorAndAbort(
+                  s"deriveTable: field '$fieldName' on ${target.show} has type ${select.tpe.show}, " +
+                    s"expected ${fieldType.show}"
+                )
+              select.asExprOf[v]
             }
           }
           val header       = TableSpec.humanize(fieldName)
