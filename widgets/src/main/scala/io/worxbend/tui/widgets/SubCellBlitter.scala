@@ -386,23 +386,30 @@ object SubCellBlitter:
   private def rgbaSampler(image: RgbaImage, background: Option[Color.Rgb]): PixelSampler =
     val sourceWidth  = image.width
     val sourceHeight = image.height
+    val bytes        = image.rgbaBytes
     background match
       case None                        =>
         (col, row, targetWidth, targetHeight) =>
-          val sx                 = scaleIndex(col, sourceWidth, targetWidth)
-          val sy                 = scaleIndex(row, sourceHeight, targetHeight)
-          val Color.Rgb(r, g, b) = image.color(sx, sy)
-          val a                  = image.alpha(sx, sy)
-          packArgb(a, r, g, b)
+          val sx  = scaleIndex(col, sourceWidth, targetWidth)
+          val sy  = scaleIndex(row, sourceHeight, targetHeight)
+          val idx = (sy * sourceWidth + sx) * 4
+          val r   = bytes(idx) & 0xff
+          val g   = bytes(idx + 1) & 0xff
+          val b   = bytes(idx + 2) & 0xff
+          val a   = bytes(idx + 3) & 0xff
+          (a << 24) | (r << 16) | (g << 8) | b
       case Some(Color.Rgb(br, bg, bb)) =>
         val cbr = clampChannel(br)
         val cbg = clampChannel(bg)
         val cbb = clampChannel(bb)
         (col, row, targetWidth, targetHeight) =>
-          val sx                 = scaleIndex(col, sourceWidth, targetWidth)
-          val sy                 = scaleIndex(row, sourceHeight, targetHeight)
-          val Color.Rgb(r, g, b) = image.color(sx, sy)
-          val a                  = image.alpha(sx, sy)
+          val sx  = scaleIndex(col, sourceWidth, targetWidth)
+          val sy  = scaleIndex(row, sourceHeight, targetHeight)
+          val idx = (sy * sourceWidth + sx) * 4
+          val r   = bytes(idx) & 0xff
+          val g   = bytes(idx + 1) & 0xff
+          val b   = bytes(idx + 2) & 0xff
+          val a   = bytes(idx + 3) & 0xff
           packArgb(255, blend(r, cbr, a), blend(g, cbg, a), blend(b, cbb, a))
 
   private def rgbRowsSampler(pixels: Vector[Vector[Color.Rgb]], sourceHeight: Int): PixelSampler =

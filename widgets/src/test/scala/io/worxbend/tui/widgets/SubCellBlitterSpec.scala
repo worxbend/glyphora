@@ -217,3 +217,53 @@ final class SubCellBlitterSpec extends AnyFunSuite:
     assert(buffer.get(3, 0) == Cell(" ", Style(bg = Some(red))))
     assert(buffer.get(6, 1) == Cell(" ", Style(bg = Some(red))))
     assert(buffer.get(7, 1) == mark)
+
+  test("direct rgbaBytes sampling preserves exact row-major stride on non-square images"):
+    // 3x2 image with distinct RGB per pixel so any swapped x/y or bad stride fails immediately.
+    val img    = RgbaImage.tabulate(3, 2) { (x, y) =>
+      val c: Color.Rgb = Color.Rgb(x * 80 + 10, y * 150 + 20, (x + y * 3) * 40 + 5)
+      argb(255, c)
+    }
+    val buffer = Buffer(Rect(0, 0, 3, 1))
+    SubCellBlitter.render(img, buffer.area, buffer, ImageBlitter.HalfBlock)
+    (0 until 3).foreach { x =>
+      val cell = buffer.get(x, 0)
+      assert(cell.symbol == "▀")
+      assert(cell.style.fg.contains(img.color(x, 0)), s"column $x upper fg mismatch")
+      assert(cell.style.bg.contains(img.color(x, 1)), s"column $x lower bg mismatch")
+    }
+
+  test("direct rgbaBytes sampling blends alpha against clamped background identically"):
+    val alphas        = Vector(0, 1, 127, 128, 254, 255)
+    val img           = RgbaImage.tabulate(alphas.size, 2) { (x, y) =>
+      val color: Color.Rgb = if y == 0 then Color.Rgb(200, 100, 50) else Color.Rgb(20, 180, 240)
+      argb(alphas(x), color)
+    }
+    val bg: Color.Rgb = Color.Rgb(-10, 40, 300) // exercises channel clamping to (0, 40, 255)
+    val cbr           = 0
+    val cbg           = 40
+    val cbb           = 255
+
+    def blend(channel: Int, under: Int, alpha: Int): Int =
+      (channel * alpha + under * (255 - alpha) + 127) / 255
+
+    val buffer = Buffer(Rect(0, 0, alphas.size, 1))
+    SubCellBlitter.renderFitted(
+      img,
+      buffer.area,
+      buffer,
+      PixelImageOptions(fit = ImageFit.Stretch, background = bg, blitter = ImageBlitter.HalfBlock),
+    )
+    alphas.indices.foreach { x =>
+      val a        = alphas(x)
+      val upper    = img.color(x, 0)
+      val lower    = img.color(x, 1)
+      val expected = Cell(
+        "▀",
+        Style(
+          fg = Some(Color.Rgb(blend(upper.r, cbr, a), blend(upper.g, cbg, a), blend(upper.b, cbb, a))),
+          bg = Some(Color.Rgb(blend(lower.r, cbr, a), blend(lower.g, cbg, a), blend(lower.b, cbb, a))),
+        ),
+      )
+      assert(buffer.get(x, 0) == expected, s"alpha=$a blend mismatch at x=$x")
+    }

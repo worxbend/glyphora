@@ -26,7 +26,10 @@ final case class AncestorMeta(
     id: Option[String] = None,
     classes: Set[String] = Set.empty,
     state: SelectorState = SelectorState.None,
-)
+):
+  private[dsl] val normalizedType: String         = Stylesheet.normalizeLower(elementType)
+  private[dsl] val normalizedId: Option[String]   = Stylesheet.normalizeLowerOption(id)
+  private[dsl] val normalizedClasses: Set[String] = Stylesheet.normalizeLowerSet(classes)
 
 /** The merged style properties produced by [[Stylesheet.resolve]]. */
 final case class ResolvedStyle(
@@ -103,46 +106,81 @@ final class Stylesheet private (
   ): ResolvedStyle =
     if rules.isEmpty then ResolvedStyle.Empty
     else
-      val lowerType = elementType.toLowerCase(Locale.ROOT)
-      val lowerId   = id.map(_.toLowerCase(Locale.ROOT))
-      val lowerCls  =
-        if classes.isEmpty then Set.empty[String]
-        else classes.map(_.toLowerCase(Locale.ROOT))
+      val lowerType = Stylesheet.normalizeLower(elementType)
+      val lowerId   = Stylesheet.normalizeLowerOption(id)
+      val lowerCls  = Stylesheet.normalizeLowerSet(classes)
 
-      val seen    = mutable.BitSet.empty
-      val matched = mutable.ArrayBuffer.empty[Stylesheet.StyleRule]
+      // Buckets are mutually exclusive by construction in compileRules and lowerCls deduplicates normalized names,
+      // so each rule is considered at most once without a BitSet.
+      var firstOrder = -1
+      var matched    = Option.empty[mutable.ArrayBuffer[Stylesheet.StyleRule]]
 
-      def consider(bucket: Vector[Stylesheet.StyleRule]): Unit =
+      inline def consider(bucket: Vector[Stylesheet.StyleRule]): Unit =
         var i = 0
-        while i < bucket.size do
+        val n = bucket.size
+        while i < n do
           val rule = bucket(i)
-          if seen.add(rule.specificity.order) && rule.matches(lowerType, lowerId, lowerCls, ancestors, state) then
-            matched += rule
+          if rule.matches(lowerType, lowerId, lowerCls, ancestors, state) then
+            if firstOrder < 0 then firstOrder = rule.specificity.order
+            else
+              val buf = matched match
+                case Some(existing) => existing
+                case None           =>
+                  val created = new mutable.ArrayBuffer[Stylesheet.StyleRule](4)
+                  created += rules(firstOrder)
+                  matched = Some(created)
+                  created
+              buf += rule
           i += 1
 
-      lowerId.foreach(name => byId.get(name).foreach(consider))
-      if lowerCls.nonEmpty then lowerCls.foreach(name => byClass.get(name).foreach(consider))
-      byType.get(lowerType).foreach(consider)
-      consider(universal)
+      if byId.nonEmpty then
+        lowerId match
+          case Some(name) =>
+            byId.get(name) match
+              case Some(bucket) => consider(bucket)
+              case None         => ()
+          case None       => ()
+      if byClass.nonEmpty && lowerCls.nonEmpty then
+        if lowerCls.size == 1 then
+          byClass.get(lowerCls.head) match
+            case Some(bucket) => consider(bucket)
+            case None         => ()
+        else
+          val it = lowerCls.iterator
+          while it.hasNext do
+            byClass.get(it.next()) match
+              case Some(bucket) => consider(bucket)
+              case None         => ()
+      if byType.nonEmpty then
+        byType.get(lowerType) match
+          case Some(bucket) => consider(bucket)
+          case None         => ()
+      if universal.nonEmpty then consider(universal)
 
-      if matched.isEmpty then ResolvedStyle.Empty
+      if firstOrder < 0 then ResolvedStyle.Empty
       else
-        if matched.size > 1 then matched.sortInPlaceBy(_.specificity)
-        var style      = Style.Default
-        var frameStyle = Style.Default
-        var borderType = Option.empty[BorderType]
-        var opacity    = Option.empty[Double]
-        var tint       = Option.empty[(Color, Double)]
-        var i          = 0
-        while i < matched.size do
-          val decl = matched(i).declarations
-          if decl.style != Style.Default then style = style.patch(decl.style)
-          if decl.frameStyle != Style.Default then frameStyle = frameStyle.patch(decl.frameStyle)
-          if decl.borderType.isDefined then borderType = decl.borderType
-          if decl.opacity.isDefined then opacity = decl.opacity
-          if decl.tint.isDefined then tint = decl.tint
-          i += 1
-        ResolvedStyle(style, frameStyle, borderType, opacity, tint)
+        matched match
+          case None      => rules(firstOrder).declarations
+          case Some(buf) =>
+            buf.sortInPlaceBy(_.specificity)
+            var style      = Style.Default
+            var frameStyle = Style.Default
+            var borderType = Option.empty[BorderType]
+            var opacity    = Option.empty[Double]
+            var tint       = Option.empty[(Color, Double)]
+            var i          = 0
+            val n          = buf.size
+            while i < n do
+              val decl = buf(i).declarations
+              if decl.style != Style.Default then
+                style = if style eq Style.Default then decl.style else style.patch(decl.style)
+              if decl.frameStyle != Style.Default then
+                frameStyle = if frameStyle eq Style.Default then decl.frameStyle else frameStyle.patch(decl.frameStyle)
+              if decl.borderType.isDefined then borderType = decl.borderType
+              if decl.opacity.isDefined then opacity = decl.opacity
+              if decl.tint.isDefined then tint = decl.tint
+              i += 1
+            ResolvedStyle(style, frameStyle, borderType, opacity, tint)
 
 object Stylesheet:
 
@@ -181,6 +219,31 @@ object Stylesheet:
       hasHoverRule = false,
       hasPressedRule = false,
     )
+
+  private[dsl] def normalizeLower(value: String): String =
+    if isLowerAscii(value) then value else value.toLowerCase(Locale.ROOT)
+
+  private[dsl] def normalizeLowerOption(value: Option[String]): Option[String] =
+    value match
+      case None      => None
+      case Some(raw) =>
+        val normalized = normalizeLower(raw)
+        if normalized eq raw then value else Some(normalized)
+
+  private[dsl] def normalizeLowerSet(values: Set[String]): Set[String] =
+    if values.isEmpty then Set.empty
+    else if values.forall(isLowerAscii) then values
+    else values.map(normalizeLower)
+
+  private def isLowerAscii(value: String): Boolean =
+    val len = value.length
+    var i   = 0
+    var ok  = true
+    while i < len && ok do
+      val c = value.charAt(i)
+      if (c >= 'A' && c <= 'Z') || c >= 0x80 then ok = false
+      i += 1
+    ok
 
   private enum Pseudo:
     case Focus, Hover, Pressed, Disabled
@@ -224,6 +287,7 @@ object Stylesheet:
     ): Boolean =
       if !partsReversed.head.matches(targetType, targetId, targetClasses, state) then false
       else if partsReversed.size == 1 then true
+      else if partsReversed.size - 1 > ancestors.size then false
       else matchAncestors(partIndex = 1, ancestorIndex = ancestors.size - 1, ancestors)
 
     private def matchAncestors(partIndex: Int, ancestorIndex: Int, ancestors: Seq[AncestorMeta]): Boolean =
@@ -234,13 +298,9 @@ object Stylesheet:
         val selector = partsReversed(p)
         var found    = false
         while a >= 0 && !found do
-          val meta      = ancestors(a)
-          val metaType  = meta.elementType.toLowerCase(Locale.ROOT)
-          val metaId    = meta.id.map(_.toLowerCase(Locale.ROOT))
-          val metaClass =
-            if meta.classes.isEmpty then Set.empty[String]
-            else meta.classes.map(_.toLowerCase(Locale.ROOT))
-          if selector.matches(metaType, metaId, metaClass, meta.state) then found = true
+          val meta = ancestors(a)
+          if selector.matches(meta.normalizedType, meta.normalizedId, meta.normalizedClasses, meta.state) then
+            found = true
           a -= 1
         if !found then all = false
         else p += 1

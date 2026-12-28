@@ -270,3 +270,66 @@ final class StylesheetSpec extends AnyFunSuite:
         .getOrElse(fail(s"Button Two not found:\n${pilot.screenText}"))
       assert(pilot.cellAt(twoPos._1, twoPos._2).style.fg.contains(Color.Red))
     }
+
+  test("non-matching resolve returns ResolvedStyle.Empty by reference and single match skips merging"):
+    val css   =
+      """button.cta { fg: green; bold: false; border: rounded; opacity: 0.75; }
+        |#sidebar panel text { fg: yellow; }
+        |""".stripMargin
+    val sheet = Stylesheet.parse(css).fold(err => fail(err.mkString("\n")), identity)
+
+    // No match in a non-empty stylesheet must return the shared Empty instance.
+    assert(sheet.resolve("label", None, Set("plain"), Seq.empty, SelectorState.None) eq ResolvedStyle.Empty)
+    // Descendant rule deeper than ancestor stack also returns Empty.
+    assert(
+      sheet.resolve("text", None, Set.empty, Seq(AncestorMeta("panel")), SelectorState.None) eq ResolvedStyle.Empty
+    )
+
+    // Single matching rule preserves all properties including cleared modifiers.
+    val single = sheet.resolve("button", None, Set("cta"), Seq.empty, SelectorState.None)
+    assert(single.style.fg.contains(Color.Green))
+    assert(single.style.clearedModifiers.hasAny(Modifiers.Bold))
+    assert(single.borderType.contains(BorderType.Rounded))
+    assert(single.opacity.contains(0.75))
+
+  test("case-insensitive resolution deduplicates mixed-case classes and caches AncestorMeta normalization"):
+    val css   =
+      """#SIDEBAR .Panel .CTA { fg: magenta; }
+        |Button.cta { fg: green; bold: true; }
+        |Button.cta.primary { bg: blue; }
+        |""".stripMargin
+    val sheet = Stylesheet.parse(css).fold(err => fail(err.mkString("\n")), identity)
+
+    val sidebar = AncestorMeta("Column", id = Some("Sidebar"))
+    val group   = AncestorMeta("Row", classes = Set("Panel", "panel"))
+    assert(sidebar.elementType == "Column")
+    assert(sidebar.id.contains("Sidebar"))
+    assert(group.classes == Set("Panel", "panel"))
+    assert(sidebar.normalizedType == "column")
+    assert(sidebar.normalizedId.contains("sidebar"))
+    assert(group.normalizedClasses == Set("panel"))
+    assert(group == AncestorMeta("Row", classes = Set("Panel", "panel")))
+
+    // Duplicate mixed-case classes must resolve cleanly without double-applying rules.
+    val resolved =
+      sheet.resolve("BUTTON", None, Set("CTA", "cta", "Primary"), Seq(sidebar, group), SelectorState.None)
+    assert(resolved.style.fg.contains(Color.Magenta))
+    assert(resolved.style.bg.contains(Color.Blue))
+    assert(resolved.style.modifiers.hasAny(Modifiers.Bold))
+
+  test("multi-bucket cascade merges id, multi-class, type, and universal rules in exact specificity order"):
+    val css   =
+      """* { fg: white; bg: black; }
+        |button { fg: blue; dim: true; }
+        |.alpha { fg: cyan; italic: true; }
+        |.beta { fg: yellow; }
+        |button.alpha.beta { bg: green; }
+        |#go { fg: red; bold: true; }
+        |button#go { underline: true; }
+        |""".stripMargin
+    val sheet = Stylesheet.parse(css).fold(err => fail(err.mkString("\n")), identity)
+
+    val res = sheet.resolve("button", Some("go"), Set("alpha", "beta"), Seq.empty, SelectorState.None)
+    assert(res.style.fg.contains(Color.Red))
+    assert(res.style.bg.contains(Color.Green))
+    assert(res.style.modifiers.hasAll(Modifiers.Bold | Modifiers.Italic | Modifiers.Dim | Modifiers.Underline))
