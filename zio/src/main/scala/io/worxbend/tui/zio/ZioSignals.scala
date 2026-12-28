@@ -1,8 +1,10 @@
 package io.worxbend.tui.zio
 
 import io.worxbend.tui.runtime.Signal
-import zio.{Scope, UIO, ZIO}
+import zio.{Duration, Scope, UIO, URIO, ZIO}
 import zio.stream.{SubscriptionRef, ZStream}
+
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 /** Render-thread-safe ZIO adapters for [[Signal]], [[ZStream]], and [[SubscriptionRef]]. */
 object ZioSignals:
@@ -26,6 +28,42 @@ object ZioSignals:
   ): ZIO[R, Throwable, Unit] =
     stream.runForeach(value => target.setZio(value))
 
+  /** Drains `stream`, writing each emitted element into `target` on the render thread and forwarding any typed stream
+    * failure to `onError` on the render thread.
+    */
+  def pipeStreamToSignal[R, A](
+      stream: ZStream[R, Throwable, A],
+      target: Signal[A],
+      onError: Throwable => Unit,
+  )(using bridge: ZioBridge[R]): URIO[R, Unit] =
+    stream
+      .runForeach(value => target.setZio(value))
+      .catchAll(error => bridge.onRenderThread(onError(error)))
+
+  /** Drains `stream` after debouncing emissions by `window`, writing each settled value into `target` on the render
+    * thread.
+    */
+  def pipeStreamDebounced[R, A](
+      stream: ZStream[R, Throwable, A],
+      target: Signal[A],
+      window: Duration,
+  )(using bridge: ZioBridge[R]): ZIO[R, Throwable, Unit] =
+    require(!window.isZero && !window.isNegative, s"debounce window must be positive, got $window")
+    stream.debounce(window).runForeach(value => target.setZio(value))
+
+  /** Drains `stream` with conflated latest-value sampling, writing at most one value per `interval` onto `target` on
+    * the render thread and flushing the final element when `stream` completes.
+    *
+    * Because at most one render-thread write is ever in flight and intermediate values overwrite a single atomic slot,
+    * high-frequency streams cannot saturate the render loop queue.
+    */
+  def pipeStreamSampled[R, A](
+      stream: ZStream[R, Throwable, A],
+      target: Signal[A],
+      interval: Duration,
+  )(using bridge: ZioBridge[R]): ZIO[R, Throwable, Unit] =
+    pipeStreamSampledTyped(stream, target, interval)
+
   /** Mirrors a [[SubscriptionRef]] into a [[Signal]]: pushes the initial value immediately on the render thread and
     * forks a scoped fiber that forwards every subsequent change until the enclosing `Scope` closes.
     */
@@ -34,3 +72,48 @@ object ZioSignals:
   ): ZIO[Scope, Nothing, Unit] =
     ref.get.flatMap(initial => target.setZio(initial)) *>
       ref.changes.runForeach(value => target.setZio(value)).forkScoped.unit
+
+  /** Mirrors a [[SubscriptionRef]] into a [[Signal]] with conflated sampling: pushes the initial value immediately on
+    * the render thread and forks a scoped fiber that forwards the latest change at most once per `interval` until the
+    * enclosing `Scope` closes.
+    */
+  def syncSubscriptionRefSampled[A](ref: SubscriptionRef[A], target: Signal[A], interval: Duration)(using
+      bridge: ZioBridge[Any]
+  ): ZIO[Scope, Nothing, Unit] =
+    require(!interval.isZero && !interval.isNegative, s"sampling interval must be positive, got $interval")
+    ref.get.flatMap(initial => target.setZio(initial)) *>
+      pipeStreamSampledTyped(ref.changes, target, interval).forkScoped.unit
+
+  private def pipeStreamSampledTyped[R, E, A](
+      stream: ZStream[R, E, A],
+      target: Signal[A],
+      interval: Duration,
+  )(using bridge: ZioBridge[R]): ZIO[R, E, Unit] =
+    require(!interval.isZero && !interval.isNegative, s"sampling interval must be positive, got $interval")
+    ZIO.suspendSucceed {
+      val latest = AtomicReference[Option[(Long, A)]](None)
+      val seq    = AtomicLong(0L)
+      val sent   = AtomicLong(0L)
+
+      val flushOnce: UIO[Unit] = ZIO.suspendSucceed {
+        latest.get() match
+          case Some((version, value)) if version > sent.get() =>
+            bridge.onRenderThread {
+              if version > sent.get() then
+                target.set(value)
+                val _ = sent.accumulateAndGet(version, math.max)
+            }
+          case _                                              =>
+            ZIO.unit
+      }
+
+      val ticker = (ZIO.sleep(interval) *> flushOnce).forever.interruptible
+
+      ZIO.uninterruptibleMask { restore =>
+        ticker.fork.flatMap { tickerFiber =>
+          restore(stream.runForeach(value => ZIO.succeed(latest.set(Some((seq.incrementAndGet(), value))))))
+            .ensuring(tickerFiber.interrupt)
+            .flatMap(_ => restore(flushOnce))
+        }
+      }
+    }

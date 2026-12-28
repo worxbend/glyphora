@@ -10,8 +10,10 @@ note in [Versioning & releases](website/docs/versioning.md).
 
 - New optional published module `com.worxbend::tui-zio` (`io.worxbend.tui.zio`) providing first-class ZIO 2 integration:
   - `ZioBridge[+R]` with render-thread marshalling (`onRenderThread`), scoped background fibers (`forkScoped`), key-based cancellation (`forkLatest`), and non-blocking `close()`.
-  - `ZioSignals`: `getZio`, `setZio`, and `updateZio` extensions on `Signal[A]`, plus `pipeStreamToSignal` and `syncSubscriptionRef`.
-  - `ZioHooks`: `useZioEffect`, `useZioTask` (interrupting stale fibers on `deps` change and unmount), and `useZStream`.
+  - `ZioSignals`: `getZio`, `setZio`, and `updateZio` extensions on `Signal[A]`, plus `pipeStreamToSignal` (2-arg and 3-arg with `onError`), `pipeStreamDebounced`, `pipeStreamSampled` (conflated latest-value coalescing flushing the final element on completion), `syncSubscriptionRef`, and `syncSubscriptionRefSampled`.
+  - `ZioHooks`: `useZioEffect`, `useZioTask` (interrupting stale fibers on `deps` change and unmount), `useZStream`, `useZStreamSampled`, and `useZStreamStatus` (sharing the generation-guarded cell and `sameDeps` helpers).
+  - `ZioPrompt`: blocking `Prompt` wrappers via `ZIO.attemptBlockingCancelable` over `ZLayer[Any, Nothing, PromptSession]` (`live` and `scripted` layers) with compile-time `inline def form[A]` via `Mirror.ProductOf[A]` (zero reflection).
+  - `examples/zio-monitor`: first CI-verified `tui-zio` GraalVM `--no-fallback` example demonstrating `ZioTuiApp[MonitorService]`, `syncSubscriptionRefSampled`, `pipeStreamSampled`, `useZStreamSampled`, and `useZStreamStatus`.
   - `ZioTuiApp[R]` / `SimpleZioTuiApp` with managed `ZLayer` lifecycle, `onStartZio` / `onStopZio`, `onUnhandledCause`, and `forkZio` / `forkLatestZio` / `bindingZio` / `buttonZio` helpers.
   - `ZioTui.run` and `ZioTui.runWith` running a `TuiApp` on the blocking pool with clean fiber-interruption teardown.
 - Translucent buffer compositing and general z-ordering:

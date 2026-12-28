@@ -94,9 +94,17 @@ and `SubscriptionRef` synchronization:
 Import `io.worxbend.tui.zio.*` for render-thread-safe adapters:
 
 - `signal.getZio`, `signal.setZio(value)`, `signal.updateZio(f)`
-- `pipeStreamToSignal(stream, target)`
+- `pipeStreamToSignal(stream, target)` and `pipeStreamToSignal(stream, target, onError)` —
+  the 3-arg overload routes typed stream failures to `onError` on the render thread.
+- `pipeStreamDebounced(stream, target, window)` — debounces emissions before writing to
+  `target` on the render thread.
+- `pipeStreamSampled(stream, target, interval)` — conflates high-frequency streams into a
+  single latest-value slot, delivering at most one render-thread write per `interval` and
+  flushing the final element on completion.
 - `syncSubscriptionRef(ref, target)` — pushes the current value immediately and forks a
   scoped fiber forwarding `ref.changes` until the enclosing `Scope` closes.
+- `syncSubscriptionRefSampled(ref, target, interval)` — pushes the initial value immediately
+  and mirrors subsequent changes using conflated sampling over `interval`.
 
 ## View-scoped hooks
 
@@ -110,6 +118,36 @@ ordering rules:
   unmounting interrupts the active fiber and discards late results.
 - `useZStream(initial, deps*)(stream)` — updates a call-site `Signal` from `stream` and
   returns its current tracked value.
+- `useZStreamSampled(initial, interval, deps*)(stream)` — like `useZStream`, backed by
+  `pipeStreamSampled` to avoid render-thread queue saturation under high-frequency streams.
+- `useZStreamStatus(deps*)(stream)` — subscribes to `stream` and reports its latest state
+  as `Loadable[A]`, sharing the generation-guarded cell and `deps` handling of `useZioTask`.
+
+## Prompt workflows (`ZioPrompt`)
+
+`ZioPrompt` wraps `Prompt`'s blocking methods via `ZIO.attemptBlockingCancelable` over a
+`PromptSession` layer (`ZioPrompt.live` for the controlling terminal with non-interactive
+fallback, `ZioPrompt.scripted(answers, echo)` for tests and unattended runs):
+
+- `text`, `password`, `confirm`, `select`, `multiSelect`, `number`, `path`, `task`, `loader`
+- `form[A]` (compile-time `Mirror.ProductOf[A]` derivation, zero reflection) and
+  `formOf(spec, validators*)`
+
+Interrupting a prompt fiber requests stop on any active inline prompt render loop and
+interrupts the worker thread cleanly, clearing its interrupt flag before returning it to
+the blocking pool.
+
+## Example
+
+See [`examples/zio-monitor`](https://github.com/worxbend/glyphora/tree/main/examples/zio-monitor)
+for a runnable, CI-verified GraalVM `--no-fallback` application using `ZioTuiApp[MonitorService]`,
+`syncSubscriptionRefSampled`, `pipeStreamSampled`, `useZStreamSampled`, and `useZStreamStatus`:
+
+```bash
+./mill examples.zio-monitor.run
+./mill examples.zio-monitor.test
+./mill examples.zio-monitor.nativeImage
+```
 
 ## Running as a ZIO effect
 

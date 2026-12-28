@@ -1,6 +1,6 @@
 # examples
 
-Twelve runnable example apps — also the primary "how do I use this"
+Thirteen runnable example apps — also the primary "how do I use this"
 documentation and the GraalVM native-image compile targets. Each has headless `Pilot`
 end-to-end tests in its `test` submodule.
 
@@ -18,6 +18,7 @@ end-to-end tests in its `test` submodule.
 | `loadtest` | `./mill examples.loadtest.run` | concurrent background work streamed back to the render thread, with a live histogram and percentiles |
 | `doctor` | `./mill examples.doctor.run` | detected capabilities, colour depth, glyph tier, XTVERSION and background, then a live echo of every decoded key, click and paste |
 | `gallery` | `./mill examples.gallery.run` | every factory in the `export Element.{…}` block on its own page, grouped by family; its test keeps one golden frame per factory and `scripts/render-gallery.sh` turns them into SVG screenshots |
+| `zio-monitor` | `./mill examples.zio-monitor.run` | ZIO 2 `ZioTuiApp[R]` over a scoped `ZLayer`, sampled `ZStream`/`SubscriptionRef` adapters, `useZStreamSampled`, and `useZStreamStatus` (first CI-verified `tui-zio` GraalVM `--no-fallback` binary) |
 
 `scala-cli/hello.scala` is not a Mill module: it is the single-file quickstart, run with `scala run
 examples/scala-cli/hello.scala` against the artifacts on Maven Central, no build tool involved.

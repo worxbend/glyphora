@@ -1,0 +1,14 @@
+package build.examples.`zio-monitor`
+
+import mill.*
+
+// Everything an example has in common — the GraalVM pin, `--no-fallback`, and a Pilot-capable
+// test submodule — lives in `TuiExampleModule` in build.mill.
+object `package` extends build.TuiExampleModule {
+
+  // Exception to the `Seq(build.dsl)` convention: `build.zio` depends transitively on terminal, runtime, and dsl
+  // (which brings in core, widgets, and macros), and adds the optional ZIO 2 integration this example showcases.
+  def moduleDeps = Seq(build.zio)
+
+  def mainClass = Some("io.worxbend.tui.examples.ziomonitor.Main")
+}
