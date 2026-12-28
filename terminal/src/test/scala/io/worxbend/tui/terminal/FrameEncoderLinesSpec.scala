@@ -74,3 +74,14 @@ final class FrameEncoderLinesSpec extends AnyFunSuite:
       b.setString(1, 0, "ok", Style.Default)
     }
     assert(FrameEncoder.plainLines(buffer) == Seq(" ok"))
+
+  test("plainLines trims trailing blanks in place across mixed row lengths without leaking state"):
+    val hidden = Style.Default.hidden
+    val buffer = frame(8, 4) { b =>
+      b.setString(0, 0, "longtext", Style.Default)
+      b.setString(0, 1, "hi", Style.Default)
+      b.setString(2, 1, "sec", hidden)
+      // row 2 left completely blank
+      b.setString(0, 3, "  z   ", Style.Default)
+    }
+    assert(FrameEncoder.plainLines(buffer) == Seq("longtext", "hi", "", "  z"))

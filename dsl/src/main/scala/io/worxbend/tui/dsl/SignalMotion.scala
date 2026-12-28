@@ -145,18 +145,61 @@ private[dsl] object SignalMotion:
           MotionStep.Done(applyTarget)
         else MotionStep.Running(() => applySample(state.position))
 
+  private object NoMotion extends Motion:
+    def step(nowNanos: Long): MotionStep = MotionStep.Hold
+
+  private val NoSignal: Signal[?] = Signal(())
+
   private final class Loop(val clock: () => Long, val wake: () => Unit):
-    val motions: mutable.LinkedHashMap[Signal[?], Motion] = mutable.LinkedHashMap.empty
+    private val motions: mutable.LinkedHashMap[Signal[?], Motion] = mutable.LinkedHashMap.empty
+    // Cached sole entry so single-motion ticks avoid `head` tuple and `toVector` snapshot allocations.
+    private var soleSignal: Signal[?]                             = NoSignal
+    private var soleMotion: Motion                                = NoMotion
+
+    def nonEmpty: Boolean = motions.nonEmpty
+    def size: Int         = motions.size
+
+    def put(signal: Signal[?], motion: Motion): Unit =
+      motions.update(signal, motion)
+      if motions.size == 1 then
+        soleSignal = signal
+        soleMotion = motion
+      else
+        soleSignal = NoSignal
+        soleMotion = NoMotion
+
+    def remove(signal: Signal[?]): Unit =
+      val _ = motions.remove(signal)
+      syncSole()
+
+    def removeIfCurrent(signal: Signal[?], motion: Motion): Unit =
+      if motions.getOrElse(signal, NoMotion) eq motion then
+        val _ = motions.remove(signal)
+        syncSole()
+
+    def singleSignal: Signal[?] = soleSignal
+    def singleMotion: Motion    = soleMotion
+
+    def snapshot(): Vector[(Signal[?], Motion)] = motions.toVector
+
+    private def syncSole(): Unit =
+      if motions.size == 1 then
+        val (signal, motion) = motions.head
+        soleSignal = signal
+        soleMotion = motion
+      else
+        soleSignal = NoSignal
+        soleMotion = NoMotion
+
+  private val NoLoop: Loop = Loop(() => 0L, () => ())
 
   private val loops = ConcurrentHashMap[RenderThread.RenderLoop, Loop]()
 
   private def loop: Loop =
-    val key = RenderThread.capture()
-    Option(loops.get(key)).getOrElse(loops.computeIfAbsent(key, _ => Loop(() => System.nanoTime(), () => ())))
-
-  private def removeIfCurrent(current: Loop, signal: Signal[?], motion: Motion): Unit =
-    if current.motions.get(signal).exists(_ eq motion) then
-      val _ = current.motions.remove(signal)
+    val key     = RenderThread.capture()
+    val current = loops.getOrDefault(key, NoLoop)
+    if current ne NoLoop then current
+    else loops.computeIfAbsent(key, _ => Loop(() => System.nanoTime(), () => ()))
 
   /** Half the semi-implicit Euler stability limit (`h_max = 2 / (d + sqrt(d^2 + 1))`), capped at 60 Hz. */
   private def stableSubStep(frequency: Double, damping: Double): Double =
@@ -173,44 +216,55 @@ private[dsl] object SignalMotion:
 
   /** Whether the calling loop has a motion in flight — what the ambient ticker asks before standing down. */
   private[dsl] def isActive: Boolean =
-    Option(loops.get(RenderThread.capture())).exists(_.motions.nonEmpty)
+    loops.getOrDefault(RenderThread.capture(), NoLoop).nonEmpty
 
   /** One tick: samples every motion of the calling loop at its clock and sets the signals, dropping finished ones. */
   private[dsl] def step(): Unit =
-    Option(loops.get(RenderThread.capture())).foreach { current =>
-      if current.motions.nonEmpty then
+    val current = loops.getOrDefault(RenderThread.capture(), NoLoop)
+    if current ne NoLoop then
+      val size = current.size
+      if size == 1 then
+        val signal = current.singleSignal
+        val motion = current.singleMotion
+        stepEntry(current, signal, motion, current.clock())
+      else if size > 1 then
         val now      = current.clock()
-        val snapshot = current.motions.toVector
-        snapshot.foreach { case (signal, motion) =>
-          if motion.cancelled then removeIfCurrent(current, signal, motion)
-          else
-            motion.step(now) match
-              case MotionStep.Done(apply)    =>
-                removeIfCurrent(current, signal, motion)
-                apply()
-              case MotionStep.Running(apply) =>
-                apply()
-              case MotionStep.Hold           =>
-                ()
-        }
-    }
+        val snapshot = current.snapshot()
+        var i        = 0
+        while i < snapshot.length do
+          val (signal, motion) = snapshot(i)
+          stepEntry(current, signal, motion, now)
+          i += 1
+
+  private def stepEntry(current: Loop, signal: Signal[?], motion: Motion, now: Long): Unit =
+    if motion.cancelled then current.removeIfCurrent(signal, motion)
+    else
+      motion.step(now) match
+        case MotionStep.Done(apply)    =>
+          current.removeIfCurrent(signal, motion)
+          apply()
+        case MotionStep.Running(apply) =>
+          apply()
+        case MotionStep.Hold           =>
+          ()
 
   private def snap[A](signal: Signal[A], target: A): Cancelable =
     // still replaces the motion in flight, or its next sample would overwrite `target`; a lookup, not `loop`, so a
     // call outside any run allocates no Loop
-    Option(loops.get(RenderThread.capture())).foreach(_.motions.remove(signal))
+    val current = loops.getOrDefault(RenderThread.capture(), NoLoop)
+    if current ne NoLoop then current.remove(signal)
     signal.set(target)
     () => ()
 
   private def register(signal: Signal[?], motion: Motion): Cancelable =
     val current = loop
-    current.motions.update(signal, motion)
+    current.put(signal, motion)
     // the ambient ticker is retargeted after a frame, so a run with no tick rate owes one frame before it ticks
     current.wake()
     () =>
       RenderThread.checkRenderThread()
       motion.cancelled = true
-      removeIfCurrent(current, signal, motion)
+      current.removeIfCurrent(signal, motion)
 
   private[dsl] def startTween[A](
       signal: Signal[A],

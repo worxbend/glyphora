@@ -438,3 +438,149 @@ final class SignalMotionSpec extends AnyFunSuite with PilotFixture:
     )
     pilot.interrupt()
     val _       = pilot.awaitTermination()
+
+  test("step is a safe no-op when unattached or empty and does not read the clock"):
+    SignalMotion.step()
+    assert(!SignalMotion.isActive)
+
+    var clockReads = 0
+    SignalMotion.attachToCurrentLoop(
+      () => {
+        clockReads += 1
+        0L
+      },
+      () => (),
+    )
+    try
+      SignalMotion.step()
+      assert(!SignalMotion.isActive)
+      assert(clockReads == 0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("single-entry fast path stays safe under re-entrant animateTo and cancel"):
+    var nanos       = 0L
+    var started     = false
+    var firstCancel = Option.empty[Cancelable]
+    val first       = Signal(0.0)
+    val second      = Signal(0.0)
+
+    given Interpolable[Double] = (from, to, t) =>
+      if !started && t > 0.0 && t < 1.0 then
+        started = true
+        // Start a second motion re-entrantly while stepping the single-entry fast path;
+        // it must not run until the next tick.
+        val _ = second.animateTo(50.0, 200.millis, Easing.Linear)
+        // Cancel the first motion from inside its own callback.
+        firstCancel.foreach(_.cancel())
+      from + (to - from) * t
+
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      firstCancel = Some(first.animateTo(100.0, 200.millis, Easing.Linear))
+      nanos = 100.millis.toNanos
+      SignalMotion.step()
+      assert(started)
+      assert(second.peek == 0.0, "re-entrantly started motion must wait for the next tick")
+      // Now only `second` remains active (single-entry fast path after 2 -> 1 transition)
+      assert(SignalMotion.isActive)
+      val frozenFirst = first.peek
+      nanos = 200.millis.toNanos
+      SignalMotion.step()
+      assert(first.peek == frozenFirst)
+      assert(second.peek == 25.0)
+      nanos = 300.millis.toNanos
+      SignalMotion.step()
+      assert(second.peek == 50.0)
+      assert(!SignalMotion.isActive)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("re-entrant springTo inside Done callback survives 1 -> 0 -> 1 transition"):
+    var nanos  = 0L
+    var fired  = false
+    val target = Signal(0.0)
+    // Trigger `target.springTo(...)` synchronously inside `value.set(10.0)` when the tween finishes (MotionStep.Done).
+    val value  = Signal(0.0)(using
+      (incoming, current) =>
+        if incoming == 10.0 && !fired then
+          fired = true
+          val _ = target.springTo(100.0, frequency = 12.0, damping = 0.75)
+        incoming == current
+    )
+
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = value.animateTo(10.0, 100.millis, Easing.Linear)
+      nanos = 100.millis.toNanos
+      SignalMotion.step()
+      assert(fired)
+      assert(value.peek == 10.0)
+      assert(target.peek == 0.0, "chained spring must wait for the next tick")
+      assert(SignalMotion.isActive)
+
+      nanos = 150.millis.toNanos
+      SignalMotion.step()
+      assert(target.peek > 0.0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("multi-entry snapshot handles re-entrant cancel, replacement, and addition deterministically"):
+    var nanos        = 0L
+    var triggered    = false
+    val first        = Signal(0.0)
+    val second       = Signal(0.0)
+    val third        = Signal(0.0)
+    var secondHandle = Option.empty[Cancelable]
+
+    given Interpolable[Double] = (from, to, t) =>
+      if to == 100.0 && !triggered then
+        triggered = true
+        // Cancel `second` before the snapshot reaches it, and start `third`
+        secondHandle.foreach(_.cancel())
+        val _ = third.animateTo(30.0, 100.millis, Easing.Linear)
+      from + (to - from) * t
+
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = first.animateTo(100.0, 200.millis, Easing.Linear)
+      secondHandle = Some(second.animateTo(200.0, 200.millis, Easing.Linear))
+      nanos = 100.millis.toNanos
+      SignalMotion.step()
+      assert(triggered)
+      assert(first.peek == 50.0)
+      assert(second.peek == 0.0, "cancelled second motion must not step")
+      assert(third.peek == 0.0, "newly added third motion must wait for next tick")
+      assert(SignalMotion.isActive)
+
+      nanos = 200.millis.toNanos
+      SignalMotion.step()
+      assert(first.peek == 100.0)
+      assert(second.peek == 0.0)
+      assert(third.peek == 30.0)
+      assert(!SignalMotion.isActive)
+    finally SignalMotion.releaseLoop(RenderThread.capture())
+
+  test("multi-entry snapshot replacement does not let the old handle cancel the replacement"):
+    var nanos     = 0L
+    var replaced  = false
+    val first     = Signal(0.0)
+    val second    = Signal(0.0)
+    var oldHandle = Option.empty[Cancelable]
+
+    given Interpolable[Double] = (from, to, t) =>
+      if to == 100.0 && !replaced then
+        replaced = true
+        val _ = second.springTo(200.0, frequency = 12.0, damping = 0.75)
+        oldHandle.foreach(_.cancel())
+      from + (to - from) * t
+
+    SignalMotion.attachToCurrentLoop(() => nanos, () => ())
+    try
+      val _ = first.animateTo(100.0, 200.millis, Easing.Linear)
+      oldHandle = Some(second.animateTo(50.0, 200.millis, Easing.Linear))
+      nanos = 100.millis.toNanos
+      SignalMotion.step()
+      assert(replaced)
+      assert(SignalMotion.isActive)
+      nanos = 150.millis.toNanos
+      SignalMotion.step()
+      assert(second.peek > 0.0)
+    finally SignalMotion.releaseLoop(RenderThread.capture())

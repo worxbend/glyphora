@@ -14,21 +14,35 @@ private[tui] object SgrCodec:
 
   /** Full SGR sequence for `style`, starting from a reset so no previous attribute leaks through. */
   def absolute(style: Style, colors: AnsiColors): String =
-    // appended to directly rather than collected into a List and joined: a full-change frame asks for one sequence per
-    // run of same-styled cells, and the intermediate list was the bulk of what that allocated
-    val codes     = StringBuilder(Esc).append("[0")
+    val codes = StringBuilder()
+    appendAbsolute(codes, style, colors)
+    codes.result()
+
+  /** Appends the full SGR sequence for `style` directly to `out`, avoiding intermediate builder/string allocations. */
+  def appendAbsolute(out: StringBuilder, style: Style, colors: AnsiColors): Unit =
+    val _         = out.append(Esc).append("[0")
     val effective = colors.legible(style)
     if colors.emitsColor then
-      effective.fg.foreach(color => appendParam(codes, foregroundCode(colors.downsample(color))))
-      effective.bg.foreach(color => appendParam(codes, backgroundCode(colors.downsample(color))))
-    appendModifiers(codes, Modifiers.bits(effective.modifiers))
+      effective.fg match
+        case Some(color) =>
+          val _ = out.append(';')
+          appendColorCode(out, colors.downsample(color), ForegroundBase)
+        case None        => ()
+      effective.bg match
+        case Some(color) =>
+          val _ = out.append(';')
+          appendColorCode(out, colors.downsample(color), BackgroundBase)
+        case None        => ()
+    val _         = appendModifiers(out, Modifiers.bits(effective.modifiers), wroteAny = true)
     // the styled-underline selector is a text attribute (kept without colour); the underline color is a color (dropped)
-    underlineStyleCode(effective.underlineStyle).foreach(code => appendParam(codes, code))
+    appendUnderlineStyle(out, effective.underlineStyle)
     if colors.emitsColor then
-      effective.underlineColor
-        .filter(_ != Color.Reset)
-        .foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
-    codes.append('m').result()
+      effective.underlineColor match
+        case Some(color) if color != Color.Reset =>
+          val _ = out.append(';')
+          appendUnderlineColorCode(out, colors.downsample(color))
+        case _                                   => ()
+    val _         = out.append('m')
 
   /** The SGR that moves a terminal already showing `from` to showing `to`, writing only what actually changed; the
     * empty string when the two render identically. Falls back to `absolute(to, colors)` byte for byte whenever the
@@ -38,9 +52,17 @@ private[tui] object SgrCodec:
   def delta(from: Style, to: Style, colors: AnsiColors): String =
     if from == to then ""
     else
+      val codes = StringBuilder()
+      appendDelta(codes, from, to, colors)
+      codes.result()
+
+  /** Appends the SGR delta from `from` to `to` directly to `out`, writing nothing when the two render identically. */
+  def appendDelta(out: StringBuilder, from: Style, to: Style, colors: AnsiColors): Unit =
+    if from != to then
       val before = colors.legible(from)
       val after  = colors.legible(to)
-      if !deltaIsSafe(before, after, colors) then absolute(to, colors) else buildDelta(before, after, colors)
+      if !deltaIsSafe(before, after, colors) then appendAbsolute(out, to, colors)
+      else appendDeltaCodes(out, before, after, colors)
 
   /** Whether the step from `from` to `to` can be written as a delta at all.
     *
@@ -59,16 +81,18 @@ private[tui] object SgrCodec:
   private def deltaIsSafe(from: Style, to: Style, colors: AnsiColors): Boolean =
     val underlineStyleUnchanged = from.underlineStyle == to.underlineStyle
     val underlineFlagUnchanged  = from.modifiers.hasAny(Modifiers.Underline) == to.modifiers.hasAny(Modifiers.Underline)
-    val fromUl                  = from.underlineColor.filter(_ != Color.Reset)
-    val toUl                    = to.underlineColor.filter(_ != Color.Reset)
-    val underlineColorKept      = !colors.emitsColor || fromUl == toUl || toUl.isDefined
+    val underlineColorKept      =
+      !colors.emitsColor || hasNonResetColor(to.underlineColor) || !underlineColorDiffers(
+        from.underlineColor,
+        to.underlineColor,
+      )
     underlineStyleUnchanged &&
     (underlineFlagUnchanged || to.underlineStyle == UnderlineStyle.None) &&
     underlineColorKept
 
-  /** Builds the delta itself. Only called once `deltaIsSafe` has agreed the step is expressible. */
-  private def buildDelta(from: Style, to: Style, colors: AnsiColors): String =
-    val codes       = StringBuilder()
+  /** Builds the delta itself directly into `out`. Only called once `deltaIsSafe` has agreed the step is expressible. */
+  private def appendDeltaCodes(out: StringBuilder, from: Style, to: Style, colors: AnsiColors): Unit =
+    var wroteAny    = false
     val fromBits    = Modifiers.bits(from.modifiers)
     val toBits      = Modifiers.bits(to.modifiers)
     val removedBits = FlagBits.without(fromBits, toBits)
@@ -81,60 +105,75 @@ private[tui] object SgrCodec:
       while i < ResetFlags.length do
         val group = ResetFlags(i)
         if FlagBits.hasAny(removedBits, group) then
-          appendParam(codes, ResetSgrCodes(i))
+          wroteAny = appendSep(out, wroteAny)
+          val _ = out.append(ResetSgrCodes(i))
           reassert = FlagBits.union(reassert, FlagBits.intersect(toBits, group))
         i += 1
     val addedBits   = FlagBits.union(FlagBits.without(toBits, fromBits), reassert)
-    appendModifiers(codes, addedBits)
+    wroteAny = appendModifiers(out, addedBits, wroteAny)
     if colors.emitsColor then
       // `Color.Reset` is SGR 39/49, "back to the terminal's own colour", which is exactly what a colour going from
       // `Some` to `None` means. A policy passes `Reset` through untouched at every rung rather than thresholding it —
       // otherwise "let the terminal choose" would come back out of a two-tone policy as "paint it white".
-      if from.fg != to.fg then appendParam(codes, foregroundCode(to.fg.fold(Color.Reset)(colors.downsample)))
-      if from.bg != to.bg then appendParam(codes, backgroundCode(to.bg.fold(Color.Reset)(colors.downsample)))
-      val fromUl = from.underlineColor.filter(_ != Color.Reset)
-      val toUl   = to.underlineColor.filter(_ != Color.Reset)
-      if fromUl != toUl then toUl.foreach(color => appendParam(codes, underlineColorCode(colors.downsample(color))))
-    if codes.isEmpty then "" else s"$Esc[${codes.result()}m"
+      if from.fg != to.fg then
+        wroteAny = appendSep(out, wroteAny)
+        appendColorCode(out, to.fg.fold(Color.Reset)(colors.downsample), ForegroundBase)
+      if from.bg != to.bg then
+        wroteAny = appendSep(out, wroteAny)
+        appendColorCode(out, to.bg.fold(Color.Reset)(colors.downsample), BackgroundBase)
+      if underlineColorDiffers(from.underlineColor, to.underlineColor) then
+        to.underlineColor match
+          case Some(color) if color != Color.Reset =>
+            wroteAny = appendSep(out, wroteAny)
+            appendUnderlineColorCode(out, colors.downsample(color))
+          case _                                   => ()
+    if wroteAny then
+      val _ = out.append('m')
 
-  /** Adds one SGR parameter, writing the `;` separator only when the builder already holds something.
-    *
-    * That covers both callers: `absolute` seeds its builder with the leading `ESC[0` reset, so the separator is always
-    * needed, while `buildDelta` starts empty and the first parameter must not be preceded by one.
-    */
-  private def appendParam(codes: StringBuilder, code: String): Unit =
-    val _ = if codes.isEmpty then codes.append(code) else codes.append(';').append(code)
+  private def appendSep(out: StringBuilder, wroteAny: Boolean): Boolean =
+    val _ = if wroteAny then out.append(';') else out.append(Esc).append('[')
+    true
+
+  private def hasNonResetColor(color: Option[Color]): Boolean =
+    color match
+      case Some(c) => c != Color.Reset
+      case None    => false
+
+  private def underlineColorDiffers(from: Option[Color], to: Option[Color]): Boolean =
+    (from, to) match
+      case (Some(a), Some(b)) =>
+        val aSet = a != Color.Reset
+        val bSet = b != Color.Reset
+        if aSet != bSet then true
+        else if !aSet then false
+        else a != b
+      case _                  => hasNonResetColor(from) != hasNonResetColor(to)
 
   /** SGR 4:n styled-underline selectors; `None`/`Straight` defer to the plain `4` from `ModifierCodes`. */
-  private def underlineStyleCode(style: UnderlineStyle): Option[String] =
+  private def appendUnderlineStyle(out: StringBuilder, style: UnderlineStyle): Unit =
     style match
-      case UnderlineStyle.None | UnderlineStyle.Straight => None
-      case UnderlineStyle.Double                         => Some("4:2")
-      case UnderlineStyle.Curly                          => Some("4:3")
-      case UnderlineStyle.Dotted                         => Some("4:4")
-      case UnderlineStyle.Dashed                         => Some("4:5")
+      case UnderlineStyle.None | UnderlineStyle.Straight => ()
+      case UnderlineStyle.Double                         => val _ = out.append(";4:2")
+      case UnderlineStyle.Curly                          => val _ = out.append(";4:3")
+      case UnderlineStyle.Dotted                         => val _ = out.append(";4:4")
+      case UnderlineStyle.Dashed                         => val _ = out.append(";4:5")
 
   /** SGR 58 sets the underline color independently of the foreground; 256/truecolor forms mirror SGR 38. */
-  private def underlineColorCode(color: Color): String =
+  private def appendUnderlineColorCode(out: StringBuilder, color: Color): Unit =
     color match
-      case Color.Indexed(index) => s"58:5:${Color.clampIndex(index)}"
+      case Color.Indexed(index) =>
+        val _ = out.append("58:5:").append(Color.clampIndex(index))
       case other                =>
         // `Color.approximateRgb` clamps, which is the point of routing an `Rgb` through it as well as a named colour:
         // the channels of an `Rgb` are whatever the caller passed, and an out-of-range one must not reach the terminal.
         val (r, g, b) = Color.approximateRgb(other)
-        s"58:2::$r:$g:$b"
+        val _         = out.append("58:2::").append(r).append(':').append(g).append(':').append(b)
 
   /** The base SGR code of the foreground colour group; every other foreground code is an offset from it. */
   private val ForegroundBase = 30
 
   /** The background group sits ten codes above the foreground one, and mirrors it entry for entry. */
   private val BackgroundBase = 40
-
-  /** SGR 30-37 / 90-97 for the foreground, plus 38 for the 256-colour and truecolour forms. */
-  private def foregroundCode(color: Color): String = colorCode(color, ForegroundBase)
-
-  /** SGR 40-47 / 100-107 for the background, plus 48 for the 256-colour and truecolour forms. */
-  private def backgroundCode(color: Color): String = colorCode(color, BackgroundBase)
 
   /** One SGR colour code, offset from `base` — 30 for the foreground, 40 for the background.
     *
@@ -146,38 +185,43 @@ private[tui] object SgrCodec:
     * The match stays explicit rather than deriving the offset from `Color.ordinal`, so adding an enum case still fails
     * compilation instead of silently emitting a wrong code.
     */
-  private def colorCode(color: Color, base: Int): String =
+  private def appendColorCode(out: StringBuilder, color: Color, base: Int): Unit =
     color match
-      case Color.Reset          => s"${base + 9}"
-      case Color.Black          => s"${base + 0}"
-      case Color.Red            => s"${base + 1}"
-      case Color.Green          => s"${base + 2}"
-      case Color.Yellow         => s"${base + 3}"
-      case Color.Blue           => s"${base + 4}"
-      case Color.Magenta        => s"${base + 5}"
-      case Color.Cyan           => s"${base + 6}"
-      case Color.White          => s"${base + 7}"
-      case Color.BrightBlack    => s"${base + 60}"
-      case Color.BrightRed      => s"${base + 61}"
-      case Color.BrightGreen    => s"${base + 62}"
-      case Color.BrightYellow   => s"${base + 63}"
-      case Color.BrightBlue     => s"${base + 64}"
-      case Color.BrightMagenta  => s"${base + 65}"
-      case Color.BrightCyan     => s"${base + 66}"
-      case Color.BrightWhite    => s"${base + 67}"
+      case Color.Reset          => val _ = out.append(base + 9)
+      case Color.Black          => val _ = out.append(base + 0)
+      case Color.Red            => val _ = out.append(base + 1)
+      case Color.Green          => val _ = out.append(base + 2)
+      case Color.Yellow         => val _ = out.append(base + 3)
+      case Color.Blue           => val _ = out.append(base + 4)
+      case Color.Magenta        => val _ = out.append(base + 5)
+      case Color.Cyan           => val _ = out.append(base + 6)
+      case Color.White          => val _ = out.append(base + 7)
+      case Color.BrightBlack    => val _ = out.append(base + 60)
+      case Color.BrightRed      => val _ = out.append(base + 61)
+      case Color.BrightGreen    => val _ = out.append(base + 62)
+      case Color.BrightYellow   => val _ = out.append(base + 63)
+      case Color.BrightBlue     => val _ = out.append(base + 64)
+      case Color.BrightMagenta  => val _ = out.append(base + 65)
+      case Color.BrightCyan     => val _ = out.append(base + 66)
+      case Color.BrightWhite    => val _ = out.append(base + 67)
       // Both extended forms clamp: an index or a channel outside `0..255` is not a valid CSI parameter, and a negative
       // one is not even syntactically SGR — a terminal that gives up on the sequence prints the remainder on screen.
-      case Color.Indexed(index) => s"${base + 8};5;${Color.clampIndex(index)}"
+      case Color.Indexed(index) =>
+        val _ = out.append(base + 8).append(";5;").append(Color.clampIndex(index))
       case rgb: Color.Rgb       =>
         val (r, g, b) = Color.approximateRgb(rgb)
-        s"${base + 8};2;$r;$g;$b"
+        val _         = out.append(base + 8).append(";2;").append(r).append(';').append(g).append(';').append(b)
 
-  private def appendModifiers(codes: StringBuilder, bits: Int): Unit =
+  private def appendModifiers(out: StringBuilder, bits: Int, wroteAny: Boolean): Boolean =
+    var emitted = wroteAny
     if !FlagBits.isEmpty(bits) then
       var i = 0
       while i < ModifierFlags.length do
-        if FlagBits.hasAny(bits, ModifierFlags(i)) then appendParam(codes, ModifierSgrCodes(i))
+        if FlagBits.hasAny(bits, ModifierFlags(i)) then
+          emitted = appendSep(out, emitted)
+          val _ = out.append(ModifierSgrCodes(i))
         i += 1
+    emitted
 
   /** Every text attribute with its SGR code, in the order they are emitted.
     *

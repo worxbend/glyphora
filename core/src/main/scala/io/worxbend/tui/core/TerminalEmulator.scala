@@ -1120,33 +1120,63 @@ object TerminalEmulator:
         grid(r).clear(style)
         r += 1
 
-    def scrollRegionUp(top: Int, bottom: Int, count: Int, style: Style): Unit =
-      val n = math.min(count, bottom - top + 1)
-      if n > 0 then
-        var r    = top
-        while r <= bottom - n do
-          grid(r) = grid(r + n)
-          r += 1
-        var fill = bottom - n + 1
-        while fill <= bottom do
-          val blank = new TermRow(cols)
-          if style != Style.Default then blank.clear(style)
-          grid(fill) = blank
-          fill += 1
+    private def reverseSlice(from: Int, to: Int): Unit =
+      var lo = from
+      var hi = to
+      while lo < hi do
+        val tmp = grid(lo)
+        grid(lo) = grid(hi)
+        grid(hi) = tmp
+        lo += 1
+        hi -= 1
 
-    def scrollRegionDown(top: Int, bottom: Int, count: Int, style: Style): Unit =
-      val n = math.min(count, bottom - top + 1)
+    private def clearRange(from: Int, to: Int, style: Style): Unit =
+      var r = from
+      while r <= to do
+        grid(r).clear(style)
+        r += 1
+
+    /** Scrolls rows `top..bottom` up by `count`, recycling and clearing the wrapped `TermRow` instances in place.
+      * Callers that retain evicted rows in scrollback must clone them first (see `pushScrollback`).
+      */
+    def scrollRegionUp(top: Int, bottom: Int, count: Int, style: Style): Unit =
+      val height = bottom - top + 1
+      val n      = math.min(count, height)
       if n > 0 then
-        var r    = bottom
-        while r >= top + n do
-          grid(r) = grid(r - n)
-          r -= 1
-        var fill = top
-        while fill < top + n do
-          val blank = new TermRow(cols)
-          if style != Style.Default then blank.clear(style)
-          grid(fill) = blank
-          fill += 1
+        if n == 1 then
+          val recycled = grid(top)
+          var r        = top
+          while r < bottom do
+            grid(r) = grid(r + 1)
+            r += 1
+          recycled.clear(style)
+          grid(bottom) = recycled
+        else if n >= height then clearRange(top, bottom, style)
+        else
+          reverseSlice(top, top + n - 1)
+          reverseSlice(top + n, bottom)
+          reverseSlice(top, bottom)
+          clearRange(bottom - n + 1, bottom, style)
+
+    /** Scrolls rows `top..bottom` down by `count`, recycling and clearing the wrapped `TermRow` instances in place. */
+    def scrollRegionDown(top: Int, bottom: Int, count: Int, style: Style): Unit =
+      val height = bottom - top + 1
+      val n      = math.min(count, height)
+      if n > 0 then
+        if n == 1 then
+          val recycled = grid(bottom)
+          var r        = bottom
+          while r > top do
+            grid(r) = grid(r - 1)
+            r -= 1
+          recycled.clear(style)
+          grid(top) = recycled
+        else if n >= height then clearRange(top, bottom, style)
+        else
+          reverseSlice(top, bottom - n)
+          reverseSlice(bottom - n + 1, bottom)
+          reverseSlice(top, bottom)
+          clearRange(top, top + n - 1, style)
 
     def shiftUp(count: Int): Unit =
       scrollRegionUp(0, rows - 1, count, Style.Default)

@@ -304,3 +304,60 @@ final class FrameEncoderSpec extends AnyFunSuite:
     val empty = Cell("", Style.Default)
     assert(FrameEncoder.guarded(empty.symbol) == " ")
     assert(encoder.advanceOf(frame(_ => ()), 0, 0, empty) == 1)
+
+  test("encodeRow skips redundant SGR across equal Styles and Styles with identical rendered SGR"):
+    val boldRed   = Style.Default.withFg(Color.Red).bold
+    val boldRedA  = boldRed.withLink("https://a.invalid")
+    val boldRedB  = boldRed.withLink("https://b.invalid")
+    val rowBuffer = frame { buffer =>
+      buffer.set(0, 0, Cell("a", Style.Default.withFg(Color.Rgb(10, 20, 30))))
+      buffer.set(1, 0, Cell("b", Style.Default.withFg(Color.Rgb(10, 20, 30))))
+      buffer.set(2, 0, Cell("c", boldRedA))
+      buffer.set(3, 0, Cell("d", boldRedA))
+      buffer.set(4, 0, Cell("e", boldRedB))
+    }
+    val rgbSgr    = sgr(Style.Default.withFg(Color.Rgb(10, 20, 30)))
+    val expected  =
+      rgbSgr + "ab" + sgr(boldRed) + AnsiSequences.linkOpen("https://a.invalid") + "cd" +
+        AnsiSequences.LinkClose + AnsiSequences.linkOpen("https://b.invalid") + "e" +
+        AnsiSequences.LinkClose + AnsiSequences.ResetStyle
+    assert(encoder.encodeRow(rowBuffer, 0) == expected)
+
+    val noColorEnc  = FrameEncoder(ColorDepth.NoColor)
+    val colorOnly   = frame { buffer =>
+      buffer.set(0, 0, Cell("x", Style.Default.withFg(Color.Red)))
+      buffer.set(1, 0, Cell("y", Style.Default.withFg(Color.Blue)))
+      buffer.set(2, 0, Cell("z", Style.Default.withFg(Color.Green)))
+    }
+    val expectedNoC = Sgr.sgr(Style.Default, ColorDepth.NoColor) + "xyz" + AnsiSequences.ResetStyle
+    assert(noColorEnc.encodeRow(colorOnly, 0) == expectedNoC)
+
+  test("appendMoveTo, appendSgr, and appendSgrDelta preserve prefix bytes and match string forms"):
+    val coords = Seq((0, 0), (12, 3), (-5, -2), (Int.MaxValue, Int.MaxValue))
+    coords.foreach { (x, y) =>
+      val out = StringBuilder("PRE:")
+      AnsiSequences.appendMoveTo(out, x, y)
+      assert(out.result() == "PRE:" + AnsiSequences.moveTo(x, y))
+    }
+
+    val styles = Seq(
+      Style.Default,
+      Style.Default.bold.italic.withFg(Color.Rgb(1, 2, 3)).withBg(Color.Indexed(42)),
+      Style.Default.bold.dim.underline
+        .withUnderlineStyle(io.worxbend.tui.core.UnderlineStyle.Curly)
+        .withUnderlineColor(Color.Rgb(200, 100, 50)),
+      Style.Default.dim.withFg(Color.Red).withUnderlineColor(Color.Reset),
+      Style.Default.withFg(Color.Red).withLink("https://example.invalid"),
+    )
+    ColorDepth.values.foreach { depth =>
+      styles.foreach { a =>
+        val absOut = StringBuilder("PRE:")
+        Sgr.appendSgr(absOut, a, depth)
+        assert(absOut.result() == "PRE:" + Sgr.sgr(a, depth))
+        styles.foreach { b =>
+          val deltaOut = StringBuilder("PRE:")
+          Sgr.appendSgrDelta(deltaOut, a, b, depth)
+          assert(deltaOut.result() == "PRE:" + Sgr.sgrDelta(a, b, depth), s"depth=$depth from=$a to=$b")
+        }
+      }
+    }

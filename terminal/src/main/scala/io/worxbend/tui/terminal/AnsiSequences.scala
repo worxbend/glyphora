@@ -392,7 +392,13 @@ private[terminal] object AnsiSequences:
     * sequence malformed rather than merely out of range.
     */
   def moveTo(x: Int, y: Int): String =
-    s"$Esc[${oneBased(y)};${oneBased(x)}H"
+    val out = StringBuilder(16)
+    appendMoveTo(out, x, y)
+    out.result()
+
+  /** Appends [[moveTo]] directly to `out` without allocating an intermediate string. */
+  def appendMoveTo(out: StringBuilder, x: Int, y: Int): Unit =
+    val _ = out.append(Esc).append('[').append(oneBased(y)).append(';').append(oneBased(x)).append('H')
 
   /** SU — scrolls the whole screen up by `n` rows (XTerm `ctlseqs.ms`, "Scroll Up").
     *

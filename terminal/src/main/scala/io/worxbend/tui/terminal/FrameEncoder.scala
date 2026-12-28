@@ -64,17 +64,17 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
     var frameOpened                     = false
     val paint: (Int, Int, Cell) => Unit =
       (x, y, cell) => {
-        if y != currentY || x != expectedX then body ++= AnsiSequences.moveTo(x, y)
+        if y != currentY || x != expectedX then AnsiSequences.appendMoveTo(body, x, y)
         // Both halves of the comparison earn their keep: reference equality catches the common case of one `Style`
         // value reused across a run of cells, and the structural compare catches effects such as `Effect.fadeIn`,
         // which hand every cell a freshly allocated but usually equal `Style`. Either way a run of same-styled cells
         // builds no sequence at all.
         if !frameOpened then
-          body ++= Sgr.sgr(cell.style, colorDepth)
+          Sgr.appendSgr(body, cell.style, colorDepth)
           currentStyle = cell.style
           frameOpened = true
         else if !((cell.style eq currentStyle) || cell.style == currentStyle) then
-          body ++= Sgr.sgrDelta(currentStyle, cell.style, colorDepth)
+          Sgr.appendSgrDelta(body, currentStyle, cell.style, colorDepth)
           currentStyle = cell.style
         currentLink = carryLink(body, currentLink, cell.style.link)
         body ++= FrameEncoder.guarded(cell.symbol)
@@ -108,17 +108,24 @@ private[tui] final class FrameEncoder(colorDepth: ColorDepth):
     if end < buffer.area.x then ""
     else
       val body                        = StringBuilder()
-      var currentStyle                = ""
+      var hasStyle                    = false
+      var currentStyle: Style         = Style.Default
+      var currentSgr                  = ""
       var currentLink: Option[String] = None
       var x                           = buffer.area.x
       while x <= end do
         if !buffer.isContinuation(x, y) then
-          val cell = buffer.get(x, y)
-          val sgr  = Sgr.sgr(cell.style, colorDepth)
-          if sgr != currentStyle then
-            body ++= sgr
-            currentStyle = sgr
-          currentLink = carryLink(body, currentLink, cell.style.link)
+          val cell  = buffer.get(x, y)
+          val style = cell.style
+          // Check style identity/equality before formatting SGR so runs of identical styles skip `Sgr.sgr`.
+          if !hasStyle || !((style eq currentStyle) || style == currentStyle) then
+            val sgr = Sgr.sgr(style, colorDepth)
+            if !hasStyle || sgr != currentSgr then
+              body ++= sgr
+              currentSgr = sgr
+            currentStyle = style
+            hasStyle = true
+          currentLink = carryLink(body, currentLink, style.link)
           body ++= FrameEncoder.guarded(cell.symbol)
         x += 1
       carryLink(body, currentLink, None)
@@ -246,10 +253,11 @@ object FrameEncoder:
     */
   def plainLines(buffer: Buffer): Seq[String] =
     val rows = Seq.newBuilder[String]
+    val row  = StringBuilder()
     var y    = buffer.area.y
     while y < buffer.area.bottom do
-      val row = StringBuilder()
-      var x   = buffer.area.x
+      row.setLength(0)
+      var x = buffer.area.x
       while x < buffer.area.right do
         if !buffer.isContinuation(x, y) then
           val cell = buffer.get(x, y)
@@ -257,13 +265,16 @@ object FrameEncoder:
           if cell.style.modifiers.hasAny(io.worxbend.tui.core.Modifiers.Hidden) then row += ' '
           else row ++= guarded(cell.symbol)
         x += 1
-      rows += trimRightBlanks(row.result())
+      trimRightBlanksInPlace(row)
+      rows += row.result()
       y += 1
     rows.result()
 
-  /** `text` without its trailing blanks. */
-  private def trimRightBlanks(text: String): String =
-    text.reverse.dropWhile(_ == ' ').reverse
+  /** Trims trailing ASCII blank spaces from `row` in place. */
+  private def trimRightBlanksInPlace(row: StringBuilder): Unit =
+    var end = row.length
+    while end > 0 && row.charAt(end - 1) == ' ' do end -= 1
+    row.setLength(end)
 
   /** `symbol`, or a single blank if it is empty or contains a C0 or C1 control code (`ESC` included).
     *

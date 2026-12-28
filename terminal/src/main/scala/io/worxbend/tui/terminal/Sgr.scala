@@ -16,6 +16,10 @@ private[terminal] object Sgr:
     */
   def sgr(style: Style, depth: ColorDepth = ColorDepth.TrueColor): String = SgrCodec.absolute(style, depth.ansiColors)
 
+  /** Appends [[sgr]] directly to `out` without allocating an intermediate string. */
+  def appendSgr(out: StringBuilder, style: Style, depth: ColorDepth): Unit =
+    SgrCodec.appendAbsolute(out, style, depth.ansiColors)
+
   /** The SGR that moves a terminal already showing `from` to showing `to`, writing only what actually changed.
     *
     * [[sgr]] is the *absolute* form: it opens with a reset (`ESC[0`) and then restates the whole style, so no attribute
@@ -30,3 +34,7 @@ private[terminal] object Sgr:
     * Falls back to `sgr(to, depth)` byte for byte whenever the difference cannot be expressed safely as a delta.
     */
   def sgrDelta(from: Style, to: Style, depth: ColorDepth): String = SgrCodec.delta(from, to, depth.ansiColors)
+
+  /** Appends [[sgrDelta]] directly to `out` without allocating an intermediate string. */
+  def appendSgrDelta(out: StringBuilder, from: Style, to: Style, depth: ColorDepth): Unit =
+    SgrCodec.appendDelta(out, from, to, depth.ansiColors)
