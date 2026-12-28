@@ -1511,3 +1511,18 @@ private[dsl] trait ElementFactories:
     * is given; usually the overlay of `layers(base, windowStack(...))`. Paints nothing between the windows.
     */
   def windowStack(windows: Element*): WindowStackElement = WindowStackElement(windows)
+
+  /** A VT100/xterm virtual terminal view over caller-owned
+    * [[io.worxbend.tui.widgets.TerminalViewState w.TerminalViewState]].
+    *
+    * Create the state once outside `view`. Key presses and pasted text while focused are encoded with
+    * [[io.worxbend.tui.core.TerminalEmulator.encodeKey TerminalEmulator.encodeKey]] and
+    * [[io.worxbend.tui.core.TerminalEmulator.encodePaste TerminalEmulator.encodePaste]] and handed to `onInput`; mouse
+    * wheel events scroll the scrollback buffer.
+    */
+  def terminalView(
+      state: w.TerminalViewState,
+      options: w.TerminalViewOptions = w.TerminalViewOptions(),
+      onInput: String => Unit = _ => (),
+  ): TerminalViewElement =
+    TerminalViewElement(state, options, onInput)

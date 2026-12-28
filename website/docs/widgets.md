@@ -709,6 +709,46 @@ the last patch it drew, so hand the node the same `Patch` value each frame. With
 `DiffView(patch, options)` is a `StatefulWidget[DiffViewState]` that also implements
 `Measured`.
 
+### An embedded terminal
+
+`TerminalEmulator(width, height, maxScrollback = 2000)` is a pure, bounded 2D VT100/xterm
+state machine in `tui-core` (re-exported from `io.worxbend.tui.dsl.*`). Feed subprocess
+output chunks on the render thread with `emulator.feed(chunk)`; because it extends
+`VersionedState`, a `terminalView` watching it redraws automatically without a separate
+`Signal`.
+
+```scala
+private val emulator = TerminalEmulator(80, 24, maxScrollback = 2000)
+private val term     = TerminalViewState(emulator)
+
+def view(using ReactiveScope, Theme): Element =
+  panel("Shell")(
+    terminalView(term, onInput = bytes => writeToPty(bytes))
+  ).fill
+```
+
+Supported state and bounds:
+
+- Dimensions are clamped to `1..500`, scrollback to `0..50_000` rows, and CSI/OSC/DCS/APC
+  control strings to `4096` UTF-16 code units; count parameters are saturated to grid bounds.
+- Primary and alternate screens (`CSI ? 47 / 1047 / 1049 h/l`), `DECSTBM` scroll margins,
+  `DECAWM` auto-wrap (`?7`), cursor visibility (`?25`), application cursor keys (`?1`),
+  bracketed paste (`?2004`), and saved cursor (`ESC 7/8`, `CSI s/u`).
+- `CUP`/`HVP`, relative cursor movement, `ED` (`0/1/2/3`), `EL` (`0/1/2`), `IL`/`DL`,
+  `ICH`/`DCH`/`ECH`, `SU`/`SD`, `RI`, `IND`, `NEL`, `RIS`, SGR (16/256/24-bit colors,
+  modifiers, `4:n` styled underlines, and SGR 58 underline color via the shared `AnsiParser`
+  decoder), and wide graphemes via `CharWidth`.
+- Unicode bidi controls and unhandled C0/C1 controls are dropped; OSC 8 hyperlinks are
+  sanitized and restricted to `http`, `https`, and `mailto`; OSC 0/2 window titles are
+  sanitized and capped at 256 UTF-16 code units.
+- `TerminalEmulator.encodeKey(event, applicationCursor)` and
+  `TerminalEmulator.encodePaste(text, bracketed)` encode keyboard input and bracketed pastes
+  (stripping `ESC [ 201 ~` breakout sequences, including nested attempts, in linear time).
+
+`terminalView(state, options, onInput)` is focusable: focused key presses and pastes are
+encoded and handed to `onInput`, and the mouse wheel scrolls through scrollback. Without the
+DSL, `TerminalView(TerminalViewOptions(...))` is a `StatefulWidget[TerminalViewState]`.
+
 ### Searching a log, a scroll view or a document
 
 `.searchable(state)` adds incremental search to `log(…)`, `scrollView(…)` and

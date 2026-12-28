@@ -15,6 +15,7 @@ import io.worxbend.tui.core.{
   Rect,
   Span,
   Style,
+  TerminalEmulator,
   Text,
   Versioned,
   Widget,
@@ -954,3 +955,56 @@ final case class QrCodeElement(
   def widget: Widget                                             = code
   private[dsl] def withProps(props: ElementProps): QrCodeElement = copy(props = props)
   private[dsl] override def claim: SizeClaim                     = SizeClaim.Measured
+
+/** A live VT100/xterm terminal emulator view over caller-owned
+  * [[io.worxbend.tui.widgets.TerminalViewState w.TerminalViewState]].
+  *
+  * Focusable. While focused, key presses are encoded via
+  * [[io.worxbend.tui.core.TerminalEmulator.encodeKey TerminalEmulator.encodeKey]] (honouring application-cursor mode)
+  * and bracketed pastes via [[io.worxbend.tui.core.TerminalEmulator.encodePaste TerminalEmulator.encodePaste]]
+  * (stripping breakout terminators), then delivered to `onInput`. Mouse wheel events scroll the scrollback buffer.
+  */
+final case class TerminalViewElement(
+    state: w.TerminalViewState,
+    options: w.TerminalViewOptions = w.TerminalViewOptions(),
+    onInput: String => Unit = _ => (),
+    props: ElementProps = ElementProps(focusable = true),
+) extends Element:
+  type Self = TerminalViewElement
+
+  override private[dsl] def watchedStates: Seq[Versioned] = Seq(state)
+  override def debugName: String                          = "terminalView"
+  private[dsl] override def selectionIsFocusCue: Boolean  = true
+
+  def withOptions(options: w.TerminalViewOptions): TerminalViewElement = copy(options = options)
+
+  def widget: Widget =
+    val effective = options.copy(
+      focused = props.focused,
+      style = props.style.patch(options.style),
+    )
+    val view      = w.TerminalView(effective)
+    (area, buffer) => view.render(area, buffer, state)
+
+  private[dsl] def withProps(props: ElementProps): TerminalViewElement = copy(props = props)
+
+  private[dsl] override def builtinKeyHandler: Option[BuiltinKeyHandler] =
+    Some { event =>
+      val encoded = TerminalEmulator.encodeKey(event, state.emulator.applicationCursor)
+      if encoded.nonEmpty then
+        onInput(encoded)
+        true
+      else false
+    }
+
+  private[dsl] override def builtinPasteHandler: Option[BuiltinPasteHandler] =
+    Some { text =>
+      val encoded = TerminalEmulator.encodePaste(text, state.emulator.bracketedPaste)
+      if encoded.nonEmpty then
+        onInput(encoded)
+        true
+      else false
+    }
+
+  private[dsl] override def builtinMouseHandler: Option[BuiltinMouseHandler] =
+    Some(wheelScrolls(() => state.scrollUp(), () => state.scrollDown()))

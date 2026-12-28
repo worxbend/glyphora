@@ -58,14 +58,6 @@ final class AnsiParser:
 
   import AnsiParser.*
 
-  // the style under construction: SGR and OSC 8 edit these fields, and `current` is rebuilt from them on each change
-  private var fg: Option[Color]              = None
-  private var bg: Option[Color]              = None
-  private var modifiers: Modifiers           = Modifiers.None
-  private var underlineStyle: UnderlineStyle = UnderlineStyle.None
-  private var underlineColor: Option[Color]  = None
-  private var link: Option[String]           = None
-
   /** The style of the run being accumulated in `run`. */
   private var current: Style = Style.Default
   private val run            = StringBuilder()
@@ -214,151 +206,14 @@ final class AnsiParser:
       val afterCode = payload.drop(2)
       val separator = afterCode.indexOf(';')
       if separator >= 0 then
-        val uri = TerminalText.stripOscControls(afterCode.drop(separator + 1))
-        link = if uri.isEmpty then None else Some(uri)
-        restyle()
+        val uri  = TerminalText.stripOscControls(afterCode.drop(separator + 1))
+        val next = if uri.isEmpty then current.withoutLink else current.withLink(uri)
+        if next != current then
+          flushRun()
+          current = next
 
   private def applySgr(parameters: String): Unit =
-    val params = if parameters.isEmpty then Array(Array("")) else parameters.split(";", -1).map(_.split(":", -1))
-    if !params.head.head.exists(c => c == '?' || c == '<' || c == '=' || c == '>') then
-      var index = 0
-      while index < params.length do
-        val sub  = params(index)
-        val code = sub.head.toIntOption.getOrElse(if sub.head.isEmpty then 0 else -1)
-        index += 1 + applySgrCode(code, sub, params, index)
-      restyle()
-
-  /** Applies one SGR `code` and answers how many *further* parameters it consumed (only the extended colours `38`, `48`
-    * and `58` in their `;`-separated form consume any).
-    */
-  private def applySgrCode(code: Int, sub: Array[String], params: Array[Array[String]], index: Int): Int =
-    code match
-      case 38 => extended(sub, params, index)(c => fg = Some(c))
-      case 48 => extended(sub, params, index)(c => bg = Some(c))
-      case 58 => extended(sub, params, index)(c => underlineColor = Some(c))
-      case _  =>
-        applyAttribute(code, sub)
-        0
-
-  /** Runs [[extendedColor]] for the parameter at `index`, hands any colour it decoded to `assign`, and answers how many
-    * further parameters it consumed.
-    */
-  private def extended(sub: Array[String], params: Array[Array[String]], index: Int)(assign: Color => Unit): Int =
-    val (color, consumed) = extendedColor(sub, params, index)
-    color.foreach(assign)
-    consumed
-
-  /** The modifier SGR codes: the full reset and the modifier set/clear pairs; anything else is a plain colour or
-    * dropped.
-    */
-  private def applyAttribute(code: Int, sub: Array[String]): Unit =
-    code match
-      case 0  => resetAttributes()
-      case 1  => set(Modifiers.Bold)
-      case 2  => set(Modifiers.Dim)
-      case 3  => set(Modifiers.Italic)
-      case 4  => underline(sub)
-      case 5  => set(Modifiers.Blink)
-      case 6  => set(Modifiers.RapidBlink)
-      case 7  => set(Modifiers.Reverse)
-      case 8  => set(Modifiers.Hidden)
-      case 9  => set(Modifiers.CrossedOut)
-      case 21 => underlineStyle = UnderlineStyle.Double
-      case 22 => clear(Modifiers.Bold | Modifiers.Dim)
-      case 23 => clear(Modifiers.Italic)
-      case 24 =>
-        clear(Modifiers.Underline)
-        underlineStyle = UnderlineStyle.None
-      case 25 => clear(Modifiers.Blink | Modifiers.RapidBlink)
-      case 27 => clear(Modifiers.Reverse)
-      case 28 => clear(Modifiers.Hidden)
-      case 29 => clear(Modifiers.CrossedOut)
-      case _  => applyPlainColor(code)
-
-  /** The single-parameter colour codes: the 16 named foregrounds and backgrounds and the three "default" resets. */
-  private def applyPlainColor(code: Int): Unit =
-    code match
-      case _ if code >= 30 && code <= 37   => fg = Some(Color.AnsiPalette(code - 30))
-      case 39                              => fg = None
-      case _ if code >= 40 && code <= 47   => bg = Some(Color.AnsiPalette(code - 40))
-      case 49                              => bg = None
-      case 59                              => underlineColor = None
-      case _ if code >= 90 && code <= 97   => fg = Some(Color.AnsiPalette(code - 90 + 8))
-      case _ if code >= 100 && code <= 107 => bg = Some(Color.AnsiPalette(code - 100 + 8))
-      case _                               => () // unknown or unsupported: dropped
-
-  /** The `4` family: `4` and `4:1` are the plain underline, `4:0` turns every underline off, `4:2`–`4:5` pick a styled
-    * line, which draws on its own and leaves the plain flag alone — the reading the encoder's `withUnderlineStyle`
-    * documents.
-    */
-  private def underline(sub: Array[String]): Unit =
-    val selector = if sub.length > 1 then sub(1).toIntOption.getOrElse(-1) else 1
-    selector match
-      case 0 =>
-        clear(Modifiers.Underline)
-        underlineStyle = UnderlineStyle.None
-      case 1 => set(Modifiers.Underline)
-      case 2 => underlineStyle = UnderlineStyle.Double
-      case 3 => underlineStyle = UnderlineStyle.Curly
-      case 4 => underlineStyle = UnderlineStyle.Dotted
-      case 5 => underlineStyle = UnderlineStyle.Dashed
-      case _ => ()
-
-  /** The colour named by an SGR 38/48/58 parameter, and how many *further* `;`-separated parameters it used up.
-    *
-    * Two spellings are in use. The `:` form keeps everything in one parameter — `38:5:n`, `38:2::r:g:b` with the
-    * colour-space slot ISO 8613-6 reserves, or `38:2:r:g:b` without it — and consumes nothing further. The `;` form
-    * spreads the same values over the following parameters — `38;5;n`, `38;2;r;g;b` — which this consumes so they are
-    * not read as attribute codes of their own. A form with too few values yields no colour and consumes what it could.
-    */
-  private def extendedColor(sub: Array[String], params: Array[Array[String]], index: Int): (Option[Color], Int) =
-    def int(value: String): Option[Int] = value.toIntOption
-    if sub.length > 1 then
-      val color = sub(1) match
-        case "5" if sub.length >= 3 => int(sub(2)).flatMap(indexed)
-        case "2" if sub.length >= 6 => rgb(int(sub(3)), int(sub(4)), int(sub(5)))
-        case "2" if sub.length == 5 => rgb(int(sub(2)), int(sub(3)), int(sub(4)))
-        case _                      => None
-      (color, 0)
-    else
-      def param(offset: Int): Option[Int] =
-        if index + offset < params.length then int(params(index + offset).head) else None
-      param(1) match
-        case Some(5) => (param(2).flatMap(indexed), math.min(2, params.length - 1 - index))
-        case Some(2) => (rgb(param(2), param(3), param(4)), math.min(4, params.length - 1 - index))
-        case _       => (None, 0)
-
-  private def indexed(index: Int): Option[Color] =
-    if index >= 0 && index <= 255 then Some(Color.Indexed(index)) else None
-
-  private def rgb(r: Option[Int], g: Option[Int], b: Option[Int]): Option[Color] =
-    for
-      red   <- r
-      green <- g
-      blue  <- b
-    yield Color.rgb(red, green, blue)
-
-  private def set(flags: Modifiers): Unit   = modifiers = modifiers | flags
-  private def clear(flags: Modifiers): Unit = modifiers = modifiers.without(flags)
-
-  /** SGR 0: every attribute and colour back to silent. The hyperlink is not an SGR attribute and stays. */
-  private def resetAttributes(): Unit =
-    fg = None
-    bg = None
-    modifiers = Modifiers.None
-    underlineStyle = UnderlineStyle.None
-    underlineColor = None
-
-  /** Rebuilds the style from the fields and, if it differs from the run's, closes the run as a span. */
-  private def restyle(): Unit =
-    val next = Style(
-      fg = fg,
-      bg = bg,
-      modifiers = modifiers,
-      link = link,
-      underlineColor = underlineColor,
-      underlineStyle = underlineStyle,
-    )
+    val next = AnsiParser.applySgr(current, parameters)
     if next != current then
       flushRun()
       current = next
@@ -487,6 +342,135 @@ object AnsiParser:
       val end =
         if maxLength > 0 && Character.isHighSurrogate(cluster.charAt(maxLength - 1)) then maxLength - 1 else maxLength
       cluster.take(end)
+
+  /** Applies one SGR parameter string (`ESC [ … m`) onto `current`, preserving `current.link` (hyperlinks are not SGR
+    * attributes). Shared between [[AnsiParser]] and [[TerminalEmulator]] so the two cannot disagree on SGR grammar.
+    */
+  private[core] def applySgr(current: Style, parameters: String): Style =
+    val params = if parameters.isEmpty then Array(Array("")) else parameters.split(";", -1).map(_.split(":", -1))
+    if params.head.head.exists(c => c == '?' || c == '<' || c == '=' || c == '>') then current
+    else
+      var fg             = current.fg
+      var bg             = current.bg
+      var modifiers      = current.modifiers
+      var underlineStyle = current.underlineStyle
+      var underlineColor = current.underlineColor
+
+      def set(flags: Modifiers): Unit   = modifiers = modifiers | flags
+      def clear(flags: Modifiers): Unit = modifiers = modifiers.without(flags)
+
+      def resetAttributes(): Unit =
+        fg = None
+        bg = None
+        modifiers = Modifiers.None
+        underlineStyle = UnderlineStyle.None
+        underlineColor = None
+
+      def underline(sub: Array[String]): Unit =
+        val selector = if sub.length > 1 then sub(1).toIntOption.getOrElse(-1) else 1
+        selector match
+          case 0 =>
+            clear(Modifiers.Underline)
+            underlineStyle = UnderlineStyle.None
+          case 1 => set(Modifiers.Underline)
+          case 2 => underlineStyle = UnderlineStyle.Double
+          case 3 => underlineStyle = UnderlineStyle.Curly
+          case 4 => underlineStyle = UnderlineStyle.Dotted
+          case 5 => underlineStyle = UnderlineStyle.Dashed
+          case _ => ()
+
+      def applyPlainColor(code: Int): Unit =
+        code match
+          case _ if code >= 30 && code <= 37   => fg = Some(Color.AnsiPalette(code - 30))
+          case 39                              => fg = None
+          case _ if code >= 40 && code <= 47   => bg = Some(Color.AnsiPalette(code - 40))
+          case 49                              => bg = None
+          case 59                              => underlineColor = None
+          case _ if code >= 90 && code <= 97   => fg = Some(Color.AnsiPalette(code - 90 + 8))
+          case _ if code >= 100 && code <= 107 => bg = Some(Color.AnsiPalette(code - 100 + 8))
+          case _                               => () // unknown or unsupported: dropped
+
+      def applyAttribute(code: Int, sub: Array[String]): Unit =
+        code match
+          case 0  => resetAttributes()
+          case 1  => set(Modifiers.Bold)
+          case 2  => set(Modifiers.Dim)
+          case 3  => set(Modifiers.Italic)
+          case 4  => underline(sub)
+          case 5  => set(Modifiers.Blink)
+          case 6  => set(Modifiers.RapidBlink)
+          case 7  => set(Modifiers.Reverse)
+          case 8  => set(Modifiers.Hidden)
+          case 9  => set(Modifiers.CrossedOut)
+          case 21 => underlineStyle = UnderlineStyle.Double
+          case 22 => clear(Modifiers.Bold | Modifiers.Dim)
+          case 23 => clear(Modifiers.Italic)
+          case 24 =>
+            clear(Modifiers.Underline)
+            underlineStyle = UnderlineStyle.None
+          case 25 => clear(Modifiers.Blink | Modifiers.RapidBlink)
+          case 27 => clear(Modifiers.Reverse)
+          case 28 => clear(Modifiers.Hidden)
+          case 29 => clear(Modifiers.CrossedOut)
+          case _  => applyPlainColor(code)
+
+      def indexed(index: Int): Option[Color] =
+        if index >= 0 && index <= 255 then Some(Color.Indexed(index)) else None
+
+      def rgb(r: Option[Int], g: Option[Int], b: Option[Int]): Option[Color] =
+        for
+          red   <- r
+          green <- g
+          blue  <- b
+        yield Color.rgb(red, green, blue)
+
+      def extendedColor(sub: Array[String], index: Int): (Option[Color], Int) =
+        def int(value: String): Option[Int] = value.toIntOption
+        if sub.length > 1 then
+          val color = sub(1) match
+            case "5" if sub.length >= 3 => int(sub(2)).flatMap(indexed)
+            case "2" if sub.length >= 6 => rgb(int(sub(3)), int(sub(4)), int(sub(5)))
+            case "2" if sub.length == 5 => rgb(int(sub(2)), int(sub(3)), int(sub(4)))
+            case _                      => None
+          (color, 0)
+        else
+          def param(offset: Int): Option[Int] =
+            if index + offset < params.length then int(params(index + offset).head) else None
+          param(1) match
+            case Some(5) => (param(2).flatMap(indexed), math.min(2, params.length - 1 - index))
+            case Some(2) => (rgb(param(2), param(3), param(4)), math.min(4, params.length - 1 - index))
+            case _       => (None, 0)
+
+      def extended(sub: Array[String], index: Int)(assign: Color => Unit): Int =
+        val (color, consumed) = extendedColor(sub, index)
+        color.foreach(assign)
+        consumed
+
+      var index = 0
+      while index < params.length do
+        val sub  = params(index)
+        val code = sub.head.toIntOption.getOrElse(if sub.head.isEmpty then 0 else -1)
+        val step = code match
+          case 38 => extended(sub, index)(c => fg = Some(c))
+          case 48 => extended(sub, index)(c => bg = Some(c))
+          case 58 => extended(sub, index)(c => underlineColor = Some(c))
+          case _  =>
+            applyAttribute(code, sub)
+            0
+        index += 1 + step
+
+      if fg == current.fg && bg == current.bg && modifiers == current.modifiers &&
+        underlineStyle == current.underlineStyle && underlineColor == current.underlineColor
+      then current
+      else
+        Style(
+          fg = fg,
+          bg = bg,
+          modifiers = modifiers,
+          link = current.link,
+          underlineColor = underlineColor,
+          underlineStyle = underlineStyle,
+        )
 
   private val Esc: Char = '\u001b'
   private val Bel: Char = '\u0007'

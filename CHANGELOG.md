@@ -41,6 +41,10 @@ note in [Versioning & releases](website/docs/versioning.md).
 - High-resolution `SubCellBlitter` and `ImageBlitter` for raster `Image` and `PixelImage` fallback rendering:
   - `widgets`: added `ImageBlitter` (`Auto`, `HalfBlock`, `Quadrant`, `Sextant`, `Octant`, exported from `dsl`) and `SubCellBlitter` reusing `SubCell`'s Unicode glyph tables with `Long`/`BigInt`-safe scaling, `alpha < 128` transparency, uniform-tile space+`bg` handling, two-color channel-range partitioning, and `GlyphSupport` degradation (`Ascii` density ramp, `BoxDrawing` -> `HalfBlock`/`Quadrant`, `Full` -> chosen mode with `Auto` defaulting to `Sextant`).
   - `widgets`: wired defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock` into `Image` and `PixelImageOptions` (preserving existing default half-block rendering and golden fixtures).
+- Pure, bounded 2D VT100/xterm `TerminalEmulator` and `TerminalView`:
+  - `core`: added `TerminalEmulator` (`VersionedState`), clamping dimensions to `1..500`, scrollback to `0..50_000`, and CSI/OSC/DCS/APC strings to `4096`, with primary/alternate screens (`?47`/`?1047`/`?1049`), `DECSTBM` scroll margins, `DECAWM` auto-wrap, cursor visibility/application-cursor/bracketed-paste modes, saved cursor (`ESC 7/8`, `CSI s/u`), `CUP`/`HVP`/`ED`/`EL`/`IL`/`DL`/`ICH`/`DCH`/`ECH`/`SU`/`SD`/`RI`/`IND`/`NEL`/`RIS`, SGR (via shared `AnsiParser.applySgr`), sanitized `http`/`https`/`mailto` OSC 8 hyperlinks, sanitized/capped OSC 0/2 window titles, wide-grapheme handling via `CharWidth`, and `encodeKey`/`encodePaste` (linear-time bracketed-paste breakout stripping).
+  - `widgets`: added `TerminalViewState`, `TerminalViewOptions`, and `TerminalView`.
+  - `dsl`: added `TerminalViewElement` and `terminalView(state, options, onInput)` (forwarding encoded keys/pastes and wheel scrollback), exporting `TerminalEmulator`, `TerminalViewOptions`, `TerminalViewState`, and `terminalView`.
 
 ### Breaking
 
