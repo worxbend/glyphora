@@ -54,6 +54,9 @@ final class Style private (
 
   def withFg(color: Color): Style = updated(fg = Some(color))
 
+  /** Replaces both foreground and background in a single `Style` allocation. */
+  private[core] def withFgBg(fg: Color, bg: Color): Style = updated(fg = Some(fg), bg = Some(bg))
+
   /** Attaches an OSC 8 hyperlink target — terminals that support it make the cells clickable. */
   def withLink(url: String): Style = updated(link = Some(url))
 

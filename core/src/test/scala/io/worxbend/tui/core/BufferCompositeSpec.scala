@@ -208,3 +208,153 @@ final class BufferCompositeSpec extends AnyFunSuite:
     dst.blitComposite(src, src.area.position, opacity = 0.0, tint = Some((black, 0.5)))
     assert(dst.graphics.size == 1)
     assert(dst.diffDirective(0, 0) == DiffDirective.Skip)
+
+  test("MemoizedStyleTransform caches up to 8 alternating styles and evicts cleanly past 8"):
+    val styles = (0 until 10).map(i => Style.Default.withFg(Color.Rgb(i * 20, 0, 0))).toVector
+    var calls  = 0
+    val memo   = MemoizedStyleTransform { style =>
+      calls += 1
+      style.bold
+    }
+    // 8 alternating styles cycled repeatedly should only invoke transform 8 times
+    for _ <- 0 until 5; i <- 0 until 8 do
+      val out = memo(styles(i))
+      assert(out == styles(i).bold)
+    assert(calls == 8)
+
+    // Pushing past 8 evicts the oldest entry cleanly while still returning exact results
+    assert(memo(styles(8)) == styles(8).bold)
+    assert(memo(styles(9)) == styles(9).bold)
+    assert(calls == 10)
+    assert(memo(styles(0)) == styles(0).bold)
+    assert(calls == 11)
+
+  test("applyTint handles alternating zebra styles with shared memoized Style instances"):
+    val buf  = buffer(6, 2)
+    val even = Style.Default.withFg(red).withBg(blue).bold
+    val odd  = Style.Default.withFg(Color.Green).withBg(black)
+    for y <- 0 until 2; x <- 0 until 6 do buf.set(x, y, Cell("x", if x % 2 == 0 then even else odd))
+
+    buf.applyTint(buf.area, Color.Rgb(50, 100, 150), 0.25)
+
+    val expectedEvenFg = Color.blend(Color.Rgb(50, 100, 150), red, 0.25)
+    val expectedEvenBg = Color.blend(Color.Rgb(50, 100, 150), blue, 0.25)
+    val expectedOddFg  = Color.blend(Color.Rgb(50, 100, 150), Color.Green, 0.25)
+    val expectedOddBg  = Color.blend(Color.Rgb(50, 100, 150), black, 0.25)
+
+    assert(buf.get(0, 0).style == even.withFg(expectedEvenFg).withBg(expectedEvenBg))
+    assert(buf.get(1, 0).style == odd.withFg(expectedOddFg).withBg(expectedOddBg))
+    // Memoized hits return the exact same Style instance across alternating cells and rows
+    assert(buf.get(0, 0).style eq buf.get(2, 0).style)
+    assert(buf.get(0, 0).style eq buf.get(4, 1).style)
+    assert(buf.get(1, 0).style eq buf.get(3, 0).style)
+    assert(buf.get(1, 0).style eq buf.get(5, 1).style)
+
+  test("blitComposite memoizes alternating tinted overlays and matches Color.blend clamping semantics"):
+    val uncheckedSrc = Style.Default.withFg(Color.Rgb(300, -10, 128)).withBg(Color.Indexed(999)).italic
+    val uncheckedDst = Style.Default.withFg(Color.Indexed(-5)).withBg(Color.Rgb(-20, 400, 50))
+    val altSrc       = Style.Default.withFg(red).withBg(blue).bold
+    val altDst       = Style.Default.withFg(Color.White).withBg(black)
+    val tintColor    = Color.Rgb(500, -50, 100)
+    val opacity      = 0.4
+    val tintAlpha    = 0.3
+
+    val dst = buffer(6, 2)
+    val src = buffer(6, 2)
+    for y <- 0 until 2; x <- 0 until 6 do
+      val isAlt = (x + y) % 2 == 1
+      dst.set(x, y, Cell("d", if isAlt then altDst else uncheckedDst))
+      src.set(x, y, Cell("s", if isAlt then altSrc else uncheckedSrc))
+
+    dst.blitComposite(src, Position(0, 0), opacity = opacity, tint = Some((tintColor, tintAlpha)))
+
+    def expected(s: Style, d: Style): Style =
+      val fg0 = Color.blend(s.fg.getOrElse(Color.White), d.fg.getOrElse(Color.White), opacity)
+      val bg0 = Color.blend(s.bg.getOrElse(Color.Black), d.bg.getOrElse(Color.Black), opacity)
+      val fg1 = Color.blend(tintColor, fg0, tintAlpha)
+      val bg1 = Color.blend(tintColor, bg0, tintAlpha)
+      s.withFg(fg1).withBg(bg1)
+
+    assert(dst.get(0, 0).style == expected(uncheckedSrc, uncheckedDst))
+    assert(dst.get(1, 0).style == expected(altSrc, altDst))
+    // Memoized pair cache returns the exact same Style instance across alternating cells
+    assert(dst.get(0, 0).style eq dst.get(2, 0).style)
+    assert(dst.get(0, 0).style eq dst.get(1, 1).style)
+    assert(dst.get(1, 0).style eq dst.get(3, 0).style)
+    assert(dst.get(1, 0).style eq dst.get(0, 1).style)
+
+  test("blitComposite with opacity >= 1.0 and active tint tints source styles and preserves unstyled blanks"):
+    val srcStyle = Style.Default.withFg(red).withBg(blue).underline
+    val dstStyle = Style.Default.withFg(Color.White).withBg(Color.Green)
+    val tintCol  = Color.Rgb(0, 0, 0)
+    val dst      = buffer(4, 1)
+    dst.setString(0, 0, "abcd", dstStyle)
+    val src      = buffer(4, 1)
+    src.set(0, 0, Cell("X", srcStyle))
+    src.set(1, 0, Cell("Y", srcStyle))
+    // (2, 0) and (3, 0) remain unstyled blanks
+
+    dst.blitComposite(src, Position(0, 0), opacity = 1.5, tint = Some((tintCol, 0.5)))
+
+    val expectedSrc =
+      srcStyle.withFg(Color.blend(tintCol, red, 0.5)).withBg(Color.blend(tintCol, blue, 0.5))
+    val expectedDst =
+      dstStyle.withFg(Color.blend(tintCol, Color.White, 0.5)).withBg(Color.blend(tintCol, Color.Green, 0.5))
+    assert(dst.get(0, 0) == Cell("X", expectedSrc))
+    assert(dst.get(1, 0) == Cell("Y", expectedSrc))
+    assert(dst.get(0, 0).style eq dst.get(1, 0).style)
+    assert(dst.get(2, 0) == Cell("c", expectedDst))
+    assert(dst.get(3, 0) == Cell("d", expectedDst))
+    assert(dst.get(2, 0).style eq dst.get(3, 0).style)
+
+  test("blitComposite skips redundant writes safely while still releasing wide continuations"):
+    val style = Style.Default.withFg(red).withBg(blue)
+    val dst   = buffer(4, 1)
+    dst.set(0, 0, Cell("漢", style))
+    dst.set(2, 0, Cell("a", style))
+
+    // Matching wide cell at (0, 0) and matching narrow cell at (2, 0) stay intact
+    val sameSrc = buffer(4, 1)
+    sameSrc.set(0, 0, Cell("漢", style))
+    sameSrc.set(2, 0, Cell("a", style))
+    dst.blitComposite(sameSrc, Position(0, 0), opacity = 1.0, tint = Some((black, 0.0)))
+    assert(dst.get(0, 0) == Cell("漢", style))
+    assert(dst.isContinuation(1, 0))
+    assert(dst.get(2, 0) == Cell("a", style))
+
+    // Narrow cell at (0, 0) with the same style releases the continuation at (1, 0)
+    val narrowSrc = buffer(2, 1)
+    narrowSrc.set(0, 0, Cell("x", style))
+    narrowSrc.set(1, 0, Cell("y", style))
+    dst.blitComposite(narrowSrc, Position(0, 0), opacity = 1.0, tint = Some((red, 0.0)))
+    assert(dst.get(0, 0) == Cell("x", style))
+    assert(!dst.isContinuation(1, 0))
+    assert(dst.get(1, 0) == Cell("y", style))
+
+    // Re-compositing identical wide cell under active tint keeps continuation and right-edge blank intact
+    val wideDst        = buffer(3, 1)
+    wideDst.set(0, 0, Cell("漢", style))
+    wideDst.set(2, 0, Cell(" ", style))
+    val wideSrc        = buffer(3, 1)
+    wideSrc.set(0, 0, Cell("漢", style))
+    wideSrc.set(2, 0, Cell("漢", style))
+    val expectedTinted =
+      style.withFg(Color.blend(black, red, 0.5)).withBg(Color.blend(black, blue, 0.5))
+    wideDst.blitComposite(wideSrc, Position(0, 0), opacity = 0.5, tint = Some((black, 0.5)))
+    wideDst.blitComposite(wideSrc, Position(0, 0), opacity = 1.0, tint = Some((black, 0.5)))
+    assert(wideDst.get(0, 0) == Cell("漢", expectedTinted))
+    assert(wideDst.isContinuation(1, 0))
+    assert(wideDst.get(2, 0) == Cell(" ", expectedTinted))
+    assert(!wideDst.isContinuation(2, 0))
+
+  test("Style.withFgBg replaces both colors in one step while preserving all other fields"):
+    val base = Style.Default.bold.notItalic.curlyUnderline.withUnderlineColor(Color.Yellow).withLink("https://x.test")
+    val updated = base.withFgBg(red, blue)
+    assert(updated == base.withFg(red).withBg(blue))
+    assert(updated.fg.contains(red))
+    assert(updated.bg.contains(blue))
+    assert(updated.modifiers == base.modifiers)
+    assert(updated.clearedModifiers == base.clearedModifiers)
+    assert(updated.underlineStyle == base.underlineStyle)
+    assert(updated.underlineColor == base.underlineColor)
+    assert(updated.link == base.link)

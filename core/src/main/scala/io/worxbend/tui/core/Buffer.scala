@@ -400,7 +400,8 @@ final class Buffer(val area: Rect):
     if amount > 0.0 then
       val clipped = region.intersection(area)
       if !clipped.isEmpty then
-        val memoized = MemoizedStyleTransform(style => applyTintToStyle(style, color, amount))
+        val (tintR, tintG, tintB) = Color.approximateRgb(color)
+        val memoized = MemoizedStyleTransform(style => Buffer.applyTintToStyle(style, tintR, tintG, tintB, amount))
         restyleCells(clipped)(cell => memoized(cell.style))
 
   /** Copies `region` of `source` into this buffer with the region's top-left landing at `at`.
@@ -474,58 +475,75 @@ final class Buffer(val area: Rect):
     if source eq this then blitComposite(source.snapshot, destination, opacity, tint)
     else
       val effectiveOpacity = Color.clampUnit(opacity)
-      val activeTint       = tint.flatMap { (color, rawAlpha) =>
-        val alpha = Color.clampUnit(rawAlpha)
-        if alpha > 0.0 then Some((color, alpha)) else None
-      }
-      if effectiveOpacity <= 0.0 && activeTint.isEmpty then ()
-      else if effectiveOpacity >= 1.0 && activeTint.isEmpty then blit(source, destination)
+      var tintColor: Color = Color.Black
+      var tintAlpha        = 0.0
+      tint match
+        case Some((color, rawAlpha)) =>
+          val alpha = Color.clampUnit(rawAlpha)
+          if alpha > 0.0 then
+            tintColor = color
+            tintAlpha = alpha
+        case None                    => ()
+      val hasTint          = tintAlpha > 0.0
+      if effectiveOpacity <= 0.0 && !hasTint then ()
+      else if effectiveOpacity >= 1.0 && !hasTint then blit(source, destination)
       else
         clipBlit(source, destination, source.area) match
           case None                              => ()
           case Some((originX, originY, clipped)) =>
             if effectiveOpacity <= 0.0 then
-              activeTint.foreach((color, alpha) =>
-                applyTint(Rect(originX, originY, clipped.width, clipped.height), color, alpha)
-              )
+              applyTint(Rect(originX, originY, clipped.width, clipped.height), tintColor, tintAlpha)
             else
-              var dy = 0
+              var tintR    = 0
+              var tintG    = 0
+              var tintB    = 0
+              if hasTint then
+                val (r, g, b) = Color.approximateRgb(tintColor)
+                tintR = r
+                tintG = g
+                tintB = b
+              val tintMemo = MemoizedStyleTransform(style =>
+                if hasTint then Buffer.applyTintToStyle(style, tintR, tintG, tintB, tintAlpha) else style
+              )
+              val pairMemo = Buffer.MemoizedStylePair(effectiveOpacity, tintR, tintG, tintB, tintAlpha)
+              var dy       = 0
               while dy < clipped.height do
                 val sourceRow = source.indexOf(clipped.x, clipped.y + dy)
+                val destRow   = indexOf(originX, originY + dy)
                 var dx        = 0
                 while dx < clipped.width do
                   val sourceIndex = sourceRow + dx
+                  val destIndex   = destRow + dx
                   val kind        = classifyBlitCell(source, clipped, dx, sourceIndex)
                   if kind != 0 then
-                    val destX     = originX + dx
-                    val destY     = originY + dy
-                    val destIndex = indexOf(destX, destY)
-                    val dstStyle  =
+                    val destX    = originX + dx
+                    val destY    = originY + dy
+                    val dstStyle =
                       if continuations(destIndex) && destIndex > 0 && destX > area.x then cells(destIndex - 1).style
                       else cells(destIndex).style
                     if kind == -1 then
-                      val seamStyle = compositeStyle(
-                        source.cells(sourceIndex - 1).style,
-                        dstStyle,
-                        effectiveOpacity,
-                        activeTint,
-                      )
-                      setMeasured(destX, destY, Cell(" ", seamStyle), 1)
-                      directives(destIndex) = source.directives(sourceIndex)
+                      val srcCell   = source.cells(sourceIndex - 1)
+                      val seamStyle =
+                        if effectiveOpacity >= 1.0 then tintMemo(srcCell.style)
+                        else pairMemo(srcCell.style, dstStyle)
+                      writeBlitCellWithStyle(destX, destY, destIndex, " ", srcCell, seamStyle, 1)
                     else
                       val cell = source.cells(sourceIndex)
-                      if kind == 1 && cell.symbol == " " && cell.style == Style.Default then
-                        activeTint.foreach { (color, alpha) =>
-                          if !continuations(destIndex) then
-                            val dstCell = cells(destIndex)
-                            val tinted  = applyTintToStyle(dstCell.style, color, alpha)
-                            if tinted != dstCell.style then cells(destIndex) = dstCell.copy(style = tinted)
-                        }
+                      if kind == 1 && Buffer.sameSymbol(cell.symbol, " ") && Buffer.sameStyle(cell.style, Style.Default)
+                      then
+                        if hasTint && !continuations(destIndex) then
+                          val dstCell = cells(destIndex)
+                          val tinted  = tintMemo(dstCell.style)
+                          if !Buffer.sameStyle(tinted, dstCell.style) then
+                            cells(destIndex) = dstCell.copy(style = tinted)
                       else
-                        val blended = compositeStyle(cell.style, dstStyle, effectiveOpacity, activeTint)
-                        if kind == -2 then setMeasured(destX, destY, Cell(" ", blended), 1)
-                        else setMeasured(destX, destY, Cell(cell.symbol, blended), kind)
-                  directives(indexOf(originX + dx, originY + dy)) = source.directives(sourceIndex)
+                        val blended =
+                          if effectiveOpacity >= 1.0 then tintMemo(cell.style)
+                          else pairMemo(cell.style, dstStyle)
+                        val symbol  = if kind == -2 then " " else cell.symbol
+                        val width   = if kind == -2 then 1 else kind
+                        writeBlitCellWithStyle(destX, destY, destIndex, symbol, cell, blended, width)
+                  directives(destIndex) = source.directives(sourceIndex)
                   dx += 1
                 dy += 1
               blitPlacements(source, clipped, originX.toLong - clipped.x.toLong, originY.toLong - clipped.y.toLong)
@@ -578,26 +596,43 @@ final class Buffer(val area: Rect):
       if kind == -2 then setMeasured(x, y, Cell(" ", cell.style), 1)
       else setMeasured(x, y, cell, kind)
 
-  private def applyTintToStyle(style: Style, color: Color, amount: Double): Style =
-    val fg = Color.blend(color, style.fg.getOrElse(Color.White), amount)
-    val bg = Color.blend(color, style.bg.getOrElse(Color.Black), amount)
-    style.withFg(fg).withBg(bg)
-
-  private def compositeStyle(
-      src: Style,
-      dst: Style,
-      opacity: Double,
-      tint: Option[(Color, Double)],
-  ): Style =
-    val blended =
-      if opacity >= 1.0 then src
-      else
-        val fg = Color.blend(src.fg.getOrElse(Color.White), dst.fg.getOrElse(Color.White), opacity)
-        val bg = Color.blend(src.bg.getOrElse(Color.Black), dst.bg.getOrElse(Color.Black), opacity)
-        src.withFg(fg).withBg(bg)
-    tint match
-      case Some((color, alpha)) => applyTintToStyle(blended, color, alpha)
-      case None                 => blended
+  private def writeBlitCellWithStyle(
+      destX: Int,
+      destY: Int,
+      destIndex: Int,
+      symbol: String,
+      sourceCell: Cell,
+      blended: Style,
+      width: Int,
+  ): Unit =
+    val destCell = cells(destIndex)
+    val hasRight = destX + 1 < area.right
+    if width == 1 then
+      val sameAtDest =
+        !continuations(destIndex) &&
+          !(hasRight && continuations(destIndex + 1)) &&
+          Buffer.sameSymbol(destCell.symbol, symbol) &&
+          Buffer.sameStyle(destCell.style, blended)
+      if !sameAtDest then
+        val nextCell =
+          if Buffer.sameSymbol(sourceCell.symbol, symbol) && Buffer.sameStyle(sourceCell.style, blended) then sourceCell
+          else Cell(symbol, blended)
+        setMeasured(destX, destY, nextCell, 1)
+    else if !hasRight then
+      val sameAtDest =
+        !continuations(destIndex) &&
+          Buffer.sameSymbol(destCell.symbol, " ") &&
+          Buffer.sameStyle(destCell.style, blended)
+      if !sameAtDest then setMeasured(destX, destY, Cell(" ", blended), 1)
+    else
+      val sameAtDest =
+        !continuations(destIndex) &&
+          continuations(destIndex + 1) &&
+          Buffer.sameSymbol(destCell.symbol, symbol) &&
+          Buffer.sameStyle(destCell.style, blended)
+      if !sameAtDest then
+        val nextCell = if Buffer.sameStyle(sourceCell.style, blended) then sourceCell else Cell(symbol, blended)
+        setMeasured(destX, destY, nextCell, 2)
 
   /** Carries `source`'s placements inside the copied window `clipped` into this buffer, moved by `(dx, dy)`.
     *
@@ -1055,6 +1090,149 @@ object Buffer:
   private val DefaultCode: Byte            = DiffDirective.Default.ordinal.toByte
   private[core] val SkipCode: Byte         = DiffDirective.Skip.ordinal.toByte
   private[core] val AlwaysUpdateCode: Byte = DiffDirective.AlwaysUpdate.ordinal.toByte
+
+  private inline def sameSymbol(a: String, b: String): Boolean =
+    (a eq b) || a == b
+
+  private inline def sameStyle(a: Style, b: Style): Boolean =
+    (a eq b) || a == b
+
+  private def lerpChannel(from: Int, to: Int, t: Double): Int =
+    math.max(0, math.min(255, math.round(from + (to - from) * t).toInt))
+
+  private def applyTintColor(color: Color, tintR: Int, tintG: Int, tintB: Int, amount: Double): Color =
+    val (r, g, b) = Color.approximateRgb(color)
+    Color.Rgb(lerpChannel(r, tintR, amount), lerpChannel(g, tintG, amount), lerpChannel(b, tintB, amount))
+
+  private def applyTintToStyle(style: Style, tintR: Int, tintG: Int, tintB: Int, amount: Double): Style =
+    val fg = applyTintColor(style.fg.getOrElse(Color.White), tintR, tintG, tintB, amount)
+    val bg = applyTintColor(style.bg.getOrElse(Color.Black), tintR, tintG, tintB, amount)
+    style.withFgBg(fg, bg)
+
+  private def blendChannelColor(
+      fg: Color,
+      bg: Color,
+      opacity: Double,
+      tintR: Int,
+      tintG: Int,
+      tintB: Int,
+      tintAlpha: Double,
+  ): Color =
+    val (fr, fgG, fb) = Color.approximateRgb(fg)
+    val (br, bgG, bb) = Color.approximateRgb(bg)
+    val blendedR      = lerpChannel(br, fr, opacity)
+    val blendedG      = lerpChannel(bgG, fgG, opacity)
+    val blendedB      = lerpChannel(bb, fb, opacity)
+    if tintAlpha > 0.0 then
+      Color.Rgb(
+        lerpChannel(blendedR, tintR, tintAlpha),
+        lerpChannel(blendedG, tintG, tintAlpha),
+        lerpChannel(blendedB, tintB, tintAlpha),
+      )
+    else Color.Rgb(blendedR, blendedG, blendedB)
+
+  /** Tiny fixed-size (1-slot fast path + lazy 8-slot ring buffer) cache for `(srcStyle, dstStyle) -> blended`.
+    *
+    * Keeps uniform and alternating (zebra rows, syntax highlighting, borders) overlays from reallocating blended colors
+    * and styles on every cell while staying array-allocation-free on uniform runs.
+    */
+  private final class MemoizedStylePair(
+      opacity: Double,
+      tintR: Int,
+      tintG: Int,
+      tintB: Int,
+      tintAlpha: Double,
+  ):
+    private var primed: Boolean       = false
+    private var lastSrc: Style        = Style.Default
+    private var lastDst: Style        = Style.Default
+    private var lastOut: Style        = Style.Default
+    private var srcKeys: Array[Style] = MemoizedStylePair.EmptyStyles
+    private var dstKeys: Array[Style] = MemoizedStylePair.EmptyStyles
+    private var values: Array[Style]  = MemoizedStylePair.EmptyStyles
+    private var count: Int            = 0
+    private var nextSlot: Int         = 0
+
+    def apply(src: Style, dst: Style): Style =
+      if primed && sameStyle(src, lastSrc) && sameStyle(dst, lastDst) then lastOut
+      else lookupOrCompute(src, dst)
+
+    private def lookupOrCompute(src: Style, dst: Style): Style =
+      if !primed then
+        val out = compute(src, dst)
+        lastSrc = src
+        lastDst = dst
+        lastOut = out
+        primed = true
+        out
+      else
+        val hit = findSlot(src, dst)
+        if hit >= 0 then
+          lastSrc = srcKeys(hit)
+          lastDst = dstKeys(hit)
+          lastOut = values(hit)
+          lastOut
+        else
+          val out = compute(src, dst)
+          store(src, dst, out)
+          lastSrc = src
+          lastDst = dst
+          lastOut = out
+          out
+
+    private def compute(src: Style, dst: Style): Style =
+      val fg = blendChannelColor(
+        src.fg.getOrElse(Color.White),
+        dst.fg.getOrElse(Color.White),
+        opacity,
+        tintR,
+        tintG,
+        tintB,
+        tintAlpha,
+      )
+      val bg = blendChannelColor(
+        src.bg.getOrElse(Color.Black),
+        dst.bg.getOrElse(Color.Black),
+        opacity,
+        tintR,
+        tintG,
+        tintB,
+        tintAlpha,
+      )
+      src.withFgBg(fg, bg)
+
+    private def findSlot(src: Style, dst: Style): Int =
+      var i     = 0
+      var found = -1
+      while found < 0 && i < count do
+        if sameStyle(src, srcKeys(i)) && sameStyle(dst, dstKeys(i)) then found = i
+        i += 1
+      found
+
+    private def store(src: Style, dst: Style, out: Style): Unit =
+      if srcKeys.length == 0 then
+        srcKeys = Array.fill(MemoizedStylePair.CacheSize)(Style.Default)
+        dstKeys = Array.fill(MemoizedStylePair.CacheSize)(Style.Default)
+        values = Array.fill(MemoizedStylePair.CacheSize)(Style.Default)
+        srcKeys(0) = lastSrc
+        dstKeys(0) = lastDst
+        values(0) = lastOut
+        srcKeys(1) = src
+        dstKeys(1) = dst
+        values(1) = out
+        count = 2
+        nextSlot = 2
+      else
+        srcKeys(nextSlot) = src
+        dstKeys(nextSlot) = dst
+        values(nextSlot) = out
+        if count < MemoizedStylePair.CacheSize then count += 1
+        nextSlot = (nextSlot + 1) & MemoizedStylePair.CacheMask
+
+  private object MemoizedStylePair:
+    private val CacheSize: Int            = 8
+    private val CacheMask: Int            = CacheSize - 1
+    private val EmptyStyles: Array[Style] = Array.empty[Style]
 
   /** A fresh buffer covering `area` with every cell already set to `cell` — the starting point for a layer that is
     * opaque rather than transparent. The plain constructor `Buffer(area)` still starts out as [[Cell.Empty]]
