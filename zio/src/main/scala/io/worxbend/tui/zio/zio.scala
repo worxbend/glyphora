@@ -1,6 +1,6 @@
 package io.worxbend.tui.zio
 
-// Public surface for `import io.worxbend.tui.zio.*`: re-exports signal/stream adapters, hooks, and `Loadable`.
+// Public surface for `import io.worxbend.tui.zio.*`: re-exports signal/stream adapters, hooks, process spawn, and `Loadable`.
 export ZioSignals.{
   getZio,
   pipeStreamDebounced,
@@ -12,4 +12,5 @@ export ZioSignals.{
   updateZio,
 }
 export ZioHooks.{useZStream, useZStreamSampled, useZStreamStatus, useZioEffect, useZioTask}
+export ZioProcess.spawn
 export io.worxbend.tui.dsl.Loadable

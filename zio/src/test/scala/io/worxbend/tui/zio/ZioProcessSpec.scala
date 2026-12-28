@@ -1,0 +1,406 @@
+package io.worxbend.tui.zio
+
+import io.worxbend.tui.dsl.*
+import io.worxbend.tui.testsupport.Pilot
+import org.scalatest.funsuite.AnyFunSuite
+import zio.{Runtime, Scope, Unsafe, ZIO, durationInt}
+
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import scala.jdk.OptionConverters.*
+
+final class ZioProcessSpec extends AnyFunSuite:
+
+  private def runZio[E, A](effect: ZIO[Any, E, A]): A =
+    Unsafe.unsafe { implicit unsafe =>
+      Runtime.default.unsafe.run(effect).getOrThrowFiberFailure()
+    }
+
+  private def waitUntil(condition: => Boolean, timeoutMs: Long = 5000L, stepMs: Long = 10L): Unit =
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while !condition && System.currentTimeMillis() < deadline do Thread.sleep(stepMs)
+    assert(condition, s"condition was not met within ${timeoutMs}ms")
+
+  private def withBridge[A](body: ZioBridge[Any] => RenderThread.RenderLoop => A): A =
+    val scope  = runZio(Scope.make)
+    val loop   = RenderThread.register(Thread.currentThread())
+    val bridge = new ZioBridge[Any](loop, Runtime.default, zio.ZEnvironment.empty, scope, _ => ())
+    try body(bridge)(loop)
+    finally
+      bridge.close()
+      RenderThread.unregister()
+
+  private def drainUntil(loop: RenderThread.RenderLoop, timeoutMs: Long)(condition: => Boolean): Unit =
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while !condition && System.currentTimeMillis() < deadline do
+      RenderThread.drainPending(loop)
+      if !condition then Thread.sleep(5L)
+    RenderThread.drainPending(loop)
+    assert(condition, s"condition was not met within ${timeoutMs}ms")
+
+  private def emulatorRow(emu: TerminalEmulator, row: Int): String =
+    (0 until emu.width).map(col => emu.cellAt(col, row).symbol).mkString.trim
+
+  private def runScopedAndDrain(
+      loop: RenderThread.RenderLoop,
+      effect: ZIO[Scope, Throwable, Unit],
+      timeoutMs: Long = 5000L,
+  ): Unit =
+    val fiber = runZio(ZIO.scoped(effect).forkDaemon)
+    drainUntil(loop, timeoutMs)(runZio(fiber.poll).isDefined)
+    runZio(fiber.join)
+
+  test("validates config boundaries before spawning any process"):
+    withBridge { bridge => _ =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 6)
+      val invalidConfigs   = Seq(
+        ZioProcessConfig(command = Seq.empty),
+        ZioProcessConfig(command = Seq("")),
+        ZioProcessConfig(command = Seq("echo", "bad\u0000arg")),
+        ZioProcessConfig(command = Seq("echo", "ok"), chunkSize = 0),
+        ZioProcessConfig(command = Seq("echo", "ok"), chunkSize = -16),
+        ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = 0.millis),
+        ZioProcessConfig(command = Seq("echo", "ok"), flushInterval = (-10).millis),
+        ZioProcessConfig(command = Seq("echo", "ok"), shutdownGrace = (-1).millis),
+        ZioProcessConfig(command = Seq("echo", "ok"), inputQueueCapacity = 0),
+      )
+      invalidConfigs.foreach { cfg =>
+        val exit = runZio(ZIO.scoped(spawn(cfg, emu)).exit)
+        assert(exit.isFailure, s"expected failure for $cfg")
+        val err  = exit.causeOption.flatMap(_.failureOption)
+        assert(
+          err.exists {
+            case _: IllegalArgumentException => true
+            case _                           => false
+          },
+          s"expected IllegalArgumentException for $cfg, got $exit",
+        )
+      }
+    }
+
+  test("passes explicit argv without shell interpolation"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(60, 4)
+      val literal          = "$(echo PWNED); touch /tmp/should-not-exist"
+      val config           = ZioProcessConfig(command = Seq("/usr/bin/env", "printf", "%s", literal))
+      val exitCode         = AtomicInteger(-1)
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, emu)
+          code <- proc.awaitExit
+          _    <- ZIO.succeed(exitCode.set(code))
+        yield (),
+      )
+
+      assert(exitCode.get() == 0)
+      assert(emulatorRow(emu, 0) == literal)
+    }
+
+  test("preserves ANSI SGR styling and decodes split multi-byte UTF-8 and malformed bytes cleanly"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 6)
+      // chunkSize = 1 forces every byte of 3-byte '€', 4-byte '😀', and invalid 0xFF through separate read calls.
+      val script           = """printf '\033[31;1mhi\033[0m \342\202\254 \360\237\230\200 \377!'"""
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", script),
+        chunkSize = 1,
+        flushInterval = 15.millis,
+      )
+      val statusSeen       = AtomicReference[ProcessStatus](ProcessStatus.Running)
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, emu)
+          code <- proc.awaitExit
+          st   <- proc.status
+          _    <- ZIO.succeed(statusSeen.set(st))
+          _    <- ZIO.succeed(assert(code == 0))
+        yield (),
+      )
+
+      assert(statusSeen.get() == ProcessStatus.Exited(0))
+      val cellH = emu.cellAt(0, 0)
+      assert(cellH.symbol == "h")
+      assert(cellH.style.fg.contains(Color.Red))
+      assert(cellH.style.modifiers.hasAny(Modifiers.Bold))
+      val line  = emulatorRow(emu, 0)
+      // '😀' occupies 2 terminal columns, so its trailing continuation cell renders as a space in emulatorRow.
+      assert(line == "hi € 😀  \uFFFD!", s"unexpected decoded line: $line")
+    }
+
+  test("supports interactive stdin round-trip via bounded send and sendInput"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 6)
+      val config           = ZioProcessConfig(
+        command =
+          Seq("/bin/sh", "-c", "IFS= read -r a; printf 'A:%s\\n' \"$a\"; IFS= read -r b; printf 'B:%s\\n' \"$b\""),
+        flushInterval = 10.millis,
+      )
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc  <- ZioProcess.spawn(config, emu)
+          sent1 <- proc.send("hello €\n")
+          _     <- ZIO.succeed(assert(sent1))
+          sent2 <- proc.sendInput("raw-bytes\n".getBytes(StandardCharsets.UTF_8))
+          _     <- ZIO.succeed(assert(sent2))
+          code  <- proc.awaitExit
+          _     <- ZIO.succeed(assert(code == 0))
+        yield (),
+      )
+
+      assert(emulatorRow(emu, 0) == "A:hello €")
+      assert(emulatorRow(emu, 1) == "B:raw-bytes")
+    }
+
+  test("drains large stderr output without deadlock when redirectErrorStream is false"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(100, 10, maxScrollback = 5000)
+      // Emit >128KB to stderr (larger than the default 64KB Linux pipe buffer) plus a stdout marker.
+      val script           =
+        """i=0; while [ "$i" -lt 2000 ]; do printf 'err-line-%04d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n' "$i" >&2; i=$((i+1)); done; printf 'STDOUT_OK\n'"""
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", script),
+        redirectErrorStream = false,
+        chunkSize = 1024,
+        flushInterval = 15.millis,
+      )
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, emu)
+          code <- proc.awaitExit
+          _    <- ZIO.succeed(assert(code == 0))
+        yield (),
+        timeoutMs = 10000L,
+      )
+
+      val area    = Rect(0, 0, emu.width, emu.height)
+      val buf     = Buffer(area)
+      val offsets = (0 to emu.scrollbackSize by emu.height).toSeq :+ emu.scrollbackSize
+      val fullLog = offsets
+        .map { off =>
+          buf.reset()
+          emu.renderTo(area, buf, scrollOffset = off, showCursor = false)
+          (0 until emu.height).map(r => (0 until emu.width).map(c => buf.get(c, r).symbol).mkString.trim).mkString("\n")
+        }
+        .mkString("\n")
+      assert(fullLog.contains("STDOUT_OK"), "expected STDOUT_OK in drained output")
+      assert(fullLog.contains("err-line-0000"), "expected start of stderr stream in drained output")
+      assert(fullLog.contains("err-line-1999"), "expected end of stderr stream in drained output")
+    }
+
+  test("coalesces burst output by flushInterval and performs final flush before awaitExit completes"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val feedCount        = AtomicInteger(0)
+      val emu              = TerminalEmulator(80, 4)
+      val state            = TerminalViewState(emu)
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", "i=0; while [ \"$i\" -lt 200 ]; do printf 'X'; i=$((i+1)); done; printf 'END'"),
+        chunkSize = 4,
+        flushInterval = 250.millis,
+      )
+      val seenOnExit       = AtomicReference("")
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, state)
+          _    <- proc.awaitExit
+          _    <- ZIO.succeed {
+            val text = (0 until emu.height).map(row => emulatorRow(emu, row)).mkString
+            seenOnExit.set(text)
+          }
+        yield (),
+      )
+
+      assert(seenOnExit.get().contains("X" * 80))
+      assert(seenOnExit.get().contains("END"))
+      // Also verify coalescing directly against feed count on a burst with a long flush interval.
+      val burstEmu       = TerminalEmulator(120, 4)
+      val burstConfig    = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", "i=0; while [ \"$i\" -lt 100 ]; do printf 'Z'; i=$((i+1)); done"),
+        chunkSize = 2,
+        flushInterval = 500.millis,
+      )
+      val versionsBefore = burstEmu.version
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(burstConfig, burstEmu)
+          _    <- proc.awaitExit
+        yield (),
+      )
+      val feedCalls      = burstEmu.version - versionsBefore
+      feedCount.set(feedCalls.toInt)
+      assert(feedCount.get() <= 5, s"expected heavy coalescing for 50+ chunks, got ${feedCount.get()} feeds")
+      assert(emulatorRow(burstEmu, 0) == "Z" * 100)
+    }
+
+  test("Scope teardown kills sleeping child process with no leak and terminate is idempotent"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val capturedPid      = AtomicInteger(-1)
+      val statusAfter      = AtomicReference[ProcessStatus](ProcessStatus.Running)
+      val exitCodes        = AtomicReference((0, 0))
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sleep", "60"),
+        shutdownGrace = 200.millis,
+      )
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc  <- ZioProcess.spawn(config, emu)
+          _     <- ZIO.succeed(capturedPid.set(proc.pid.toInt))
+          st0   <- proc.status
+          _     <- ZIO.succeed(assert(st0 == ProcessStatus.Running))
+          code1 <- proc.terminate
+          code2 <- proc.terminate
+          st1   <- proc.status
+          _     <- ZIO.succeed {
+            exitCodes.set((code1, code2))
+            statusAfter.set(st1)
+          }
+        yield (),
+      )
+
+      assert(exitCodes.get()._1 == exitCodes.get()._2)
+      statusAfter.get() match
+        case ProcessStatus.Terminated(_) => ()
+        case other                       => fail(s"expected Terminated status, got $other")
+      val alive = ProcessHandle.of(capturedPid.get().toLong).toScala.exists(_.isAlive)
+      assert(!alive, s"process ${capturedPid.get()} is still alive after Scope exit")
+    }
+
+  test("Scope teardown kills child even when exiting scope without calling terminate"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val pidRef           = AtomicReference(0L)
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sh", "-c", "trap '' TERM; sleep 60"),
+        shutdownGrace = 100.millis,
+      )
+
+      runScopedAndDrain(
+        loop,
+        ZioProcess.spawn(config, emu).flatMap { proc =>
+          ZIO.succeed(pidRef.set(proc.pid)) *> ZIO.sleep(30.millis)
+        },
+        timeoutMs = 5000L,
+      )
+
+      val alive = ProcessHandle.of(pidRef.get()).toScala.exists(_.isAlive)
+      assert(!alive, s"SIGTERM-trapping process ${pidRef.get()} survived Scope teardown")
+    }
+
+  test("send and sendInput are bounded and non-blocking when queue fills or stdin closes"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val config           = ZioProcessConfig(
+        command = Seq("/bin/sleep", "60"),
+        inputQueueCapacity = 2,
+        shutdownGrace = 100.millis,
+      )
+      val payload          = Array.fill[Byte](64 * 1024)('a'.toByte)
+      val rejectedWhenFull = AtomicReference(false)
+      val rejectedClosed   = AtomicReference(false)
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, emu)
+          // Fill OS pipe buffer + bounded queue without ever blocking the caller fiber.
+          _    <- ZIO.iterate(0)(_ < 64) { i =>
+            proc.sendInput(payload).map { accepted =>
+              if !accepted then rejectedWhenFull.set(true)
+              if !accepted then 64 else i + 1
+            }
+          }
+          _    <- proc.terminate
+          sent <- proc.send("after-terminate")
+          _    <- ZIO.succeed(rejectedClosed.set(!sent))
+        yield (),
+      )
+
+      assert(rejectedWhenFull.get(), "expected bounded sendInput to return false when queue saturated")
+      assert(rejectedClosed.get(), "expected send to return false after terminate closed stdin")
+    }
+
+  test("terminate on an already exited process preserves Exited status"):
+    withBridge { bridge => loop =>
+      given ZioBridge[Any] = bridge
+      val emu              = TerminalEmulator(40, 4)
+      val config           = ZioProcessConfig(command = Seq("/usr/bin/env", "true"))
+      val statusRef        = AtomicReference[ProcessStatus](ProcessStatus.Running)
+
+      runScopedAndDrain(
+        loop,
+        for
+          proc <- ZioProcess.spawn(config, emu)
+          code <- proc.awaitExit
+          t    <- proc.terminate
+          st   <- proc.status
+          _    <- ZIO.succeed {
+            assert(code == 0 && t == 0)
+            statusRef.set(st)
+          }
+        yield (),
+      )
+
+      assert(statusRef.get() == ProcessStatus.Exited(0))
+    }
+
+  test("integrates with Pilot, SimpleZioTuiApp, and terminalView end to end"):
+    val emu        = TerminalEmulator(40, 6)
+    val viewSt     = TerminalViewState(emu)
+    val procRef    = AtomicReference(Option.empty[ZioProcess])
+    val pidRef     = AtomicReference(0L)
+    val procConfig = ZioProcessConfig(
+      command =
+        Seq("/bin/sh", "-c", "printf 'READY\\n'; while IFS= read -r line; do printf 'ECHO:%s\\n' \"$line\"; done"),
+      flushInterval = 15.millis,
+    )
+
+    val app = new SimpleZioTuiApp:
+      override def onStartZio: ZIO[Scope, Throwable, Unit] =
+        ZioProcess
+          .spawn(procConfig, viewSt)
+          .tap { proc =>
+            ZIO.succeed {
+              pidRef.set(proc.pid)
+              procRef.set(Some(proc))
+            }
+          }
+          .unit
+
+      def view(using ReactiveScope, Theme): Element =
+        terminalView(
+          viewSt,
+          onInput = text =>
+            procRef.get().foreach { proc =>
+              val _ = forkZio(proc.send(text.replace('\r', '\n')))
+            },
+        )
+
+    Pilot.using(Size(40, 6))(backend => app.runWith(backend)) { pilot =>
+      waitUntil(pilot.screenText.contains("READY"))
+      pilot.press("h").press("i").pressKey(KeyCode.Enter)
+      waitUntil(pilot.screenText.contains("ECHO:hi"))
+    }
+
+    waitUntil(!ProcessHandle.of(pidRef.get()).toScala.exists(_.isAlive))
