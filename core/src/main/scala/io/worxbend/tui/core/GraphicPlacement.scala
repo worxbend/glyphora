@@ -116,8 +116,19 @@ object GraphicPayload:
   /** Maximum number of 6-row Sixel bands matching [[MaxSixelDimension]]. */
   private[tui] val MaxSixelBands: Int = (MaxSixelDimension + 5) / 6
 
+  /** Maximum carriage-return (`$`) passes per 6-row Sixel band (`0..255` palette registers = 256 passes). */
+  private[tui] val MaxPassesPerBand: Int = MaxSixelPaletteIndex + 1
+
+  /** Maximum total expanded column writes across an entire Sixel body, derived from [[MaxSixelPixels]],
+    * [[MaxSixelDimension]], and [[MaxPassesPerBand]] so every valid bounded encoding fits while `!4096~$` floods fail
+    * fast.
+    */
+  private[tui] val MaxSixelExpandedColumns: Long =
+    ((MaxSixelPixels + 5L * MaxSixelDimension.toLong) / 6L) * MaxPassesPerBand.toLong
+
   private val MaxRasterAspectParam: Int = 1000
-  private val MaxColorParam: Int        = 360
+  private val MaxRgbParam: Int          = 100
+  private val MaxHlsHueParam: Int       = 360
 
   /** Whether `text` consists strictly of ASCII base64 alphabet characters (`A-Z`, `a-z`, `0-9`, `+`, `/`, `=`).
     * Rejecting control characters, whitespace, and escape terminators (`BEL`, `ESC`, `ST`) stops a pre-encoded graphic
@@ -147,56 +158,78 @@ object GraphicPayload:
       index += 1
     valid
 
-  /** Validates a Sixel body against the safe character alphabet as well as bounded length, raster dimensions
-    * (`1..MaxSixelDimension`, total pixels `<= MaxSixelPixels`), palette register indices (`0..255`), RLE repeat counts
-    * (`1..MaxSixelDimension`), band width (`<= MaxSixelDimension`), and band count (`<= MaxSixelBands`).
+  /** Validates a Sixel body against the safe character alphabet as well as bounded length, at most one raster directive
+    * with well-formed dimensions (`1..MaxSixelDimension`, total pixels `<= MaxSixelPixels`), well-formed palette
+    * definitions (`0..255`), RLE repeat counts (`1..maxWidth`), per-band `$` passes (`<= MaxPassesPerBand`), total
+    * expanded column writes (`<= MaxSixelExpandedColumns`), band width (`<= declaredWidth` or `MaxSixelDimension`), and
+    * band count (`<= (declaredHeight + 5) / 6` or `MaxSixelBands`).
     */
   private[tui] def validateSixelBody(text: String): Either[String, Unit] =
     val len = text.length
     if len > MaxSixelBytes then Left(s"Sixel payload length $len exceeds maximum $MaxSixelBytes bytes")
     else
-      var i     = 0
-      var col   = 0
-      var bands = 1
-      var err   = Option.empty[String]
+      var i            = 0
+      var col          = 0
+      var maxColSeen   = 0
+      var bands        = 1
+      var passesInBand = 1
+      var expandedCols = 0L
+      var seenRaster   = false
+      var maxWidth     = MaxSixelDimension
+      var maxBands     = MaxSixelBands
+      var err          = Option.empty[String]
 
       while i < len && err.isEmpty do
         val c = text.charAt(i)
         if c == '"' then
-          i += 1
-          var paramIdx = 0
-          var width    = 0
-          var height   = 0
-          var more     = true
-          while more && err.isEmpty do
-            val start     = i
-            var acc       = 0L
-            var over      = false
-            while i < len && text.charAt(i) >= '0' && text.charAt(i) <= '9' do
-              if !over then
-                acc = acc * 10L + (text.charAt(i) - '0')
-                if acc > MaxSixelDimension.toLong then over = true
-              i += 1
-            val hasDigits = i > start
-            if paramIdx == 0 && hasDigits && (over || acc > MaxRasterAspectParam.toLong) then
-              err = Some("Sixel raster aspect parameter out of range")
-            else if paramIdx == 1 && hasDigits && (over || acc > MaxRasterAspectParam.toLong) then
-              err = Some("Sixel raster background parameter out of range")
-            else if paramIdx == 2 && hasDigits then
-              if over || acc < 1L || acc > MaxSixelDimension.toLong then
-                err = Some(s"Sixel raster width out of range (must be 1..$MaxSixelDimension)")
-              else width = acc.toInt
-            else if paramIdx == 3 && hasDigits then
-              if over || acc < 1L || acc > MaxSixelDimension.toLong then
-                err = Some(s"Sixel raster height out of range (must be 1..$MaxSixelDimension)")
-              else height = acc.toInt
-            if err.isEmpty && width > 0 && height > 0 && width.toLong * height.toLong > MaxSixelPixels then
-              err = Some(s"Sixel raster area ${width}x$height exceeds maximum $MaxSixelPixels pixels")
-            if err.isEmpty && i < len && text.charAt(i) == ';' then
-              i += 1
-              paramIdx += 1
-              if paramIdx >= 4 then err = Some("Sixel raster directive has too many parameters")
-            else more = false
+          if seenRaster then err = Some("Sixel body must contain at most one raster directive")
+          else
+            seenRaster = true
+            i += 1
+            var paramIdx = 0
+            var width    = 0
+            var height   = 0
+            var more     = true
+            while more && err.isEmpty do
+              val start = i
+              var acc   = 0L
+              var over  = false
+              while i < len && text.charAt(i) >= '0' && text.charAt(i) <= '9' do
+                if !over then
+                  acc = acc * 10L + (text.charAt(i) - '0')
+                  if acc > MaxSixelDimension.toLong then over = true
+                i += 1
+              if i == start then err = Some("Sixel raster directive has empty or truncated parameter")
+              else if paramIdx == 0 && (over || acc > MaxRasterAspectParam.toLong) then
+                err = Some("Sixel raster aspect parameter out of range")
+              else if paramIdx == 1 && (over || acc > MaxRasterAspectParam.toLong) then
+                err = Some("Sixel raster background parameter out of range")
+              else if paramIdx == 2 then
+                if over || acc < 1L || acc > MaxSixelDimension.toLong then
+                  err = Some(s"Sixel raster width out of range (must be 1..$MaxSixelDimension)")
+                else width = acc.toInt
+              else if paramIdx == 3 then
+                if over || acc < 1L || acc > MaxSixelDimension.toLong then
+                  err = Some(s"Sixel raster height out of range (must be 1..$MaxSixelDimension)")
+                else height = acc.toInt
+              if err.isEmpty && width > 0 && height > 0 && width.toLong * height.toLong > MaxSixelPixels then
+                err = Some(s"Sixel raster area ${width}x$height exceeds maximum $MaxSixelPixels pixels")
+              if err.isEmpty && i < len && text.charAt(i) == ';' then
+                i += 1
+                paramIdx += 1
+                if paramIdx >= 4 then err = Some("Sixel raster directive has too many parameters")
+              else more = false
+            if err.isEmpty && paramIdx < 1 then
+              err = Some("Sixel raster directive must have at least 2 parameters (Pan;Pad)")
+            else if err.isEmpty then
+              if width > 0 then
+                maxWidth = width
+                if maxColSeen > maxWidth then
+                  err = Some(s"Sixel band width exceeds declared raster width $maxWidth columns")
+              if err.isEmpty && height > 0 then
+                maxBands = (height + 5) / 6
+                if bands > maxBands then
+                  err = Some(s"Sixel band count exceeds declared raster height limit of $maxBands bands")
         else if c == '#' then
           i += 1
           val start = i
@@ -211,6 +244,7 @@ object GraphicPayload:
             err = Some(s"Sixel palette register index out of range (must be 0..$MaxSixelPaletteIndex)")
           else
             var paramCount = 0
+            var colorSpace = 0
             while err.isEmpty && i < len && text.charAt(i) == ';' do
               i += 1
               paramCount += 1
@@ -222,10 +256,19 @@ object GraphicPayload:
                 while i < len && text.charAt(i) >= '0' && text.charAt(i) <= '9' do
                   if !pOver then
                     pAcc = pAcc * 10L + (text.charAt(i) - '0')
-                    if pAcc > MaxColorParam.toLong then pOver = true
+                    if pAcc > MaxHlsHueParam.toLong then pOver = true
                   i += 1
-                if i == pStart || pOver || pAcc > MaxColorParam.toLong then
-                  err = Some(s"Sixel palette definition parameter out of range (must be 0..$MaxColorParam)")
+                if i == pStart then err = Some("Sixel palette definition has empty or truncated parameter")
+                else if paramCount == 1 then
+                  if pOver || (pAcc != 1L && pAcc != 2L) then
+                    err = Some("Sixel palette color space must be 1 (HLS) or 2 (RGB)")
+                  else colorSpace = pAcc.toInt
+                else
+                  val maxChannel = if colorSpace == 1 && paramCount == 2 then MaxHlsHueParam else MaxRgbParam
+                  if pOver || pAcc > maxChannel.toLong then
+                    err = Some(s"Sixel palette definition parameter out of range (must be 0..$maxChannel)")
+            if err.isEmpty && paramCount != 0 && paramCount != 4 then
+              err = Some("Sixel palette definition must have 4 parameters (colorSpace;c1;c2;c3)")
         else if c == '!' then
           i += 1
           val start = i
@@ -234,28 +277,40 @@ object GraphicPayload:
           while i < len && text.charAt(i) >= '0' && text.charAt(i) <= '9' do
             if !over then
               acc = acc * 10L + (text.charAt(i) - '0')
-              if acc > MaxSixelDimension.toLong then over = true
+              if acc > maxWidth.toLong then over = true
             i += 1
-          if i == start || over || acc < 1L || acc > MaxSixelDimension.toLong then
-            err = Some(s"Sixel RLE repeat count out of range (must be 1..$MaxSixelDimension)")
+          if i == start || over || acc < 1L || acc > maxWidth.toLong then
+            err = Some(s"Sixel RLE repeat count out of range (must be 1..$maxWidth)")
           else if i >= len || text.charAt(i) < '?' || text.charAt(i) > '~' then
             err = Some("Sixel RLE repeat count must be followed by a sixel data character (?..~)")
           else
             col += acc.toInt
+            if col > maxColSeen then maxColSeen = col
+            expandedCols += acc
             i += 1
-            if col > MaxSixelDimension then err = Some(s"Sixel band width exceeds maximum $MaxSixelDimension columns")
+            if col > maxWidth then err = Some(s"Sixel band width exceeds maximum $maxWidth columns")
+            else if expandedCols > MaxSixelExpandedColumns then
+              err = Some(s"Sixel expanded column count exceeds maximum $MaxSixelExpandedColumns")
         else if c == '$' then
           col = 0
+          passesInBand += 1
           i += 1
+          if passesInBand > MaxPassesPerBand then
+            err = Some(s"Sixel band carriage-return passes exceed maximum $MaxPassesPerBand")
         else if c == '-' then
           col = 0
+          passesInBand = 1
           bands += 1
           i += 1
-          if bands > MaxSixelBands then err = Some(s"Sixel band count exceeds maximum $MaxSixelBands bands")
+          if bands > maxBands then err = Some(s"Sixel band count exceeds maximum $maxBands bands")
         else if c >= '?' && c <= '~' then
           col += 1
+          if col > maxColSeen then maxColSeen = col
+          expandedCols += 1L
           i += 1
-          if col > MaxSixelDimension then err = Some(s"Sixel band width exceeds maximum $MaxSixelDimension columns")
+          if col > maxWidth then err = Some(s"Sixel band width exceeds maximum $maxWidth columns")
+          else if expandedCols > MaxSixelExpandedColumns then
+            err = Some(s"Sixel expanded column count exceeds maximum $MaxSixelExpandedColumns")
         else err = Some("GraphicPayload.data for sixel must contain only valid Sixel protocol tokens (no controls)")
 
       err.toLeft(())

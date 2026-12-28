@@ -151,3 +151,66 @@ final class GraphicPlacementSpec extends AnyFunSuite:
     val first  = frame(_.placeGraphic(Rect(0, 0, 2, 1), image)).graphics.head
     val second = frame(_.placeGraphic(Rect(0, 0, 2, 1), other)).graphics.head
     assert(first != second)
+
+  test("validateSixelBody bounds carriage-return passes per band and resets across '-'"):
+    val maxCr   = GraphicPayload.MaxPassesPerBand - 1
+    val atLimit = s"\"1;1;4;12#0;2;100;0;0${"~$" * maxCr}~-${"~$" * maxCr}~"
+    assert(GraphicPayload.validateSixelBody(atLimit).isRight)
+    assert(GraphicPayload("sixel", atLimit).protocol == "sixel")
+
+    val overLimit = s"\"1;1;4;6#0;2;100;0;0${"~$" * GraphicPayload.MaxPassesPerBand}~"
+    assert(GraphicPayload.validateSixelBody(overLimit).isLeft)
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", overLimit))
+
+    val bareCrFlood = "$" * GraphicPayload.MaxPassesPerBand
+    assert(GraphicPayload.validateSixelBody(bareCrFlood).isLeft)
+
+  test("validateSixelBody rejects crafted !4096~$ decompression bombs within MaxSixelBytes"):
+    val oneBandCrFlood = "!4096~$" * GraphicPayload.MaxPassesPerBand
+    assert(oneBandCrFlood.length < GraphicPayload.MaxSixelBytes)
+    assert(GraphicPayload.validateSixelBody(oneBandCrFlood).isLeft)
+
+    val band          = ("!4096~$" * (GraphicPayload.MaxPassesPerBand - 1)) + "!4096~-"
+    val multiBandBomb = band * 200
+    assert(multiBandBomb.length < GraphicPayload.MaxSixelBytes)
+    assert(GraphicPayload.validateSixelBody(multiBandBomb).isLeft)
+
+  test("validateSixelBody allows at most one raster directive and cross-checks declared bounds"):
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;2\"1;1;2;2#0;2;100;0;0#0~~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;6#0;2;100;0;0#0~~").isRight)
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;6#0;2;100;0;0#0~~~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;6#0;2;100;0;0#0~-~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;7#0;2;100;0;0#0~-~").isRight)
+    assert(GraphicPayload.validateSixelBody("\"1;1;2;7#0;2;100;0;0#0~-~-~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1;4#0;2;100;0;0#0!4~").isRight)
+    assert(GraphicPayload.validateSixelBody("\"1;1;4#0;2;100;0;0#0!5~").isLeft)
+    assert(GraphicPayload.validateSixelBody("\"1;1#0;2;100;0;0#0~~~~").isRight)
+    // Late raster directive must still reject previously drawn columns/bands exceeding declared bounds.
+    assert(GraphicPayload.validateSixelBody("#0~~~\"1;1;2;6").isLeft)
+    assert(GraphicPayload.validateSixelBody("#0~-~\"1;1;2;6").isLeft)
+
+  test("validateSixelBody rejects truncated raster directives and invalid palette definitions"):
+    val badRasters = Seq("\"", "\"1", "\"1;", "\"1;1;", "\"1;1;4096;", "\"1;1;4096;#0~", "\"1;;2;2", "\";1;2;2")
+    badRasters.foreach { body =>
+      assert(GraphicPayload.validateSixelBody(body).isLeft, s"expected rejection for raster: $body")
+    }
+
+    val badPalettes = Seq(
+      "#0;",
+      "#0;2",
+      "#0;2;100",
+      "#0;2;100;0",
+      "#0;2;100;0;0;",
+      "#0;3;100;0;0",
+      "#0;2;101;0;0",
+      "#0;1;361;50;50",
+      "#0;1;180;101;50",
+      "#0;1;180;50;101",
+    )
+    badPalettes.foreach { body =>
+      assert(GraphicPayload.validateSixelBody(body).isLeft, s"expected rejection for palette: $body")
+    }
+
+    assert(GraphicPayload.validateSixelBody("#0~").isRight)
+    assert(GraphicPayload.validateSixelBody("#0;2;100;0;0~").isRight)
+    assert(GraphicPayload.validateSixelBody("#0;1;360;100;100~").isRight)

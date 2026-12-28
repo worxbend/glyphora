@@ -42,7 +42,32 @@ final class TerminalFuzzSpec extends AnyFunSuite:
     FuzzHarness.check("SixelEncoder", iterations = 200) { gen =>
       val img = gen.nextRgbaImage(maxDim = 18)
       SixelEncoder.encodeBody(img) match
-        case Right(body) => assert(SixelEncoder.validateBody(body).isRight)
+        case Right(body) =>
+          assert(SixelEncoder.validateBody(body).isRight)
+          assert(SixelEncoder.wrap(body) == SixelEncoder.Introducer + body + SixelEncoder.Terminator)
+        case Left(_)     => ()
+    }
+
+  test("fuzz SixelEncoder round-trip with 252-color worst-case bands"):
+    val palette = Array.tabulate(252) { i =>
+      val r = (i / 42) * 51
+      val g = ((i / 6) % 7) * 42
+      val b = (i       % 6) * 51
+      0xff000000 | (r << 16) | (g << 8) | b
+    }
+    FuzzHarness.check("SixelEncoder-252color", iterations = 50) { gen =>
+      val w   = gen.nextIntBetween(42, 320)
+      val h   = gen.nextIntBetween(6, 24)
+      val off = gen.nextInt(palette.length)
+      val img = io.worxbend.tui.core.RgbaImage.tabulate(w, h) { (x, y) =>
+        if gen.nextInt(3) == 0 then 0x00000000
+        else if x >= w - 42 then palette(((x - (w - 42)) * 6 + (y % 6) + off) % palette.length)
+        else palette((x + y * 7 + off)                                        % palette.length)
+      }
+      SixelEncoder.encodeBody(img) match
+        case Right(body) =>
+          assert(SixelEncoder.validateBody(body).isRight)
+          assert(SixelEncoder.wrap(body) == SixelEncoder.Introducer + body + SixelEncoder.Terminator)
         case Left(_)     => ()
     }
 

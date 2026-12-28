@@ -60,6 +60,10 @@ note in [Versioning & releases](website/docs/versioning.md).
   - `runtime`: added `DevToolsSink` publishing bounded NDJSON telemetry over JDK 25 `UnixDomainSocketAddress` with symlink refusal, `0700`/`0600` private permissions, and a drop-oldest ring buffer (`MaxPending = 1024`, `MaxMessageBytes = 16_384`) drained non-blockingly on a daemon writer thread. Wired via `RunnerConfig.devToolsSocket` / `.withDevToolsSocket(path)` (preserving the default-free 10-field `MouseCaptureMode` `apply` overload) and optional `GLYPHORA_DEVTOOLS_SOCKET`; the runner automatically emits `frame_timing` and `event` (with `KeyCode.Char` payloads redacted), while `focus` and `log` require explicit calls to `DevToolsSink.emitFocus` / `emitLog`.
   - `test-support`: added deterministic SplitMix64 `FuzzGen` and `FuzzHarness` (`check`/`checkAt`) with exact seed/iteration failure replay, plus fuzz/property suites covering `AnsiParser`, `TerminalEmulator`, `LayoutSolver`, `GridLayout`, `Buffer.blitComposite`, `CharWidth`, `InputDecoder`, `MouseReports`, `SixelEncoder`, `AnsiSequences.tmuxPassthrough`, `MarkdownParser`, `Histogram.fromValues`, `SubCellBlitter`, and `Stylesheet.parse`.
 
+### Security
+
+- `core`, `terminal`: hardened `GraphicPayload.validateSixelBody` (shared with `SixelEncoder.validateBody`/`wrap`) to bound per-band `$` carriage-return passes (`MaxPassesPerBand = 256`), cap total expanded column writes (`MaxSixelExpandedColumns`) against `!4096~$` decompression-bomb floods, permit at most one `"` raster directive per body with declared width/height cross-checks (`col <= declaredWidth`, `bands <= (declaredHeight + 5) / 6`), and reject truncated or out-of-range raster and palette parameter sequences.
+
 ### Breaking
 
 - `TerminalCapabilities` grew from 15 to 16 fields (appended trailing defaulted `sixelGraphics: Support = Support.Unknown`), and `ImageProtocol` gained `ImageProtocol.Sixel`.

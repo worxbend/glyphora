@@ -115,8 +115,33 @@ final class SixelEncoderSpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;999999;999999#0;2;100;0;0!999999~"))
     assertThrows[IllegalArgumentException](SixelEncoder.wrap("#256;2;100;0;0~"))
     assertThrows[IllegalArgumentException](SixelEncoder.wrap("#0;2;100;0;0!5000~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("!4096~$" * GraphicPayload.MaxPassesPerBand))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;2;2\"1;1;2;2#0;2;100;0;0#0~~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;2;6#0;2;100;0;0#0~~~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;2;6#0;2;100;0;0#0~-~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;4096;"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("#0;2"))
     assertThrows[IllegalArgumentException](GraphicPayload(ImageProtocol.Sixel.tag, s"$body$Esc\\evil"))
     assertThrows[IllegalArgumentException](GraphicPayload(ImageProtocol.Sixel.tag, s"${body}\u0000"))
+
+  test("252-color worst-case band passes SixelEncoder.validateBody, wrap, and GraphicPayload"):
+    val palette     = Array.tabulate(252) { i =>
+      val r = (i / 42) * 51
+      val g = ((i / 6) % 7) * 42
+      val b = (i       % 6) * 51
+      0xff000000 | (r << 16) | (g << 8) | b
+    }
+    // Place all 252 distinct colors in the rightmost 42 columns of a MaxDimension-wide 6-row band
+    // to force the maximum number of carriage-return passes and gap RLE expansion per band.
+    val width       = SixelEncoder.MaxDimension
+    val image       = RgbaImage.tabulate(width, 6) { (x, y) =>
+      if x >= width - 42 then palette((x - (width - 42)) * 6 + y)
+      else 0x00000000
+    }
+    val Right(body) = SixelEncoder.encodeBody(image): @unchecked
+    assert(SixelEncoder.validateBody(body).isRight)
+    assert(SixelEncoder.wrap(body) == SixelEncoder.Introducer + body + SixelEncoder.Terminator)
+    assert(GraphicPayload(ImageProtocol.Sixel.tag, body).data == body)
 
   test("DA1 attribute 4 detects Sixel without false positives"):
     assert(CapabilityReplies.da1ReportsSixel("?62;1;4"))
