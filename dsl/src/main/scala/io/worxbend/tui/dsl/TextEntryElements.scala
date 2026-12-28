@@ -236,8 +236,15 @@ final case class SearchBarElement(
         true
       case _ => editingChords(state.input, pasteSingleLine(state.input))(event) || cursorKeys(state.input)(event)
 
-/** A text input with a live suggestion dropdown: typing filters `suggestions` (subsequence match), Up/Down move the
-  * highlight, Enter accepts it into the input and fires `onAccept`.
+/** Configuration for debounced latest-wins background autocomplete lookups. */
+private[dsl] final case class AsyncSuggestionsConfig(
+    provider: String => Seq[String],
+    debounce: scala.concurrent.duration.FiniteDuration,
+)
+
+/** A text input with a live suggestion dropdown: typing filters `suggestions` (subsequence match) or triggers a
+  * debounced latest-wins background lookup via [[asyncSuggestions]]. Up/Down move the highlight, Enter accepts it into
+  * the input and fires `onAccept`.
   */
 final case class AutocompleteElement(
     state: AutocompleteState,
@@ -245,6 +252,7 @@ final case class AutocompleteElement(
     onAccept: String => Unit = _ => (),
     maxSuggestions: Int = 5,
     props: ElementProps = ElementProps(focusable = true),
+    asyncConfig: Option[AsyncSuggestionsConfig] = None,
 ) extends Element:
   type Self = AutocompleteElement
 
@@ -258,12 +266,38 @@ final case class AutocompleteElement(
   /** Caps how many matches the dropdown shows at once. */
   def maxSuggestions(count: Int): AutocompleteElement = copy(maxSuggestions = count)
 
+  /** Switches this autocomplete to a debounced, latest-wins background suggestion provider backed by
+    * `TaskScope.latest`.
+    *
+    * Stale lookups are cancelled and discarded whenever the query changes or the element leaves the view tree. The
+    * synchronous `autocomplete(suggestions, state, onAccept)` API remains unchanged.
+    */
+  def asyncSuggestions(
+      provider: String => Seq[String],
+      debounce: scala.concurrent.duration.FiniteDuration = scala.concurrent.duration.DurationInt(150).millis,
+  ): AutocompleteElement =
+    val config = AsyncSuggestionsConfig(provider, debounce)
+    ViewState.maybeCurrent.foreach { store =>
+      if store.startResources then
+        store.trackResource(
+          state,
+          new ViewState.HookResource:
+            def dispose(): Unit = state.cancelAsync(),
+        )
+        state.setAsyncRequestFrame(store.requestFrame)
+        state.syncAsyncQuery(state.input.value, config.provider, config.debounce)
+    }
+    copy(asyncConfig = Some(config))
+
   private def matches: Seq[String] =
     if maxSuggestions <= 0 then Seq.empty
     else
       val query = state.input.value
       if query.isEmpty then Seq.empty
-      else suggestions.iterator.filter(Fuzzy.matcher(query)).take(maxSuggestions).toVector
+      else
+        asyncConfig match
+          case Some(_) => state.currentAsyncSuggestions.iterator.take(maxSuggestions).toVector
+          case None    => suggestions.iterator.filter(Fuzzy.matcher(query)).take(maxSuggestions).toVector
 
   /** The row the highlight actually lands on: `state.highlighted` survives edits that shorten the match list, so it is
     * clamped here rather than at every place that writes it. Both the rendered highlight and the row Enter accepts go
@@ -273,15 +307,15 @@ final case class AutocompleteElement(
     math.max(0, math.min(state.highlighted, math.max(0, visible.size - 1)))
 
   def widget: Widget                                                         =
-    val visible   = matches
-    val highlight = highlightedIndex(visible)
-    val input     = focusedInput(props)
+    val input = focusedInput(props)
     (area, buffer) =>
       if !area.isEmpty then
-        val row  = Rect(area.x, area.y, area.width, 1)
+        val visible   = matches
+        val highlight = highlightedIndex(visible)
+        val row       = Rect(area.x, area.y, area.width, 1)
         input.render(row, buffer, state.input)
         reportCaret(props, input.caretAt(row, state.input))
-        val left = area.x + 2
+        val left      = area.x + 2
         visible.take(area.height - 1).zipWithIndex.foreach { (candidate, index) =>
           val rowStyle = if index == highlight && props.focused then focusStyled(props) else props.style.dim
           val _        = buffer.setString(left, area.y + 1 + index, candidate, rowStyle, area.right - left)
@@ -299,12 +333,18 @@ final case class AutocompleteElement(
   private def insertText(text: String): Unit =
     state.input.insert(text)
     state.highlighted = 0
+    syncAsyncIfConfigured()
+
+  private def syncAsyncIfConfigured(): Unit =
+    asyncConfig.foreach(config => state.syncAsyncQuery(state.input.value, config.provider, config.debounce))
 
   private def handleKey(event: KeyEvent): Boolean =
+    val before = state.input.value
     val edited =
       editingChords(state.input, text => insertText(singleLineText(text)))(event) || cursorKeys(state.input)(event)
     if edited then
       state.highlighted = 0
+      if state.input.value != before then syncAsyncIfConfigured()
       true
     else
       event.code match

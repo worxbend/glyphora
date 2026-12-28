@@ -1,6 +1,6 @@
 package io.worxbend.tui.widgets
 
-import io.worxbend.tui.core.{Buffer, Rect}
+import io.worxbend.tui.core.{Buffer, Rect, Symbols}
 import io.worxbend.tui.testsupport.BufferAssertions.{rendered, trimmedLines}
 
 import org.scalatest.funsuite.AnyFunSuite
@@ -27,3 +27,32 @@ final class HeatmapSpec extends AnyFunSuite:
     val buffer = rendered(Heatmap(Seq(Seq(Double.NaN, 1.0))), 2, 1)
     assert(buffer.get(0, 0).symbol == " ")
     assert(buffer.get(1, 0).symbol == "█")
+
+  test("colorRamp renders solid blocks colored by normalized ramp value"):
+    val ramp   = ColorRamp.Heat
+    val buffer = rendered(Heatmap(Seq(Seq(0.0, 0.5, 1.0)), HeatmapOptions(colorRamp = Some(ramp))), 3, 1)
+    assert(buffer.get(0, 0).symbol == Symbols.Block.Full)
+    assert(buffer.get(1, 0).symbol == Symbols.Block.Full)
+    assert(buffer.get(2, 0).symbol == Symbols.Block.Full)
+    assert(buffer.get(0, 0).style.fg == Some(ramp.at(0.0)))
+    assert(buffer.get(1, 0).style.fg == Some(ramp.at(0.5)))
+    assert(buffer.get(2, 0).style.fg == Some(ramp.at(1.0)))
+
+  test("rowLabels, columnLabels, and showLegend render around the grid"):
+    val heatmap = Heatmap(
+      values = Seq(Seq(0.0, 5.0, 10.0), Seq(10.0, 5.0, 0.0)),
+      options = HeatmapOptions(
+        colorRamp = Some(ColorRamp.Traffic),
+        rowLabels = Seq("r1", "r2"),
+        columnLabels = Seq("A", "B", "C"),
+        showLegend = true,
+      ),
+    )
+    val buffer  = rendered(heatmap, width = 20, height = 4)
+    val lines   = trimmedLines(buffer)
+    assert(lines.size == 4)
+    assert(lines(0).contains("ABC"))
+    assert(lines(1).startsWith("r1"))
+    assert(lines(2).startsWith("r2"))
+    assert(lines(3).contains("0 "))
+    assert(lines(3).contains("10"))

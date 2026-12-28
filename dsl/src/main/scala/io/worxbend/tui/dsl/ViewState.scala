@@ -43,9 +43,11 @@ import scala.collection.mutable
   */
 final class ViewState private[dsl] (private[dsl] val startResources: Boolean = true):
 
-  private val slots: mutable.LinkedHashMap[String, ViewState.Slot] = mutable.LinkedHashMap.empty
-  private val occurrences: mutable.Map[List[String], Int]          = mutable.Map.empty
-  private var resolvedOccurrences: Map[List[String], Int]          = Map.empty
+  private val slots: mutable.LinkedHashMap[String, ViewState.Slot]                        = mutable.LinkedHashMap.empty
+  private val trackedResources: java.util.IdentityHashMap[AnyRef, ViewState.TrackedEntry] =
+    new java.util.IdentityHashMap()
+  private val occurrences: mutable.Map[List[String], Int]                                 = mutable.Map.empty
+  private var resolvedOccurrences: Map[List[String], Int]                                 = Map.empty
 
   private[dsl] def resolved(): Unit = resolvedOccurrences = occurrences.toMap
 
@@ -138,6 +140,24 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
           i += 1
         cleanup.rethrow()
       }
+    if !trackedResources.isEmpty then
+      val cleanup  = new Cleanup
+      val iterator = trackedResources.entrySet().iterator()
+      while iterator.hasNext do
+        val entry = iterator.next().getValue
+        if entry.generation != generation then
+          iterator.remove()
+          cleanup.attempt(entry.resource.dispose())
+      cleanup.rethrow()
+
+  /** Registers an identity-keyed lifecycle resource that does not consume a hook ordinal, so conditional builders can
+    * attach and automatically dispose background work on unmount without shifting sibling hook slots.
+    */
+  private[dsl] def trackResource(owner: AnyRef, create: => ViewState.HookResource): Unit =
+    Option(trackedResources.get(owner)) match
+      case Some(existing) => existing.generation = generation
+      case None           =>
+        val _ = trackedResources.put(owner, new ViewState.TrackedEntry(create, generation))
 
   /** Runs once the frame this generation built has been painted and its bounds published: queued effects start, and a
     * `useArea` cell whose node landed somewhere other than what it answered asks for the frame that corrects it.
@@ -165,11 +185,17 @@ final class ViewState private[dsl] (private[dsl] val startResources: Boolean = t
 
   /** Disposes every slot — the end of the mount. Caller-owned state reached through `useState` is not closed. */
   private[dsl] def disposeAll(): Unit =
-    val values = slots.valuesIterator.map(_.value).toList
+    val values  = slots.valuesIterator.map(_.value).toList
     slots.clear()
+    val tracked = new scala.collection.mutable.ArrayBuffer[ViewState.HookResource](trackedResources.size())
+    val iter    = trackedResources.values().iterator()
+    while iter.hasNext do tracked += iter.next().resource
+    trackedResources.clear()
     paintQueue.clear()
     reachedAreas.clear()
-    Cleanup.all(values.map(value => () => ViewState.dispose(value))*)
+    Cleanup.all(
+      (values.map(value => () => ViewState.dispose(value)) ++ tracked.map(r => () => r.dispose()))*
+    )
 
   /** Queues `action` for [[afterPaint]]. */
   private[dsl] def onAfterPaint(action: () => Unit): Unit = paintQueue += action
@@ -396,6 +422,8 @@ object ViewState:
       val deferred: Boolean,
   )
 
+  private final class TrackedEntry(val resource: HookResource, var generation: Long)
+
   private object Slot:
     def apply(value: Any, generation: Long, hasScreen: Boolean, screenId: Long, deferred: Boolean): Slot =
       new Slot(value, generation, hasScreen, screenId, deferred)
@@ -406,6 +434,9 @@ object ViewState:
     * more than one writer per entry: a view is evaluated on the render thread and nowhere else.
     */
   private def active: Option[ViewState] = FrameContext.current.viewState
+
+  /** The active [[ViewState]] when called inside a view evaluation, or `None` outside one. */
+  private[dsl] def maybeCurrent: Option[ViewState] = active
 
   /** Capture lexical hook identity without retaining a run's store. Plain construction stays usable without a view. */
   private[dsl] def deferred[A, B](build: A => B): A => B =

@@ -49,6 +49,7 @@ export Element.{
   grid,
   heatmap,
   hexViewer,
+  histogram,
   horizontalBarChart,
   image,
   indeterminateBar,
@@ -132,7 +133,15 @@ export Element.{
 // an app teaching the derivation about its own type writes `given Codec[Mine] = Codec.atom(...)`, so it is named here;
 // `deriveCodec` stays behind the macros import with `deriveForm`, because `Codec.derived` already summons it for every
 // mirrored type and the explicit form is only ever written beside a type definition.
-export io.worxbend.tui.macros.{Codec, DerivedField, FieldValidation, FormSpec}
+export io.worxbend.tui.macros.{
+  Codec,
+  DerivedField,
+  FieldValidation,
+  FormSpec,
+  TableColumnAlign,
+  TableColumnSpec,
+  TableSpec,
+}
 // `inspect(value)` takes a `Pretty[A]`, and an app redacting a field writes `given Pretty[Secret] = Pretty.atom(...)`.
 export io.worxbend.tui.macros.{Pretty, PrettyEntry, PrettyField, PrettyShape}
 
@@ -396,8 +405,12 @@ export io.worxbend.tui.widgets.{
   DropdownState,
   GraphType,
   GridPhase,
+  HeatmapOptions,
   HexViewerState,
   HighlightSpacing,
+  Histogram,
+  HistogramBucket,
+  HistogramOptions,
   Image,
   IndeterminateMotion,
   KeyedRow,

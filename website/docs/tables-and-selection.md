@@ -26,6 +26,7 @@ import io.worxbend.tui.dsl.*
 |---|---|---|
 | `table` / `TableElement` | column widths and an optional header, nothing else | the rows are short, static and read-only — a percentile summary, a key list |
 | `dataTable` / `DataTableElement` | sort, filter, selection, scroll and paging, all in a caller-owned `DataTableState` | the reader has to find a row, and the rows outlive one frame |
+| `dataTableOf` | derives headers, alignments, and typed sort comparators from a `TableSpec[A]` | your rows are a case class and you want compile-time derivation via `deriveTable[A]` |
 | `styledTable` / `StyledTableElement` | the same as `table`, but every cell is a `Line`, so it can carry its own colour, and a row can be taller than one line | one cell has to look different from its neighbours — a red `failed`, a dim timestamp |
 
 `table` renders and stops there: no state, no focus, no keys. That is the point —

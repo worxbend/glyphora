@@ -51,8 +51,10 @@ start-up probe queries OSC 11 (background colour, behind `Theme.auto`) and the m
 they would be swallowed. See
 [What the terminal supports](./troubleshooting#what-the-terminal-supports).
 
-Output is always written as UTF-8, regardless of the process locale. Every border and
-glyph in `tui-widgets` is non-ASCII, and there is no ASCII fallback border set.
+Output is always written as UTF-8, regardless of the process locale. For terminals
+without box-drawing or Unicode glyph support, `BorderType.Ascii` provides an ASCII
+fallback border set (`-`, `|`, `+`), and `GlyphSupport` (`Ascii`, `BoxDrawing`,
+`Full`) lets `BorderType`, `SpinnerPreset`, and `ProgressPreset` degrade cleanly.
 
 This table records what was **actually verified**, not what is expected to work. Empty
 cells mean untested — contributions welcome.

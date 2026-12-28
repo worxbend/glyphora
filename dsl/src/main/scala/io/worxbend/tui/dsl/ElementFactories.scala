@@ -558,11 +558,24 @@ private[dsl] trait ElementFactories:
   /** A value grid drawn as shade intensity — outer sequence is rows (top first), inner is columns.
     *
     * Each cell is shaded by its value *relative to the largest value in the whole grid*, so the scale is per-heatmap
-    * and two heatmaps are not comparable to each other. An all-zero (or empty) grid renders nothing. See
-    * [[io.worxbend.tui.widgets.Heatmap w.Heatmap]].
+    * and two heatmaps are not comparable to each other. An all-zero (or empty) grid renders nothing. Pass
+    * `options = HeatmapOptions(colorRamp = Some(ColorRamp.Heat), showLegend = true)` for multi-color rendering, axis
+    * labels, and a legend. See [[io.worxbend.tui.widgets.Heatmap w.Heatmap]].
     */
-  def heatmap(values: Seq[Seq[Double]]): WidgetElement =
-    WidgetElement(w.Heatmap(values))
+  def heatmap(
+      values: Seq[Seq[Double]],
+      options: w.HeatmapOptions = w.HeatmapOptions(),
+  ): WidgetElement =
+    WidgetElement(w.Heatmap(values, options))
+
+  /** A distribution bar chart over pre-binned [[io.worxbend.tui.widgets.HistogramBucket]]s. Build buckets from raw
+    * samples with `Histogram.fromValues(samples, bucketCount)`. See [[io.worxbend.tui.widgets.Histogram w.Histogram]].
+    */
+  def histogram(
+      buckets: Seq[w.HistogramBucket],
+      options: w.HistogramOptions = w.HistogramOptions(),
+  ): WidgetElement =
+    WidgetElement(w.Histogram(buckets, options))
 
   /** An animation frame indicator. Needs a tick to animate — its own `config.tickRate` or the ambient one — and nothing
     * else to declare: it reads the ambient [[AnimationClock]], so there is no counter to advance or thread through.
