@@ -285,9 +285,10 @@ final class TextAreaState(initial: String = "", killRing: KillRing = KillRing())
   private def isVimChar(event: KeyEvent): Option[Char] =
     val mods = event.modifiers
     event.code match
-      case KeyCode.Char(c) if !mods.hasAny(KeyModifiers.Ctrl) && !mods.hasAny(KeyModifiers.Alt) =>
+      case KeyCode.Char(c)
+          if c >= 0 && c <= Char.MaxValue && !mods.hasAny(KeyModifiers.Ctrl) && !mods.hasAny(KeyModifiers.Alt) =>
         Some(c.toChar)
-      case _                                                                                    => None
+      case _ => None
 
   private def moveVimWordForward(select: Boolean): Unit =
     val line = clusterLines(caret.line)

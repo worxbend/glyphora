@@ -56,17 +56,29 @@ final class FileReloadWatcherSpec extends AnyFunSuite:
       deleteAll(file, dir)
 
   test("rejects symlinks, directories, and oversized files"):
-    val dir  = Files.createTempDirectory("glyphora-watch-sec")
-    val file = dir.resolve("target.txt")
-    val link = dir.resolve("link.txt")
+    val dir     = Files.createTempDirectory("glyphora-watch-sec")
+    val file    = dir.resolve("target.txt")
+    val link    = dir.resolve("link.txt")
+    val dirLink = dir.resolve("dir-link")
     try
       Files.writeString(file, "ok")
       val _ = Files.createSymbolicLink(link, file)
+      val _ = Files.createSymbolicLink(dirLink, dir)
       assert(FileReloadWatcher.readBoundedUtf8(dir).left.exists(_.contains("non-regular")))
       assert(FileReloadWatcher.readBoundedUtf8(link).left.exists(_.contains("symlink")))
+      assert(FileReloadWatcher.readBoundedUtf8(dirLink.resolve("target.txt")).left.exists(_.contains("symlink")))
+      assert(
+        FileReloadWatcher
+          .watch(dirLink.resolve("target.txt"), _ => ())
+          .left
+          .exists(_.contains("symlink"))
+      )
+      assert(FileReloadWatcher.readBoundedUtf8(file, maxBytes = 0).left.exists(_.contains("positive")))
+      assert(FileReloadWatcher.readBoundedUtf8(file, maxBytes = -5).left.exists(_.contains("positive")))
+      assert(FileReloadWatcher.readBoundedUtf8(file, maxBytes = Int.MaxValue) == Right("ok"))
       Files.write(file, Array.fill[Byte](FileReloadWatcher.MaxFileBytes + 1)('x'))
       assert(FileReloadWatcher.readBoundedUtf8(file).left.exists(_.contains("maximum size")))
-    finally deleteAll(link, file, dir)
+    finally deleteAll(dirLink, link, file, dir)
 
   test("TuiApp.watchStylesheet hot-reloads valid changes and warns without replacing on invalid edits"):
     val dir  = Files.createTempDirectory("glyphora-app-css")

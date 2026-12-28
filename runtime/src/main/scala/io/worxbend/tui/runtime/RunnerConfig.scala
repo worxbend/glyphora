@@ -60,9 +60,11 @@ import scala.concurrent.duration.FiniteDuration
   * a TTY, or `CI` is set. See [[NonInteractivePolicy]]; the default, [[NonInteractivePolicy.Fail]], is the behaviour
   * every release before 0.20.0 had, and the one the CI smoke test of every example relies on.
   *
-  * `devToolsSocket`, when set, opens an opt-in private Unix domain socket publishing NDJSON telemetry (`frame_timing`,
-  * `event`, `focus`, `log`) via [[DevToolsSink]]. `None`, the default, opens nothing — unless
-  * `GLYPHORA_DEVTOOLS_SOCKET` names a socket path; the configuration wins when both are set.
+  * `devToolsSocket`, when set, opens an opt-in private Unix domain socket via [[DevToolsSink]]. The runner
+  * automatically publishes `frame_timing` and `event` NDJSON records (with `KeyCode.Char` payloads redacted); `focus`
+  * and `log` records require explicit calls to [[DevToolsSink.emitFocus]] and [[DevToolsSink.emitLog]]. `None`, the
+  * default, opens nothing — unless `GLYPHORA_DEVTOOLS_SOCKET` names a socket path; the configuration wins when both are
+  * set.
   *
   * An immutable value with a private constructor: build one from [[RunnerConfig.Default]] (or the companion `apply`)
   * and the `with*` methods, each of which returns a new configuration. The two Booleans and every `Option` come as a

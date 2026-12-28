@@ -74,6 +74,7 @@ final class StreamBackend(
   // PipedInputStream) with zero idle polling wakeups, while keeping wake()/postResize()/close() sub-millisecond.
   private val utf8Decoder                      = StreamBackend.Utf8CharDecoder()
   private val readerStarted                    = AtomicBoolean(false)
+  private val readerThread                     = AtomicReference[Option[Thread]](None)
   private val byteBuf                          = new Array[Byte](StreamBackend.ReadBufferSize)
   private var bufHead                          = 0     // guarded by wakeSignal
   private var bufCount                         = 0     // guarded by wakeSignal
@@ -406,7 +407,9 @@ final class StreamBackend(
     * waiting reader promptly. Safe from any thread.
     */
   def postResize(size: Size): Unit =
-    if size.width > 0 && size.height > 0 then
+    if size.width > 0 && size.height > 0 && size.width <= InputDecoder.MaxWindowDimension &&
+      size.height <= InputDecoder.MaxWindowDimension
+    then
       terminalSize = size
       pendingResize.set(Some(size))
       wakeSignal.synchronized(wakeSignal.notifyAll())
@@ -466,6 +469,7 @@ final class StreamBackend(
     if !closed.compareAndSet(false, true) then Right(())
     else
       wake()
+      readerThread.get().foreach(_.interrupt())
       var firstFailure                                     = Option.empty[BackendError]
       def record(result: Either[BackendError, Unit]): Unit =
         result.left.foreach(err => if firstFailure.isEmpty then firstFailure = Some(err))
@@ -507,7 +511,9 @@ final class StreamBackend(
             rawMode = false
             inlineRows = 0
           })
-        titleStack.release().foreach(err => if firstFailure.isEmpty then firstFailure = Some(err))
+        titleStack
+          .releaseWith(sequence => Backend.attempt(writeUnlocked(sequence)))
+          .foreach(err => if firstFailure.isEmpty then firstFailure = Some(err))
         record(Backend.attempt(out.close()))
       }
       record(Backend.attempt(in.close()))
@@ -545,6 +551,8 @@ final class StreamBackend(
         "glyphora-stream-reader",
       )
       t.setDaemon(true)
+      readerThread.set(Some(t))
+      if closed.get() then t.interrupt()
       t.start()
 
   private def pumpInput(): Unit =
@@ -555,12 +563,18 @@ final class StreamBackend(
         try in.read(chunk)
         catch
           case err: IOException =>
-            if !closed.get() then
-              wakeSignal.synchronized {
-                readFailure = Some(err)
-                streamEof = true
-                wakeSignal.notifyAll()
-              }
+            wakeSignal.synchronized {
+              if !closed.get() then readFailure = Some(err)
+              streamEof = true
+              wakeSignal.notifyAll()
+            }
+            -2
+          case NonFatal(err)    =>
+            wakeSignal.synchronized {
+              if !closed.get() then readFailure = Some(IOException(err))
+              streamEof = true
+              wakeSignal.notifyAll()
+            }
             -2
       if n == -1 then
         wakeSignal.synchronized {
@@ -571,16 +585,16 @@ final class StreamBackend(
       else if n < 0 then done = true
       else if n > 0 then
         var offset = 0
-        while offset < n && !closed.get() do
+        while offset < n && !closed.get() && !done do
           wakeSignal.synchronized {
-            while bufCount == byteBuf.length && !closed.get() do
+            while bufCount == byteBuf.length && !closed.get() && !done do
               try wakeSignal.wait()
               catch
                 case _: InterruptedException =>
                   Thread.currentThread().interrupt()
                   done = true
                   offset = n
-            if !closed.get() && offset < n then
+            if !closed.get() && !done && offset < n then
               val space  = byteBuf.length - bufCount
               val toCopy = math.min(space, n - offset)
               var i      = 0

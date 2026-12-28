@@ -37,5 +37,10 @@ private[terminal] final class TitleStack(emit: String => Either[BackendError, Un
     * Only if this backend actually pushed one: popping a stack this app never wrote to would discard someone else's
     * title. `getAndSet` makes a second call — the shutdown hook racing the runner's teardown — pop nothing.
     */
-  def release(): Option[BackendError] =
-    if pushed.getAndSet(false) then emit(AnsiSequences.PopTitle).left.toOption else None
+  def release(): Option[BackendError] = releaseWith(emit)
+
+  /** Pops the pushed title using `altEmit` — for teardown paths that already hold the backend's write lock after
+    * flipping the closed flag, where the default `emit` would reject writes as closed.
+    */
+  def releaseWith(altEmit: String => Either[BackendError, Unit]): Option[BackendError] =
+    if pushed.getAndSet(false) then altEmit(AnsiSequences.PopTitle).left.toOption else None

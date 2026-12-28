@@ -127,7 +127,7 @@ ignored, never an error.
 | `GLYPHORA_ASCII` | any value but empty or `0` | draws borders and spinners in ASCII — see below |
 | `GLYPHORA_NO_CAPABILITY_PROBE` | any non-empty value | skips the start-up capability probe — see [What the terminal supports](#what-the-terminal-supports) |
 | `GLYPHORA_TMUX_PASSTHROUGH` | `1` | opts into wrapping terminal image sequences (Kitty, iTerm2, Sixel) in `tmux` DCS passthrough; requires `set -g allow-passthrough on` in `tmux.conf` |
-| `GLYPHORA_DEVTOOLS_SOCKET` | absolute socket path | enables `DevToolsSink` out-of-band NDJSON telemetry (`frame_timing`, `event`, `focus`, `log`) over a private Unix domain socket (`0700` dir, `0600` socket) |
+| `GLYPHORA_DEVTOOLS_SOCKET` | absolute socket path | enables `DevToolsSink` out-of-band NDJSON telemetry over a private Unix domain socket (`0700` dir, `0600` socket); the runner automatically emits `frame_timing` and `event` (with `KeyCode.Char` payloads redacted), while `focus` and `log` require explicit `emitFocus`/`emitLog` calls |
 | `GLYPHORA_DEBUG_LAYOUT` | `1`, `true`, `yes` | debug borders — see [Seeing the layout](#seeing-the-layout) |
 | `GLYPHORA_DEBUG` | any non-empty value | failed teardown steps report themselves on stderr |
 | `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR` | the usual conventions | colour on or off, when `GLYPHORA_COLOR_DEPTH` is unset |
@@ -176,11 +176,14 @@ until a recording enables them, and pair with `RunnerConfig.withOnFrameTiming` �
 
 **DevTools Unix socket.** Set `GLYPHORA_DEVTOOLS_SOCKET=/path/to/devtools.sock` (or
 call `RunnerConfig.Default.withDevToolsSocket(path)`) to stream live NDJSON telemetry
-(`frame_timing`, `event`, `focus`, `log`) over a private Unix domain socket without
-touching the terminal screen. Missing parent directories are created `0700`, the
-socket file is restricted to `0600`, symlinks are refused, and a bounded drop-oldest
-ring buffer (`1024` messages, `16 KiB` cap) guarantees the render thread never blocks
-when no client is connected or a consumer stalls.
+over a private Unix domain socket without touching the terminal screen. The runner
+automatically emits `frame_timing` and `event` records (with `KeyCode.Char` payloads
+redacted); `focus` and `log` records require explicit calls to `DevToolsSink.emitFocus`
+and `DevToolsSink.emitLog`. Existing parent directories must be owner-owned with `0700`
+permissions (missing parent directories are created `0700`), the socket file is
+restricted to `0600`, symlinks are refused, and a bounded drop-oldest ring buffer
+(`1024` messages, `16 KiB` cap) guarantees the render thread never blocks when no client
+is connected or a consumer stalls.
 
 ## Focus jumps after conditional rendering
 

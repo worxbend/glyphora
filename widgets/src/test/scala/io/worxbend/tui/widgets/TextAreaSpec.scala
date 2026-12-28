@@ -360,6 +360,14 @@ final class TextAreaSpec extends AnyFunSuite:
     assert(ro.cursor == (0, 1))
     assert(ro.vimMode == VimMode.Normal)
 
+    // Supplementary code point whose low 16 bits equal 'd' (0x64) must not trigger Vim commands
+    val supp = TextAreaState("alpha")
+    supp.moveHome()
+    assert(!supp.handleVimKey(KeyEvent.charAt(0x10064)))
+    assert(!supp.handleVimKey(KeyEvent.charAt(0x10069))) // low 16 bits == 'i'
+    assert(supp.value == "alpha")
+    assert(supp.vimMode == VimMode.Normal)
+
   /** Controls and marks spelled by codepoint: a literal one in a source file is invisible. */
   private val Escape: String         = 0x1b.toChar.toString
   private val Null: String           = 0x00.toChar.toString

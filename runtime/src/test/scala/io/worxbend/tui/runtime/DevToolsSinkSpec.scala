@@ -64,7 +64,10 @@ final class DevToolsSinkSpec extends AnyFunSuite:
           val lines = collected.result().split('\n').toSeq.filter(_.nonEmpty)
           assert(lines.size == 4, s"got lines: $lines")
           assert(lines(0).contains(""""type":"frame_timing"""") && lines(0).contains(""""frame":7"""))
-          assert(lines(1).contains(""""type":"event"""") && lines(1).contains(""""kind":"key""""))
+          assert(
+            lines(1).contains(""""type":"event"""") && lines(1).contains(""""kind":"key"""") &&
+              lines(1).contains(""""detail":"Char:None"""") && !lines(1).contains("'q'") && !lines(1).contains("113")
+          )
           assert(
             lines(2).contains(""""type":"focus"""") && lines(2).contains("""\u001b[2J""") && !lines(2).contains(
               "\u001b"
@@ -114,6 +117,50 @@ final class DevToolsSinkSpec extends AnyFunSuite:
       catch case _: UnsupportedOperationException => ()
       assert(DevToolsSink.open(target).isLeft)
       assert(Files.readString(target) == "keep")
+    }
+
+  test("refuses existing parent directory with group or other permissions"):
+    withTempDir { dir =>
+      val openParent = dir.resolve("shared")
+      Files.createDirectory(openParent)
+      try
+        val _ = Files.setPosixFilePermissions(openParent, PosixFilePermissions.fromString("rwxr-xr-x"))
+        assert(DevToolsSink.open(openParent.resolve("dt.sock")).isLeft)
+      catch case _: UnsupportedOperationException => ()
+    }
+
+  test("rejects new clients when MaxClients is reached without evicting existing clients"):
+    withTempDir { dir =>
+      val sock  = dir.resolve("max.sock")
+      val sink  = DevToolsSink.open(sock).toOption.get
+      val conns = scala.collection.mutable.ArrayBuffer.empty[SocketChannel]
+      try
+        var i     = 0
+        while i < 4 do
+          val c = SocketChannel.open(StandardProtocolFamily.UNIX)
+          assert(c.connect(UnixDomainSocketAddress.of(sock)))
+          c.configureBlocking(false)
+          conns += c
+          i += 1
+        Thread.sleep(60)
+        val extra = SocketChannel.open(StandardProtocolFamily.UNIX)
+        try
+          val _        = extra.connect(UnixDomainSocketAddress.of(sock))
+          extra.configureBlocking(false)
+          Thread.sleep(60)
+          sink.emitFrameTiming(FrameTiming(1L, 10L, 20L, 0L))
+          val buf      = ByteBuffer.allocate(1024)
+          val deadline = System.nanoTime() + 2.seconds.toNanos
+          var gotFirst = false
+          while !gotFirst && System.nanoTime() < deadline do
+            buf.clear()
+            if conns.head.read(buf) > 0 then gotFirst = true
+            else Thread.sleep(10)
+          assert(gotFirst, "first healthy client should not be evicted when MaxClients is reached")
+        finally extra.close()
+      finally
+        conns.foreach(_.close())
+        sink.close()
     }
 
   test("TerminalRunner wires RunnerConfig.devToolsSocket end-to-end"):

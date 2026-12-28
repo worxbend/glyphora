@@ -2,6 +2,8 @@ package io.worxbend.tui.dsl
 
 import io.worxbend.tui.runtime.RenderThread
 
+import java.io.InputStream
+import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
 import java.nio.file.{
   ClosedWatchServiceException,
@@ -9,10 +11,13 @@ import java.nio.file.{
   Files,
   LinkOption,
   Path,
+  SecureDirectoryStream,
+  StandardOpenOption,
   StandardWatchEventKinds,
   WatchService,
 }
-import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.{BasicFileAttributeView, BasicFileAttributes}
+import java.util
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.concurrent.duration.{DurationInt, FiniteDuration}
@@ -74,25 +79,32 @@ object FileReloadWatcher:
     val fileName   = Option(normalized.getFileName)
     (parent, fileName) match
       case (Some(dir), Some(name)) =>
-        if !Files.isDirectory(dir) then Left(s"watch directory does not exist: $dir")
+        if Files.isSymbolicLink(dir) then Left(s"refusing to watch symlinked directory: $dir")
+        else if !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) then Left(s"watch directory does not exist: $dir")
         else if maxBytes <= 0 then Left(s"maxBytes must be positive, was $maxBytes")
         else
           try
-            val service       = FileSystems.getDefault.newWatchService()
-            val _             = dir.register(
-              service,
-              StandardWatchEventKinds.ENTRY_CREATE,
-              StandardWatchEventKinds.ENTRY_MODIFY,
-            )
-            val closed        = AtomicBoolean(false)
-            val debounceNanos = math.max(0L, debounce.toNanos)
-            val thread        = new Thread(
-              () => runLoop(service, normalized, name, closed, debounceNanos, maxBytes, loop, onReload),
-              s"glyphora-reload-${name.toString}",
-            )
-            thread.setDaemon(true)
-            thread.start()
-            Right(new FileReloadWatcher(normalized, service, thread, closed))
+            val service = FileSystems.getDefault.newWatchService()
+            try
+              val _             = dir.register(
+                service,
+                StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_MODIFY,
+              )
+              val closed        = AtomicBoolean(false)
+              val debounceNanos = math.max(0L, debounce.toNanos)
+              val thread        = new Thread(
+                () => runLoop(service, normalized, name, closed, debounceNanos, maxBytes, loop, onReload),
+                s"glyphora-reload-${name.toString}",
+              )
+              thread.setDaemon(true)
+              thread.start()
+              Right(new FileReloadWatcher(normalized, service, thread, closed))
+            catch
+              case NonFatal(error) =>
+                try service.close()
+                catch case NonFatal(cleanup) => error.addSuppressed(cleanup)
+                throw error
           catch
             case NonFatal(error) =>
               Left(
@@ -101,51 +113,95 @@ object FileReloadWatcher:
       case _                       =>
         Left(s"cannot watch path without parent directory and filename: $normalized")
 
-  /** Reads a regular, non-symlink file into a UTF-8 string, refusing paths outside their parent's canonical directory
-    * or files larger than `maxBytes`.
+  /** Reads a regular, non-symlink file into a UTF-8 string, refusing symlinked parent directories, paths outside their
+    * parent's canonical directory, or files larger than `maxBytes`.
     */
   def readBoundedUtf8(path: Path, maxBytes: Int = MaxFileBytes): Either[String, String] =
-    val normalized = path.toAbsolutePath.normalize
-    val parent     = Option(normalized.getParent)
-    val fileName   = Option(normalized.getFileName)
-    (parent, fileName) match
-      case (Some(dir), Some(name)) =>
-        try
-          if !Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) then Left(s"file does not exist: $normalized")
-          else if Files.isSymbolicLink(normalized) then Left(s"refusing to read symlink: $normalized")
-          else
-            val attrs = Files.readAttributes(normalized, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
-            if !attrs.isRegularFile then Left(s"refusing to read non-regular file: $normalized")
-            else if attrs.size() > maxBytes.toLong then
-              Left(s"file exceeds maximum size of $maxBytes bytes: $normalized")
+    if maxBytes <= 0 then Left(s"maxBytes must be positive, was $maxBytes")
+    else
+      val normalized = path.toAbsolutePath.normalize
+      val parent     = Option(normalized.getParent)
+      val fileName   = Option(normalized.getFileName)
+      (parent, fileName) match
+        case (Some(dir), Some(name)) =>
+          try
+            if Files.isSymbolicLink(dir) then Left(s"refusing to read through symlinked directory: $dir")
+            else if !Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) then Left(s"file does not exist: $normalized")
+            else if Files.isSymbolicLink(normalized) then Left(s"refusing to read symlink: $normalized")
             else
-              val realParent = dir.toRealPath()
-              val realTarget = normalized.toRealPath(LinkOption.NOFOLLOW_LINKS)
-              if realTarget != realParent.resolve(name) then Left(s"canonical path mismatch for $normalized")
-              else readStreamBounded(realTarget, maxBytes)
-        catch
-          case NonFatal(error) =>
-            Left(s"failed to read $normalized: ${Option(error.getMessage).getOrElse(error.toString)}")
-      case _                       =>
-        Left(s"invalid file path: $normalized")
+              Using.resource(Files.newDirectoryStream(dir)) {
+                case secure: SecureDirectoryStream[Path] =>
+                  readViaSecureDirectoryStream(secure, normalized, name, maxBytes)
+                case _                                   =>
+                  readViaCanonicalPath(dir, normalized, name, maxBytes)
+              }
+          catch
+            case NonFatal(error) =>
+              Left(s"failed to read $normalized: ${Option(error.getMessage).getOrElse(error.toString)}")
+        case _                       =>
+          Left(s"invalid file path: $normalized")
 
-  private def readStreamBounded(realTarget: Path, maxBytes: Int): Either[String, String] =
-    Using.resource(Files.newInputStream(realTarget, LinkOption.NOFOLLOW_LINKS)) { stream =>
-      val buffer = new Array[Byte](math.min(8192, maxBytes + 1))
-      val out    = new java.io.ByteArrayOutputStream()
-      var total  = 0
-      var done   = false
-      var tooBig = false
-      while !done && !tooBig do
-        val read = stream.read(buffer)
-        if read < 0 then done = true
+  private def readViaSecureDirectoryStream(
+      secure: SecureDirectoryStream[Path],
+      normalized: Path,
+      name: Path,
+      maxBytes: Int,
+  ): Either[String, String] =
+    val attrs = secure
+      .getFileAttributeView(name, classOf[BasicFileAttributeView], LinkOption.NOFOLLOW_LINKS)
+      .readAttributes()
+    if !attrs.isRegularFile then Left(s"refusing to read non-regular file: $normalized")
+    else if attrs.size() > maxBytes.toLong then Left(s"file exceeds maximum size of $maxBytes bytes: $normalized")
+    else
+      val expectedKey = Option(attrs.fileKey())
+      val options     = util.Set.of[java.nio.file.OpenOption](StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+      Using.resource(secure.newByteChannel(name, options)) { channel =>
+        val afterAttrs = secure
+          .getFileAttributeView(name, classOf[BasicFileAttributeView], LinkOption.NOFOLLOW_LINKS)
+          .readAttributes()
+        if !afterAttrs.isRegularFile || !expectedKey.forall(key => Option(afterAttrs.fileKey()).contains(key)) then
+          Left(s"file changed while opening: $normalized")
+        else if channel.size() > maxBytes.toLong then Left(s"file exceeds maximum size of $maxBytes bytes: $normalized")
         else
-          total += read
-          if total > maxBytes then tooBig = true
-          else out.write(buffer, 0, read)
-      if tooBig then Left(s"file exceeds maximum size of $maxBytes bytes: $realTarget")
-      else Right(new String(out.toByteArray, StandardCharsets.UTF_8))
-    }
+          Using.resource(Channels.newInputStream(channel)) { stream =>
+            readStreamBounded(stream, normalized, maxBytes)
+          }
+      }
+
+  private def readViaCanonicalPath(
+      dir: Path,
+      normalized: Path,
+      name: Path,
+      maxBytes: Int,
+  ): Either[String, String] =
+    val attrs = Files.readAttributes(normalized, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+    if !attrs.isRegularFile then Left(s"refusing to read non-regular file: $normalized")
+    else if attrs.size() > maxBytes.toLong then Left(s"file exceeds maximum size of $maxBytes bytes: $normalized")
+    else
+      val realParent = dir.toRealPath()
+      val realTarget = normalized.toRealPath(LinkOption.NOFOLLOW_LINKS)
+      if realTarget != realParent.resolve(name) then Left(s"canonical path mismatch for $normalized")
+      else
+        Using.resource(Files.newInputStream(realTarget, LinkOption.NOFOLLOW_LINKS)) { stream =>
+          readStreamBounded(stream, realTarget, maxBytes)
+        }
+
+  private def readStreamBounded(stream: InputStream, target: Path, maxBytes: Int): Either[String, String] =
+    val maxLong = maxBytes.toLong
+    val buffer  = new Array[Byte](math.min(8192L, maxLong + 1L).toInt)
+    val out     = new java.io.ByteArrayOutputStream()
+    var total   = 0L
+    var done    = false
+    var tooBig  = false
+    while !done && !tooBig do
+      val read = stream.read(buffer)
+      if read < 0 then done = true
+      else
+        total += read.toLong
+        if total > maxLong then tooBig = true
+        else out.write(buffer, 0, read)
+    if tooBig then Left(s"file exceeds maximum size of $maxBytes bytes: $target")
+    else Right(new String(out.toByteArray, StandardCharsets.UTF_8))
 
   private def runLoop(
       service: WatchService,

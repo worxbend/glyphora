@@ -148,3 +148,71 @@ final class StreamBackendSpec extends AnyFunSuite:
     assert(written.contains(AnsiSequences.DisableMouseCapture))
     assert(backend.draw(Buffer(Rect(0, 0, 20, 5))).isLeft)
     pipeOut.close()
+
+  test("unchecked InputStream failure surfaces as Left instead of hanging readEvent"):
+    val failing = new java.io.InputStream:
+      override def read(): Int = throw IllegalStateException("boom")
+    val out     = ByteArrayOutputStream()
+    val backend = StreamBackend(failing, out, Size(20, 5))
+    try
+      val result = backend.readEvent(1.second)
+      assert(result.isLeft, s"expected Left on unchecked read failure, got $result")
+    finally
+      val _ = backend.close()
+
+  test("close restores window title without spurious closed error"):
+    val in      = ByteArrayInputStream(Array.emptyByteArray)
+    val out     = ByteArrayOutputStream()
+    val backend = StreamBackend(in, out, Size(20, 5))
+    assert(backend.setTitle("app") == Right(()))
+    out.reset()
+    assert(backend.close() == Right(()))
+    assert(out.toString(UTF_8).contains(AnsiSequences.PopTitle))
+
+  test("postResize ignores dimensions above MaxWindowDimension"):
+    val in      = ByteArrayInputStream(Array.emptyByteArray)
+    val out     = ByteArrayOutputStream()
+    val backend = StreamBackend(in, out, Size(20, 5))
+    try
+      backend.postResize(Size(InputDecoder.MaxWindowDimension + 1, 5))
+      backend.postResize(Size(20, InputDecoder.MaxWindowDimension + 1))
+      assert(backend.size == Right(Size(20, 5)))
+      backend.postResize(Size(InputDecoder.MaxWindowDimension, InputDecoder.MaxWindowDimension))
+      assert(backend.size == Right(Size(InputDecoder.MaxWindowDimension, InputDecoder.MaxWindowDimension)))
+    finally
+      val _ = backend.close()
+
+  test("close interrupts reader thread blocked on full byte buffer without spinning"):
+    val gate       = new java.util.concurrent.CountDownLatch(1)
+    val noisyInput = new java.io.InputStream:
+      @volatile private var first                                  = true
+      override def read(): Int                                     =
+        if first then
+          first = false
+          'a'.toInt
+        else
+          gate.await(5, TimeUnit.SECONDS)
+          -1
+      override def read(buf: Array[Byte], off: Int, len: Int): Int =
+        if first then
+          first = false
+          var i = 0
+          while i < len do
+            buf(off + i) = 'a'.toByte
+            i += 1
+          len
+        else
+          gate.await(5, TimeUnit.SECONDS)
+          -1
+
+    val out     = ByteArrayOutputStream()
+    val backend = StreamBackend(noisyInput, out, Size(20, 5))
+    try
+      assert(backend.readEvent(1.second).isRight)
+      Thread.sleep(30)
+      assert(backend.close() == Right(()))
+      // Allow any remaining reader teardown to complete cleanly.
+      Thread.sleep(30)
+    finally
+      gate.countDown()
+      val _ = backend.close()
