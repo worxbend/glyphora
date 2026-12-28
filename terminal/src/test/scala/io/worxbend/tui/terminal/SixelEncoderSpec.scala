@@ -75,6 +75,36 @@ final class SixelEncoderSpec extends AnyFunSuite:
     assert(SixelEncoder.encode(tooTall).isLeft)
     assert(SixelEncoder.encodeBody(tooWide).isLeft)
 
+  test("rejects images exceeding MaxPixels and bounds single-pass output size"):
+    val tooManyPixels = RgbaImage.tabulate(4096, 1025)((_, _) => 0xff112233)
+    assert(SixelEncoder.encodeBody(tooManyPixels).isLeft)
+    assert(!SixelEncoder.withinBounds(tooManyPixels))
+
+    // High-entropy 252-color pattern whose naive Sixel encoding exceeds MaxOutputBytes must fail fast with Left.
+    val palette = Array.tabulate(252) { i =>
+      val r = (i / 42) * 51
+      val g = ((i / 6) % 7) * 42
+      val b = (i       % 6) * 51
+      0xff000000 | (r << 16) | (g << 8) | b
+    }
+    val noisy   = RgbaImage.tabulate(1024, 1024)((x, y) => palette((x * 7 + y * 13) % palette.length))
+    val started = System.nanoTime()
+    val result  = SixelEncoder.encodeBody(noisy)
+    val elapsed = (System.nanoTime() - started) / 1_000_000L
+    assert(result.isLeft || result.exists(_.length <= SixelEncoder.MaxOutputBytes))
+    assert(elapsed < 5000L, s"SixelEncoder took ${elapsed}ms on adversarial 1024x1024 image")
+
+  test("single-pass encoder emits exact gaps, bitmasks, and RLE runs for multi-color band"):
+    // 6x6 band: color 0 at x=2 (row 0) and x=5 (rows 0,1); color 1 at x=0..4 (all 6 rows)
+    val image       = RgbaImage.tabulate(6, 6) { (x, y) =>
+      if (x == 2 && y == 0) || (x == 5 && y < 2) then 0xffff0000
+      else if x < 5 then 0xff0000ff
+      else 0x00000000
+    }
+    val Right(body) = SixelEncoder.encodeBody(image): @unchecked
+    assert(body.contains("#0;2;0;0;100#1;2;100;0;0"), body)
+    assert(body.contains("#0~~}~~$#1??@??B"), body)
+
   test("SixelEncoder.wrap and GraphicPayload reject control characters and accept valid Sixel body"):
     val Right(body) = SixelEncoder.encodeBody(RgbaImage.tabulate(2, 2)((_, _) => 0xff102030)): @unchecked
     assert(SixelEncoder.wrap(body) == SixelEncoder.Introducer + body + SixelEncoder.Terminator)
@@ -82,6 +112,9 @@ final class SixelEncoderSpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](SixelEncoder.wrap(s"$body$Esc\\evil"))
     assertThrows[IllegalArgumentException](SixelEncoder.wrap(s"${body}\u0007"))
     assertThrows[IllegalArgumentException](SixelEncoder.wrap(s"${body}\u0000"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("\"1;1;999999;999999#0;2;100;0;0!999999~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("#256;2;100;0;0~"))
+    assertThrows[IllegalArgumentException](SixelEncoder.wrap("#0;2;100;0;0!5000~"))
     assertThrows[IllegalArgumentException](GraphicPayload(ImageProtocol.Sixel.tag, s"$body$Esc\\evil"))
     assertThrows[IllegalArgumentException](GraphicPayload(ImageProtocol.Sixel.tag, s"${body}\u0000"))
 
@@ -152,6 +185,29 @@ final class SixelEncoderSpec extends AnyFunSuite:
     assert(backend.draw(buf).isRight)
     assert(backend.rawSequences.isEmpty)
     assert(backend.lastDrawn.exists(_.diffDirective(1, 1) == DiffDirective.Default))
+
+  test("GraphicsLayer leaves fallback cells and records nothing when Sixel encodeBody returns Left"):
+    val palette = Array.tabulate(252) { i =>
+      val r = (i / 42) * 51
+      val g = ((i / 6) % 7) * 42
+      val b = (i       % 6) * 51
+      0xff000000 | (r << 16) | (g << 8) | b
+    }
+    val noisy   = RgbaImage.tabulate(1024, 1024)((x, y) => palette((x * 7 + y * 13) % palette.length))
+    assert(SixelEncoder.withinBounds(noisy))
+    assert(SixelEncoder.encodeBody(noisy).isLeft)
+
+    val buf   = Buffer(Rect(0, 0, 10, 4))
+    buf.setString(1, 1, "fb", Style.Default)
+    buf.placeGraphic(Rect(1, 1, 2, 1), noisy)
+    val layer = GraphicsLayer()
+    val out   = layer.compose(buf, Some(ImageProtocol.Sixel), repaintAll = false)
+    assert(out.isEmpty)
+    assert(buf.graphics.isEmpty)
+    assert(buf.diffDirective(1, 1) == DiffDirective.Default)
+    out.commit()
+    // Nothing was recorded in shown/uncertain, so forgetAll for Kitty emits no phantom delete.
+    assert(layer.forgetAll(Some(ImageProtocol.Kitty)).isEmpty)
 
   test("GraphicsLayer wraps Sixel and chunked Kitty commands in tmux DCS passthrough when enabled"):
     val image = RgbaImage.tabulate(2, 2)((_, _) => 0xff102030)

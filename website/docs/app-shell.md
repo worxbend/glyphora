@@ -855,10 +855,12 @@ may suppress it. Keep the toast as the thing the user comes back to.
 For terminal images (`pixelImage`) inside `tmux`, graphics protocols stay off by default
 because multiplexers swallow unknown escape sequences. To opt in, enable passthrough in
 `tmux.conf` (`set -g allow-passthrough on`) and launch the app with
-`GLYPHORA_TMUX_PASSTHROUGH=1`. glyphora then wraps Kitty (including `f=100` PNG transfer via
-`KittyGraphics.transmitPng`), iTerm2, and Sixel sequences in `ESC P tmux; … ESC \`,
-doubling every `ESC` byte to prevent DCS breakout. GNU `screen` (`STY`) is unaffected and
-keeps graphics disabled.
+`GLYPHORA_TMUX_PASSTHROUGH=1`. glyphora then wraps Kitty (`f=32` raw RGBA chunks emitted by
+`KittyGraphics.displayChunks`), iTerm2, and Sixel sequences in `ESC P tmux; … ESC \`,
+doubling every `ESC` byte to prevent DCS breakout. (`KittyGraphics.pngPayload` and
+`KittyGraphics.transmitPng` are standalone helper APIs for callers building `f=100`
+sequences directly; `pixelImage` does not use them automatically.) GNU `screen` (`STY`) is
+unaffected and keeps graphics disabled.
 
 ### Every service outside the app class
 

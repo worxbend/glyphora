@@ -340,3 +340,93 @@ final class TerminalEmulatorSpec extends AnyFunSuite:
     assert(
       TerminalEmulator.encodePaste(s"x$Esc[20$Esc[201~1~y", bracketed = true) == s"$Esc[200~xy$Esc[201~"
     )
+    // 8-bit C1 CSI, leading-zero, parameterized, and nested hybrid breakouts
+    assert(TerminalEmulator.encodePaste("a\u009b201~b", bracketed = true) == s"$Esc[200~ab$Esc[201~")
+    assert(TerminalEmulator.encodePaste(s"a$Esc[0201~b", bracketed = true) == s"$Esc[200~ab$Esc[201~")
+    assert(TerminalEmulator.encodePaste(s"a$Esc[201;1~b", bracketed = true) == s"$Esc[200~ab$Esc[201~")
+    assert(TerminalEmulator.encodePaste(s"a\u009b0201;2~b", bracketed = true) == s"$Esc[200~ab$Esc[201~")
+    assert(TerminalEmulator.encodePaste(s"x\u009b20$Esc[201~1~y", bracketed = true) == s"$Esc[200~xy$Esc[201~")
+    // Stray ESC and C1 controls are stripped in bracketed paste
+    assert(TerminalEmulator.encodePaste(s"a\u009b31m${Esc}b", bracketed = true) == s"$Esc[200~a31mb$Esc[201~")
+    // Enforces MaxPasteLength bound
+    val huge = "x" * (TerminalEmulator.MaxPasteLength + 100)
+    val enc  = TerminalEmulator.encodePaste(huge, bracketed = true)
+    assert(enc.length == s"$Esc[200~".length + TerminalEmulator.MaxPasteLength + s"$Esc[201~".length)
+
+  test("wide glyph at narrow render area right edge is blanked without leaking into neighbor"):
+    val emu    = TerminalEmulator(6, 1)
+    emu.feed("ab漢cd")
+    val buffer = Buffer(Rect(0, 0, 8, 1))
+    buffer.setString(0, 0, "ZZZZZZZZ", Style.Default)
+    // area width 3 cuts the wide glyph starting at dx = 2 (columns 2..3)
+    emu.renderTo(Rect(0, 0, 3, 1), buffer, showCursor = false)
+    assert(buffer.get(0, 0).symbol == "a")
+    assert(buffer.get(1, 0).symbol == "b")
+    assert(buffer.get(2, 0).symbol == " ")
+    assert(!buffer.isContinuation(3, 0))
+    assert(buffer.get(3, 0).symbol == "Z")
+
+  test("widening resize with visible scrollback does not throw and clears trailing cells"):
+    val emu    = TerminalEmulator(4, 2)
+    emu.feed("1111\r\n2222\r\n3333")
+    assert(emu.scrollbackSize == 1)
+    emu.resize(8, 2)
+    val buffer = Buffer(Rect(0, 0, 8, 2))
+    buffer.setString(0, 0, "XXXXXXXX", Style.Default)
+    buffer.setString(0, 1, "YYYYYYYY", Style.Default)
+    emu.renderTo(buffer.area, buffer, scrollOffset = 1, showCursor = false)
+    assert(buffer.get(0, 0).symbol == "1")
+    assert(buffer.get(3, 0).symbol == "1")
+    assert(buffer.get(4, 0).symbol == " ")
+    assert(buffer.get(7, 0).symbol == " ")
+
+  test("renderTo handles rects near Int.MaxValue without Int overflow"):
+    val emu    = TerminalEmulator(4, 2)
+    emu.feed("hi")
+    val buffer = Buffer(Rect(0, 0, 4, 2))
+    emu.renderTo(Rect(Int.MaxValue - 1, Int.MaxValue - 1, 4, 2), buffer, showCursor = true)
+    assert(buffer.get(0, 0).symbol == " ")
+
+  test("malformed or repeated CSI private prefixes are dropped instead of toggling DEC modes"):
+    val emu = TerminalEmulator(10, 2)
+    emu.feed(s"$Esc[25?l")
+    assert(emu.cursorVisible)
+    emu.feed(s"$Esc[>1?1049h")
+    assert(!emu.alternateScreen)
+    emu.feed(s"$Esc[??2004h")
+    assert(!emu.bracketedPaste)
+    emu.feed(s"$Esc[?1?7l")
+    assert(emu.autoWrap)
+    assert(!emu.applicationCursor)
+
+  test("ICH and DCH preserve wide-glyph invariants at shift boundaries"):
+    // ICH pushes left half of wide glyph into cols - 1 -> blanks cols - 1
+    val emu1 = TerminalEmulator(6, 1)
+    emu1.feed("abcd漢")
+    emu1.feed(s"$Esc[1;1H$Esc[1@")
+    assert(emu1.cellAt(5, 0).symbol == " ")
+    assert(renderLines(emu1).head == " abcd")
+
+    // ICH at the left half of an intact wide glyph shifts both halves right intact
+    val emu2 = TerminalEmulator(6, 1)
+    emu2.feed("漢x")
+    emu2.feed(s"$Esc[1;1H$Esc[1@")
+    assert(emu2.cellAt(0, 0).symbol == " ")
+    assert(emu2.cellAt(1, 0).symbol == "漢")
+    assert(emu2.cellAt(3, 0).symbol == "x")
+    assert(renderLines(emu2).head == " 漢x")
+
+    // DCH where at + n is the left half of an intact wide glyph shifts both halves left intact
+    val emu3 = TerminalEmulator(6, 1)
+    emu3.feed("a漢x")
+    emu3.feed(s"$Esc[1;1H$Esc[1P")
+    assert(emu3.cellAt(0, 0).symbol == "漢")
+    assert(emu3.cellAt(2, 0).symbol == "x")
+    assert(renderLines(emu3).head == "漢x")
+
+    // DCH splitting a wide glyph clears the orphaned continuation cell cleanly
+    val emu4 = TerminalEmulator(6, 1)
+    emu4.feed("漢x")
+    emu4.feed(s"$Esc[1;1H$Esc[1P")
+    assert(emu4.cellAt(0, 0).symbol == " ")
+    assert(emu4.cellAt(1, 0).symbol == "x")

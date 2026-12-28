@@ -711,7 +711,7 @@ the last patch it drew, so hand the node the same `Patch` value each frame. With
 
 ### An embedded terminal
 
-`TerminalEmulator(width, height, maxScrollback = 2000)` is a pure, bounded 2D VT100/xterm
+`TerminalEmulator(initialWidth, initialHeight, maxScrollback = 2000)` is a pure, bounded 2D VT100/xterm
 state machine in `tui-core` (re-exported from `io.worxbend.tui.dsl.*`). Feed subprocess
 output chunks on the render thread with `emulator.feed(chunk)`; because it extends
 `VersionedState`, a `terminalView` watching it redraws automatically without a separate
@@ -841,8 +841,9 @@ would without the boundary.
 `pixelImage(image, options)` draws an `RgbaImage` with whatever the terminal can do best.
 At start-up the backend asks the terminal the kitty graphics protocol's documented
 question; terminals that implement it (kitty, Ghostty, WezTerm among them) answer, and get
-the picture sent as RGBA (or compressed PNG via `KittyGraphics.transmitPng` with `f=100`,
-which is much smaller than raw RGBA over SSH).
+the picture sent as raw RGBA (`f=32`) via `KittyGraphics.displayChunks`. (`KittyGraphics.pngPayload`
+and `KittyGraphics.transmitPng` are available as standalone helper APIs for callers building `f=100`
+compressed PNG sequences directly.)
 iTerm2 (and WezTerm) cannot be asked, so the environment decides — `TERM_PROGRAM=iTerm.app`
 or `WezTerm`, or `LC_TERMINAL=iTerm2` — and they get an OSC 1337 inline PNG. Terminals whose
 DA1 reply advertises attribute `4` (`CSI ? … ; 4 ; … c`) receive quantized DEC Sixel

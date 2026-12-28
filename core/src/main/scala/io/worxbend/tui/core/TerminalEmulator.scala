@@ -193,33 +193,51 @@ final class TerminalEmulator private (
 
       var dy = 0
       while dy < drawRows do
-        val virtualRow = startVirtual + dy
-        val sourceRow  =
-          if !usingAlt && virtualRow < scrollback.size then scrollback(virtualRow)
-          else if !usingAlt then activeGrid.row(virtualRow - scrollback.size)
-          else activeGrid.row(dy)
-        renderRow(area.x, area.y + dy, drawCols, sourceRow, buffer)
+        val yLong = area.y.toLong + dy.toLong
+        if yLong >= Int.MinValue.toLong && yLong <= Int.MaxValue.toLong then
+          val virtualRow = startVirtual + dy
+          val sourceRow  =
+            if !usingAlt && virtualRow < scrollback.size then scrollback(virtualRow)
+            else if !usingAlt then activeGrid.row(virtualRow - scrollback.size)
+            else activeGrid.row(dy)
+          renderRow(area.x, yLong.toInt, drawCols, sourceRow, buffer)
         dy += 1
 
       if showCursor && cursorVisibleFlag && effectiveScroll == 0 then
         if cursorRow >= 0 && cursorRow < drawRows && cursorCol >= 0 && cursorCol < drawCols then
-          val cx   = area.x + cursorCol
-          val cy   = area.y + cursorRow
-          val cell = buffer.get(cx, cy)
-          if buffer.isContinuation(cx, cy) && cx > area.x then
-            val owner = buffer.get(cx - 1, cy)
-            buffer.setStyle(Rect(cx - 1, cy, 1, 1), owner.style.reverse)
-          else buffer.setStyle(Rect(cx, cy, 1, 1), cell.style.reverse)
+          val cxLong = area.x.toLong + cursorCol.toLong
+          val cyLong = area.y.toLong + cursorRow.toLong
+          if cxLong >= Int.MinValue.toLong && cxLong <= Int.MaxValue.toLong &&
+            cyLong >= Int.MinValue.toLong && cyLong <= Int.MaxValue.toLong
+          then
+            val cx   = cxLong.toInt
+            val cy   = cyLong.toInt
+            val cell = buffer.get(cx, cy)
+            if buffer.isContinuation(cx, cy) && cx > area.x then
+              val owner = buffer.get(cx - 1, cy)
+              buffer.setStyle(Rect(cx - 1, cy, 1, 1), owner.style.reverse)
+            else buffer.setStyle(Rect(cx, cy, 1, 1), cell.style.reverse)
 
   private def renderRow(originX: Int, y: Int, drawCols: Int, sourceRow: TermRow, buffer: Buffer): Unit =
-    var dx = 0
+    val rowCols = math.min(drawCols, sourceRow.cols)
+    var dx      = 0
+    while dx < rowCols do
+      val xLong = originX.toLong + dx.toLong
+      if xLong >= Int.MinValue.toLong && xLong <= Int.MaxValue.toLong then
+        val x = xLong.toInt
+        if sourceRow.continuations(dx) then
+          if dx == 0 then buffer.setMeasured(x, y, Cell(" ", sourceRow.cells(0).style), 1)
+        else
+          val cell   = sourceRow.cells(dx)
+          val isWide = dx + 1 < sourceRow.cols && sourceRow.continuations(dx + 1)
+          if isWide && (dx + 1 >= drawCols || xLong == Int.MaxValue.toLong) then
+            buffer.setMeasured(x, y, Cell(" ", cell.style), 1)
+          else buffer.setMeasured(x, y, cell, if isWide then 2 else 1)
+      dx += 1
     while dx < drawCols do
-      if sourceRow.continuations(dx) then
-        if dx == 0 then buffer.setMeasured(originX, y, Cell(" ", sourceRow.cells(0).style), 1)
-      else
-        val cell = sourceRow.cells(dx)
-        val w    = if dx + 1 < sourceRow.cols && sourceRow.continuations(dx + 1) then 2 else 1
-        buffer.setMeasured(originX + dx, y, cell, w)
+      val xLong = originX.toLong + dx.toLong
+      if xLong >= Int.MinValue.toLong && xLong <= Int.MaxValue.toLong then
+        buffer.setMeasured(xLong.toInt, y, Cell.Empty, 1)
       dx += 1
 
   private def cancelSequence(): Unit =
@@ -360,7 +378,7 @@ final class TerminalEmulator private (
       if sequenceLength >= MaxSequence then cancelSequence()
       else if c >= 0x3c && c <= 0x3f then
         if sequence.isEmpty && privatePrefix == 0 then privatePrefix = c
-        else privatePrefix = '?' // invalid repeated prefix; force ignore unless matching handler
+        else privatePrefix = InvalidPrefix // invalid or repeated prefix; dropped in dispatchCsi
       else if c >= 0x30 && c <= 0x3b then sequence.append(c)
       else if c >= 0x20 && c <= 0x2f then intermediates += 1
 
@@ -750,11 +768,16 @@ object TerminalEmulator:
       clamp(maxScrollback, 0, MaxScrollbackLimit),
     )
 
-  private val MaxParams: Int = 32
-  private val TabStop: Int   = 8
-  private val Esc: Char      = '\u001b'
-  private val Bel: Char      = '\u0007'
-  private val BracketEnd     = "\u001b[201~"
+  /** Maximum UTF-16 code units forwarded from pasted text when bracketed-paste encoding is active. */
+  val MaxPasteLength: Int = 1024 * 1024
+
+  private val MaxParams: Int      = 32
+  private val TabStop: Int        = 8
+  private val Esc: Char           = '\u001b'
+  private val Bel: Char           = '\u0007'
+  private val CsiC1: Char         = '\u009b'
+  private val InvalidPrefix: Char = '\uffff'
+  private val BracketEnd          = "\u001b[201~"
 
   private val AllowedLinkSchemes: Set[String] = Set("http", "https", "mailto")
 
@@ -818,13 +841,16 @@ object TerminalEmulator:
       case KeyCode.F(n)                                       => encodeFunctionKey(n, modCode)
       case _                                                  => ""
 
-  /** Encodes pasted text for transmission to a child PTY/shell. When `bracketed` is true, strips any occurrences of the
-    * bracketed-paste end terminator (`ESC [ 201 ~`) — including nested breakout attempts — in a single linear pass and
-    * wraps the text in `ESC [ 200 ~ ... ESC [ 201 ~`.
+  /** Encodes pasted text for transmission to a child PTY/shell. When `bracketed` is true, strips `CSI 201 ~` breakout
+    * sequences (including 8-bit C1 `\u009b`, leading-zero, parameterized, and nested attempts) in linear time, strips
+    * any remaining raw `ESC`/C1 controls, caps input at [[MaxPasteLength]], and wraps the text in
+    * `ESC [ 200 ~ ... ESC [ 201 ~`.
     */
   def encodePaste(text: String, bracketed: Boolean): String =
     if !bracketed then text
-    else s"\u001b[200~${stripBreakout(text)}$BracketEnd"
+    else
+      val bounded = if text.length > MaxPasteLength then AnsiParser.truncateCluster(text, MaxPasteLength) else text
+      s"\u001b[200~${stripBreakout(bounded)}$BracketEnd"
 
   private def encodeChar(cp: Int, ctrl: Boolean, alt: Boolean): String =
     val base =
@@ -881,24 +907,59 @@ object TerminalEmulator:
     if modCode == 1 then s"\u001bO$letter"
     else s"\u001b[1;$modCode$letter"
 
-  /** Linear-time removal of `ESC [ 201 ~`, collapsing nested breakouts such as `ESC[20ESC[201~1~`. */
+  /** Linear-time removal of `CSI 0*201(;...)? ~` breakouts (both `ESC [` and 8-bit C1 `\u009b`), collapsing nested
+    * attempts such as `\u009b20ESC[201~1~`, followed by stripping any remaining raw `ESC` or C1 control bytes.
+    */
   private def stripBreakout(text: String): String =
-    val endLen = BracketEnd.length
-    val out    = StringBuilder(text.length)
-    var i      = 0
+    val out = StringBuilder(text.length)
+    var i   = 0
     while i < text.length do
-      out.append(text.charAt(i))
-      if out.length >= endLen && matchesSuffix(out, BracketEnd) then out.setLength(out.length - endLen)
+      val ch = text.charAt(i)
+      out.append(ch)
+      if ch == '~' then
+        val drop = breakoutSuffixLength(out)
+        if drop > 0 then out.setLength(out.length - drop)
       i += 1
-    out.result()
+    stripEscAndC1(out)
 
-  private def matchesSuffix(buf: StringBuilder, suffix: String): Boolean =
-    val offset = buf.length - suffix.length
-    if offset < 0 then false
+  private def breakoutSuffixLength(buf: StringBuilder): Int =
+    val len   = buf.length
+    var pos   = len - 2
+    while pos >= 0 && isCsiParamChar(buf.charAt(pos)) do pos -= 1
+    val start =
+      if pos >= 0 && buf.charAt(pos) == CsiC1 then pos
+      else if pos >= 1 && buf.charAt(pos) == '[' && buf.charAt(pos - 1) == Esc then pos - 1
+      else -1
+    if start < 0 then 0
     else
-      var j = 0
-      while j < suffix.length && buf.charAt(offset + j) == suffix.charAt(j) do j += 1
-      j == suffix.length
+      val paramStart = if buf.charAt(start) == CsiC1 then start + 1 else start + 2
+      var p          = paramStart
+      while p < len - 1 && buf.charAt(p) == '0' do p += 1
+      val is201      = p + 3 <= len - 1 &&
+        buf.charAt(p) == '2' && buf.charAt(p + 1) == '0' && buf.charAt(p + 2) == '1' &&
+        (p + 3 == len - 1 || buf.charAt(p + 3) == ';' || buf.charAt(p + 3) == ':')
+      if is201 then len - start else 0
+
+  private def isCsiParamChar(c: Char): Boolean =
+    (c >= '0' && c <= '9') || c == ';' || c == ':'
+
+  private def stripEscAndC1(buf: StringBuilder): String =
+    val len    = buf.length
+    var hasBad = false
+    var i      = 0
+    while i < len && !hasBad do
+      val c = buf.charAt(i)
+      if c == Esc || (c >= 0x80 && c <= 0x9f) then hasBad = true
+      i += 1
+    if !hasBad then buf.result()
+    else
+      val cleaned = StringBuilder(len)
+      var j       = 0
+      while j < len do
+        val c = buf.charAt(j)
+        if c != Esc && !(c >= 0x80 && c <= 0x9f) then cleaned.append(c)
+        j += 1
+      cleaned.result()
 
   private def parseParam(rawParams: String, index: Int, default: Int, minVal: Int, maxVal: Int): Int =
     val value  = parseParamExact(rawParams, index, default)
@@ -997,20 +1058,21 @@ object TerminalEmulator:
 
     def insertBlanks(at: Int, count: Int, style: Style): Unit =
       if at >= 0 && at < cols && count > 0 then
-        val n     = math.min(count, cols - at)
-        val blank = if style == Style.Default then Cell.Empty else Cell(" ", style)
-        clearClusterAt(at)
-        var i     = cols - 1
+        val n       = math.min(count, cols - at)
+        val blank   = if style == Style.Default then Cell.Empty else Cell(" ", style)
+        if continuations(at) then clearClusterAt(at)
+        val cutWide = at + n < cols && continuations(cols - n)
+        var i       = cols - 1
         while i >= at + n do
           cells(i) = cells(i - n)
           continuations(i) = continuations(i - n)
           i -= 1
-        var j     = at
+        var j       = at
         while j < at + n do
           cells(j) = blank
           continuations(j) = false
           j += 1
-        if continuations(cols - 1) && (cols - 2 < at + n) then
+        if cutWide then
           cells(cols - 1) = blank
           continuations(cols - 1) = false
 
@@ -1018,8 +1080,8 @@ object TerminalEmulator:
       if at >= 0 && at < cols && count > 0 then
         val n     = math.min(count, cols - at)
         val blank = if style == Style.Default then Cell.Empty else Cell(" ", style)
-        clearClusterAt(at)
-        if at + n < cols then clearClusterAt(at + n)
+        if continuations(at) then clearClusterAt(at)
+        if at + n < cols && continuations(at + n) then clearClusterAt(at + n)
         var i     = at
         while i < cols - n do
           cells(i) = cells(i + n)

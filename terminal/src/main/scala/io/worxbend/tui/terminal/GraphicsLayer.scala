@@ -42,7 +42,7 @@ private[terminal] final class GraphicsLayer:
 
   private var nextId = 1
 
-  private val payloads = mutable.LinkedHashMap.empty[(ImageProtocol, RgbaImage, Option[Rect]), String]
+  private val payloads = mutable.LinkedHashMap.empty[(ImageProtocol, RgbaImage, Option[Rect]), Option[String]]
 
   /** Brings the screen's pictures in line with `buffer`'s placements, as described on the class.
     *
@@ -57,46 +57,92 @@ private[terminal] final class GraphicsLayer:
       repaintAll: Boolean,
       tmuxPassthrough: Boolean = false,
   ): GraphicsWrites =
-    buffer.dropGraphics { placement =>
-      protocol.nonEmpty && !buffer.covers(placement) &&
-      (!protocol.contains(ImageProtocol.Sixel) || SixelEncoder.withinBounds(placement.image))
-    }
-    val live           = buffer.graphics
-    val (kept, gone)   = shown.partition((placement, _) => !repaintAll && live.contains(placement))
-    val keptPlacements = kept.map(_._1)
-    val added          = live.filterNot(keptPlacements.contains)
     protocol match
       case None       =>
-        prepared("", "", Vector.empty)
+        buffer.dropGraphics(_ => false)
+        prepared("", "", Vector.empty, Vector.empty)
       case Some(kind) =>
-        val before = kind match
-          case ImageProtocol.Kitty                        =>
-            (gone ++ uncertain).map((_, id) => wrapPassthrough(KittyGraphics.delete(id), tmuxPassthrough)).mkString
-          case ImageProtocol.ITerm2 | ImageProtocol.Sixel => ""
-        val placed = added.map(placement => (placement, allocateId()))
-        val after  = placed.map((placement, id) => draw(kind, placement, id, tmuxPassthrough)).mkString
+        val candidates   = buffer.graphics.filter { placement =>
+          !buffer.covers(placement) &&
+          (kind != ImageProtocol.Sixel || SixelEncoder.withinBounds(placement.image))
+        }
+        val (kept, gone) = shown.partition((placement, _) => !repaintAll && candidates.contains(placement))
+        val keptSet      = kept.map(_._1).toSet
+        val toAdd        = candidates.filterNot(keptSet.contains)
+
+        val drawnBuffer = Vector.newBuilder[(GraphicPlacement, Int)]
+        val afterBuf    = StringBuilder()
+        val accepted    = mutable.HashSet.empty[GraphicPlacement]
+        kept.foreach { (placement, _) => accepted += placement }
+
+        toAdd.foreach { placement =>
+          val id = allocateId()
+          draw(kind, placement, id, tmuxPassthrough) match
+            case Some(seq) =>
+              drawnBuffer += ((placement, id))
+              afterBuf.append(seq)
+              accepted += placement
+            case None      => ()
+        }
+        val placed = drawnBuffer.result()
+
+        buffer.dropGraphics(accepted.contains)
+
+        val (before, failedDeletes) = kind match
+          case ImageProtocol.Kitty                        => encodeDeletes(gone ++ uncertain, tmuxPassthrough)
+          case ImageProtocol.ITerm2 | ImageProtocol.Sixel => ("", Vector.empty)
+
         uncertain ++= placed
-        prepared(before, after, kept ++ placed)
+        prepared(before, afterBuf.result(), kept ++ placed, failedDeletes)
 
   /** Prepares deletes for a screen about to move. Commit only after their output succeeds, just like a frame. */
   def forgetAll(protocol: Option[ImageProtocol], tmuxPassthrough: Boolean = false): GraphicsWrites =
-    val deletes =
-      if protocol.contains(ImageProtocol.Kitty) then
-        (shown ++ uncertain).map((_, id) => wrapPassthrough(KittyGraphics.delete(id), tmuxPassthrough)).mkString
-      else ""
-    prepared(deletes, "", Vector.empty)
+    val (deletes, failedDeletes) =
+      if protocol.contains(ImageProtocol.Kitty) then encodeDeletes(shown ++ uncertain, tmuxPassthrough)
+      else ("", Vector.empty)
+    prepared(deletes, "", Vector.empty, failedDeletes)
 
-  private def wrapPassthrough(sequence: String, passthrough: Boolean): String =
-    if !passthrough || sequence.isEmpty then sequence
-    else AnsiSequences.tmuxPassthrough(sequence).getOrElse("")
+  private def encodeDeletes(
+      targets: Vector[(GraphicPlacement, Int)],
+      tmuxPassthrough: Boolean,
+  ): (String, Vector[(GraphicPlacement, Int)]) =
+    val out      = StringBuilder()
+    val retained = Vector.newBuilder[(GraphicPlacement, Int)]
+    targets.foreach { entry =>
+      wrapSequence(KittyGraphics.delete(entry._2), tmuxPassthrough) match
+        case Some(seq) => out.append(seq)
+        case None      => retained += entry
+    }
+    (out.result(), retained.result())
 
-  private def prepared(before: String, after: String, next: Vector[(GraphicPlacement, Int)]): GraphicsWrites =
+  private def wrapSequence(sequence: String, passthrough: Boolean): Option[String] =
+    if !passthrough then Some(sequence)
+    else if sequence.isEmpty then Some("")
+    else AnsiSequences.tmuxPassthrough(sequence)
+
+  private def wrapAllSequences(sequences: Vector[String], passthrough: Boolean): Option[String] =
+    val out   = StringBuilder()
+    var valid = true
+    var i     = 0
+    while valid && i < sequences.size do
+      wrapSequence(sequences(i), passthrough) match
+        case Some(wrapped) => out.append(wrapped)
+        case None          => valid = false
+      i += 1
+    Option.when(valid)(out.result())
+
+  private def prepared(
+      before: String,
+      after: String,
+      next: Vector[(GraphicPlacement, Int)],
+      retainedUncertain: Vector[(GraphicPlacement, Int)],
+  ): GraphicsWrites =
     GraphicsWrites(
       before,
       after,
       () => {
         shown = next
-        uncertain = Vector.empty
+        uncertain = retainedUncertain
       },
     )
 
@@ -105,40 +151,54 @@ private[terminal] final class GraphicsLayer:
     nextId = if nextId == Int.MaxValue then 1 else nextId + 1
     id
 
-  private def draw(kind: ImageProtocol, placement: GraphicPlacement, id: Int, tmuxPassthrough: Boolean): String =
-    val area     = placement.area
-    val source   = placement.crop.map(_ => placement.sourcePixels)
-    val supplied = placement.payload.filter(_.protocol == kind.tag).map(_.data)
-    val picture  = kind match
+  private def draw(
+      kind: ImageProtocol,
+      placement: GraphicPlacement,
+      id: Int,
+      tmuxPassthrough: Boolean,
+  ): Option[String] =
+    val area         = placement.area
+    val source       = placement.crop.map(_ => placement.sourcePixels)
+    val supplied     = placement.payload.filter(_.protocol == kind.tag).map(_.data)
+    val maybePicture = kind match
       case ImageProtocol.Kitty  =>
-        val encoded = supplied.getOrElse(payload(kind, placement.image, None))
-        val chunks  = KittyGraphics.displayChunks(
-          encoded,
-          placement.image.width,
-          placement.image.height,
-          id,
-          area.width,
-          area.height,
-          source,
-        )
-        chunks.map(chunk => wrapPassthrough(chunk, tmuxPassthrough)).mkString
+        val maybeEncoded = supplied.orElse(payload(kind, placement.image, None))
+        maybeEncoded.flatMap { encoded =>
+          val chunks = KittyGraphics.displayChunks(
+            encoded,
+            placement.image.width,
+            placement.image.height,
+            id,
+            area.width,
+            area.height,
+            source,
+          )
+          wrapAllSequences(chunks, tmuxPassthrough)
+        }
       case ImageProtocol.ITerm2 =>
         // the protocol has no source rectangle: a slice is a picture of its own
-        val encoded = if source.isEmpty then supplied.getOrElse(payload(kind, placement.image, None))
-        else payload(kind, placement.image, source)
-        wrapPassthrough(ITerm2Images.display(encoded, area.width, area.height), tmuxPassthrough)
+        val maybeEncoded =
+          if source.isEmpty then supplied.orElse(payload(kind, placement.image, None))
+          else payload(kind, placement.image, source)
+        maybeEncoded.flatMap(encoded =>
+          wrapSequence(ITerm2Images.display(encoded, area.width, area.height), tmuxPassthrough)
+        )
       case ImageProtocol.Sixel  =>
         // sixel has no source rectangle: a slice is re-encoded from the visible pixels
-        val body = if source.isEmpty then supplied.filter(_.nonEmpty).getOrElse(payload(kind, placement.image, None))
-        else payload(kind, placement.image, source)
-        if body.isEmpty then "" else wrapPassthrough(SixelEncoder.wrap(body), tmuxPassthrough)
-    if picture.isEmpty then ""
-    else
+        val maybeBody =
+          if source.isEmpty then
+            supplied.filter(_.nonEmpty) match
+              case Some(pre) => Option.when(SixelEncoder.validateBody(pre).isRight)(pre)
+              case None      => payload(kind, placement.image, None)
+          else payload(kind, placement.image, source)
+        maybeBody.filter(_.nonEmpty).flatMap(body => wrapSequence(SixelEncoder.wrap(body), tmuxPassthrough))
+    maybePicture.filter(_.nonEmpty).map { picture =>
       val erase = (area.y until area.bottom).map(row => AnsiSequences.moveTo(area.x, row) + s"\u001b[${area.width}X")
       AnsiSequences.SaveCursor + AnsiSequences.ResetStyle + erase.mkString + AnsiSequences.moveTo(area.x, area.y) +
         picture + AnsiSequences.RestoreCursor
+    }
 
-  private def payload(kind: ImageProtocol, image: RgbaImage, slice: Option[Rect]): String =
+  private def payload(kind: ImageProtocol, image: RgbaImage, slice: Option[Rect]): Option[String] =
     val key = (kind, image, slice)
     payloads.remove(key) match
       case Some(encoded) =>
@@ -146,10 +206,10 @@ private[terminal] final class GraphicsLayer:
         encoded
       case None          =>
         val encoded = kind match
-          case ImageProtocol.Kitty  => KittyGraphics.payload(image)
-          case ImageProtocol.ITerm2 => ITerm2Images.payload(slice.fold(image)(GraphicsLayer.cropped(image, _)))
+          case ImageProtocol.Kitty  => Some(KittyGraphics.payload(image))
+          case ImageProtocol.ITerm2 => Some(ITerm2Images.payload(slice.fold(image)(GraphicsLayer.cropped(image, _))))
           case ImageProtocol.Sixel  =>
-            SixelEncoder.encodeBody(slice.fold(image)(GraphicsLayer.cropped(image, _))).getOrElse("")
+            SixelEncoder.encodeBody(slice.fold(image)(GraphicsLayer.cropped(image, _))).toOption
         payloads.update(key, encoded)
         if payloads.size > GraphicsLayer.CachedPayloads then payloads.remove(payloads.head._1)
         encoded

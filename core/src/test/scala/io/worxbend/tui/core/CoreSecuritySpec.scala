@@ -19,6 +19,14 @@ final class CoreSecuritySpec extends AnyFunSuite:
     assertThrows[IllegalArgumentException](GraphicPayload("kitty", "AAAA;a=d"))
     assert(GraphicPayload("kitty", "AAAA+/==").data == "AAAA+/==")
 
+  test("GraphicPayload rejects unbounded Sixel directives and accepts bounded valid Sixel body"):
+    assert(GraphicPayload("sixel", "\"1;1;2;2#0;2;100;0;0#0~~").protocol == "sixel")
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", "\"1;1;999999;999999#0;2;100;0;0!999999~"))
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", "\"1;1;4096;4096#0;2;100;0;0~"))
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", "#256;2;100;0;0~"))
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", "#0;2;100;0;0!5000~"))
+    assertThrows[IllegalArgumentException](GraphicPayload("sixel", "~" * (GraphicPayload.MaxSixelBytes + 1)))
+
   test("TerminalText and CharWidth strip Unicode bidi overrides and isolates"):
     val spoofed = "safe\u202efdp.exe"
     assert(CharWidth.withoutControls(spoofed) == "safefdp.exe")

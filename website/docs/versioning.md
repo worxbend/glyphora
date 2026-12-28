@@ -67,6 +67,12 @@ Recompile downstream applications when moving from `0.21.2`:
   `apply`, `copy`, or `unapply` descriptors directly must be recompiled.
 - **`ImageProtocol` gained `ImageProtocol.Sixel`.** Add a `case ImageProtocol.Sixel` (or
   wildcard) arm to any exhaustive `match` over `ImageProtocol`.
+- **`Image` grew from 1 to 2 fields and `PixelImageOptions` grew from 3 to 4 fields** (both
+  appended a trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`). Named
+  construction and `copy` remain source-compatible; positional pattern matches
+  (`case Image(pixels) =>`, `case PixelImageOptions(fit, aspect, bg) =>`) and bytecode
+  referencing `<init>`, `apply`, `copy`, `unapply`, or `$default$2`/`$default$4` descriptors
+  from `0.21.2` must be updated/recompiled.
 - **`Signal.animateTo` now takes `using Interpolable[A]`.** Its JVM descriptor changed from
   `AnimatedValue[A]` to `Interpolable[A]` (a binary break for pre-compiled `0.21.2`
   consumers and a source break for callers passing an explicit `AnimatedValue[A]` context

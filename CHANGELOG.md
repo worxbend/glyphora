@@ -49,6 +49,7 @@ note in [Versioning & releases](website/docs/versioning.md).
 ### Breaking
 
 - `TerminalCapabilities` grew from 15 to 16 fields (appended trailing defaulted `sixelGraphics: Support = Support.Unknown`), and `ImageProtocol` gained `ImageProtocol.Sixel`.
+- `Image` grew from 1 to 2 fields (appended trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`) and `PixelImageOptions` grew from 3 to 4 fields (appended trailing defaulted `blitter: ImageBlitter = ImageBlitter.HalfBlock`). Named construction and `copy` remain source-compatible, while positional pattern matches (`case Image(pixels) =>`, `case PixelImageOptions(fit, aspect, bg) =>`) and pre-compiled `0.21.2` bytecode must be updated/recompiled.
 - `Signal.animateTo` changed its context parameter from `AnimatedValue[A]` to `Interpolable[A]` (JVM descriptor change for pre-compiled `0.21.2` consumers and source break for explicit `AnimatedValue` arguments).
 - `ElementProps` grew from 27 to 31 constructor fields (`opacity`, `tint`, `zIndex`, `sticky`).
 - `Heatmap`'s second parameter changed from `style: Style = Style.Default` to `options: HeatmapOptions = HeatmapOptions()` (binary and source break for positional/named `style`, `.style`, `.copy(style = ...)`, and pattern matching).

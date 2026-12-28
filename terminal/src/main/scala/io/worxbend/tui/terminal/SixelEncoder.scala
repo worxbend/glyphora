@@ -20,7 +20,13 @@ import io.worxbend.tui.core.{GraphicPayload, RgbaImage}
 object SixelEncoder:
 
   /** Maximum supported width or height in pixels. */
-  val MaxDimension: Int = 4096
+  val MaxDimension: Int = GraphicPayload.MaxSixelDimension
+
+  /** Maximum total pixel count (`width * height`) accepted by the encoder. */
+  val MaxPixels: Long = GraphicPayload.MaxSixelPixels
+
+  /** Maximum ASCII byte/char length allowed for an encoded Sixel body. */
+  val MaxOutputBytes: Int = GraphicPayload.MaxSixelBytes
 
   /** Pixels with alpha strictly below this threshold are treated as transparent and skipped in sixel bands. */
   val AlphaThreshold: Int = 128
@@ -40,26 +46,31 @@ object SixelEncoder:
   private val BandRows    = 6
 
   /** Encodes `image` as a complete Sixel DCS sequence (`ESC P 0;1;0 q ... ESC \`), or `Left` when dimensions are
-    * non-positive, exceed [[MaxDimension]], or the backing byte array does not match `width * height * 4`.
+    * non-positive, exceed [[MaxDimension]] or [[MaxPixels]], the backing byte array does not match
+    * `width * height * 4`, or the encoded output exceeds [[MaxOutputBytes]].
     */
   def encode(image: RgbaImage): Either[String, String] =
     encodeBody(image).map(body => Introducer + body + Terminator)
 
+  /** Validates a pre-encoded Sixel body against the safe character alphabet and protocol bounds. */
+  private[terminal] def validateBody(body: String): Either[String, Unit] =
+    GraphicPayload.validateSixelBody(body)
+
   /** Wraps a validated Sixel body (as produced by [[encodeBody]]) in [[Introducer]] and [[Terminator]].
     *
     * @throws IllegalArgumentException
-    *   if `body` contains any control character or byte outside the safe Sixel protocol alphabet.
+    *   if `body` fails Sixel alphabet, length, raster dimension, palette index, or RLE repeat bounds validation.
     */
   def wrap(body: String): String =
-    require(
-      GraphicPayload.isSixelBody(body),
-      "Sixel payload must contain only Sixel protocol characters (no controls)",
-    )
-    Introducer + body + Terminator
+    validateBody(body) match
+      case Left(reason) => throw new IllegalArgumentException(reason)
+      case Right(())    => Introducer + body + Terminator
 
-  /** Whether `image` fits within [[MaxDimension]] on both axes and has positive dimensions. */
+  /** Whether `image` fits within [[MaxDimension]] on both axes, [[MaxPixels]] overall, and has positive dimensions. */
   private[terminal] def withinBounds(image: RgbaImage): Boolean =
-    image.width > 0 && image.height > 0 && image.width <= MaxDimension && image.height <= MaxDimension
+    image.width > 0 && image.height > 0 &&
+      image.width <= MaxDimension && image.height <= MaxDimension &&
+      image.width.toLong * image.height.toLong <= MaxPixels
 
   /** Encodes `image` into the Sixel body string without [[Introducer]] or [[Terminator]], suitable for storing in
     * [[GraphicPayload]] with tag `"sixel"`.
@@ -71,13 +82,15 @@ object SixelEncoder:
     if w <= 0 || h <= 0 then Left(s"Sixel image dimensions must be positive, got ${w}x$h")
     else if w > MaxDimension || h > MaxDimension then
       Left(s"Sixel image dimensions ${w}x$h exceed maximum ${MaxDimension}x$MaxDimension")
+    else if w.toLong * h.toLong > MaxPixels then
+      Left(s"Sixel image pixel count ${w.toLong * h.toLong} exceeds maximum $MaxPixels")
     else
       val expectedBytes = w.toLong * h.toLong * 4L
       if pixels.length.toLong != expectedBytes then
         Left(s"Sixel image buffer length ${pixels.length} does not match expected $expectedBytes bytes for ${w}x$h")
-      else Right(encodeValidated(w, h, pixels))
+      else encodeValidated(w, h, pixels)
 
-  private def encodeValidated(width: Int, height: Int, pixels: IArray[Byte]): String =
+  private def encodeValidated(width: Int, height: Int, pixels: IArray[Byte]): Either[String, String] =
     val sumR            = new Array[Long](CubeSize)
     val sumG            = new Array[Long](CubeSize)
     val sumB            = new Array[Long](CubeSize)
@@ -101,7 +114,7 @@ object SixelEncoder:
         counts(bucket) += 1L
       p += 1L
 
-    val out = StringBuilder(math.min(1 << 20, math.max(64, width * height / 4)))
+    val out = StringBuilder(math.min(1 << 20, math.max(64, (totalPixels / 4L).toInt)))
     out.append('"').append("1;1;").append(width).append(';').append(height)
 
     // Assign compact palette indices 0..usedCount-1 in deterministic bucket order and emit definitions.
@@ -130,96 +143,129 @@ object SixelEncoder:
         usedCount += 1
       bucket += 1
 
-    if usedCount > 0 then
-      // Pass 2: encode 6-row sixel bands using a bounded 6 * width band cache (<= 24 KiB at MaxDimension).
-      val bandPalette = new Array[Int](BandRows * width)
-      val bandStamp   = new Array[Int](usedCount)
-      val bandLastX   = new Array[Int](usedCount)
-      val activeList  = new Array[Int](usedCount)
+    var overflow = out.length > MaxOutputBytes
+
+    if usedCount > 0 && !overflow then
+      // Pass 2: single-pass 6-row band encoding emitting runs directly per active color without rescanning pixels.
+      val colorBufs     = Array.tabulate(usedCount)(_ => StringBuilder(16))
+      val colorNextX    = new Array[Int](usedCount)
+      val colorRunChar  = new Array[Char](usedCount)
+      val colorRunCount = new Array[Int](usedCount)
+      val bandStamp     = new Array[Int](usedCount)
+      val activeList    = new Array[Int](usedCount)
+      val colColors     = new Array[Int](BandRows)
+      val colBits       = new Array[Int](BandRows)
 
       var stamp = 0
       var bandY = 0
-      while bandY < height do
+      while bandY < height && !overflow do
         stamp += 1
         val rowsInBand  = math.min(BandRows, height - bandY)
         var activeCount = 0
-        var dy          = 0
-        while dy < rowsInBand do
-          val srcRowOffset = (bandY + dy).toLong * width.toLong * 4L
-          val dstRowOffset = dy * width
-          var x            = 0
-          while x < width do
-            val src = (srcRowOffset + x.toLong * 4L).toInt
-            val a   = pixels(src + 3) & 0xff
-            if a < AlphaThreshold then bandPalette(dstRowOffset + x) = Transparent
-            else
-              val r         = pixels(src) & 0xff
-              val g         = pixels(src + 1) & 0xff
-              val b         = pixels(src + 2) & 0xff
+        var bandBytes   = 0L
+        var x           = 0
+        while x < width && !overflow do
+          var colCount = 0
+          var dy       = 0
+          while dy < rowsInBand do
+            val idx = (((bandY + dy).toLong * width.toLong + x.toLong) * 4L).toInt
+            val a   = pixels(idx + 3) & 0xff
+            if a >= AlphaThreshold then
+              val r         = pixels(idx) & 0xff
+              val g         = pixels(idx + 1) & 0xff
+              val b         = pixels(idx + 2) & 0xff
               val paletteId = bucketToPalette(cubeIndex(r, g, b))
-              bandPalette(dstRowOffset + x) = paletteId
-              if bandStamp(paletteId) != stamp then
-                bandStamp(paletteId) = stamp
-                bandLastX(paletteId) = x
-                activeList(activeCount) = paletteId
-                activeCount += 1
-              else if x > bandLastX(paletteId) then bandLastX(paletteId) = x
-            x += 1
-          dy += 1
+              var k         = 0
+              while k < colCount && colColors(k) != paletteId do k += 1
+              if k < colCount then colBits(k) |= (1 << dy)
+              else
+                colColors(colCount) = paletteId
+                colBits(colCount) = 1 << dy
+                colCount += 1
+            dy += 1
 
-        if activeCount > 0 then
+          var ci = 0
+          while ci < colCount do
+            val colorId = colColors(ci)
+            val bits    = colBits(ci)
+            val buf     = colorBufs(colorId)
+            if bandStamp(colorId) != stamp then
+              bandStamp(colorId) = stamp
+              buf.clear()
+              colorNextX(colorId) = 0
+              colorRunCount(colorId) = 0
+              activeList(activeCount) = colorId
+              activeCount += 1
+            val gap     = x - colorNextX(colorId)
+            if gap > 0 then bandBytes += appendColorRun(buf, colorRunChar, colorRunCount, colorId, '?', gap).toLong
+            bandBytes += appendColorRun(buf, colorRunChar, colorRunCount, colorId, ('?' + bits).toChar, 1).toLong
+            colorNextX(colorId) = x + 1
+            ci += 1
+
+          if out.length.toLong + bandBytes > MaxOutputBytes.toLong then overflow = true
+          x += 1
+
+        if activeCount > 0 && !overflow then
           // Sort active color ids ascending for deterministic output regardless of pixel scan order.
           java.util.Arrays.sort(activeList, 0, activeCount)
           var ai = 0
-          while ai < activeCount do
-            if ai > 0 then out.append('$')
-            val colorId = activeList(ai)
-            out.append('#').append(colorId)
-            val lastX   = bandLastX(colorId)
-            encodeColorRow(out, bandPalette, width, rowsInBand, colorId, lastX)
+          while ai < activeCount && !overflow do
+            val colorId   = activeList(ai)
+            val buf       = colorBufs(colorId)
+            if colorRunCount(colorId) > 0 then
+              bandBytes += emitRun(buf, colorRunChar(colorId), colorRunCount(colorId)).toLong
+              colorRunCount(colorId) = 0
+            val headerLen = (if ai > 0 then 1 else 0) + 1 + digitCount(colorId)
+            if out.length.toLong + headerLen.toLong + buf.length.toLong > MaxOutputBytes.toLong then overflow = true
+            else
+              if ai > 0 then out.append('$')
+              out.append('#').append(colorId).append(buf)
             ai += 1
 
-        if bandY + BandRows < height then out.append('-')
+        if !overflow && bandY + BandRows < height then
+          if out.length.toLong + 1L > MaxOutputBytes.toLong then overflow = true
+          else out.append('-')
         bandY += BandRows
 
-    out.result()
+    if overflow then Left(s"Sixel output exceeds maximum $MaxOutputBytes bytes")
+    else Right(out.result())
 
-  private def encodeColorRow(
-      out: StringBuilder,
-      bandPalette: Array[Int],
-      width: Int,
-      rowsInBand: Int,
+  private def appendColorRun(
+      buf: StringBuilder,
+      runChars: Array[Char],
+      runCounts: Array[Int],
       colorId: Int,
-      lastX: Int,
-  ): Unit =
-    var runChar  = 0.toChar
-    var runCount = 0
-    var x        = 0
-    while x <= lastX do
-      var bits = 0
-      var dy   = 0
-      while dy < rowsInBand do
-        if bandPalette(dy * width + x) == colorId then bits |= (1 << dy)
-        dy += 1
-      val ch   = ('?' + bits).toChar
-      if runCount == 0 then
-        runChar = ch
-        runCount = 1
-      else if ch == runChar then runCount += 1
-      else
-        emitRun(out, runChar, runCount)
-        runChar = ch
-        runCount = 1
-      x += 1
-    if runCount > 0 then emitRun(out, runChar, runCount)
+      ch: Char,
+      count: Int,
+  ): Int =
+    val existing = runCounts(colorId)
+    if existing == 0 then
+      runChars(colorId) = ch
+      runCounts(colorId) = count
+      0
+    else if runChars(colorId) == ch then
+      runCounts(colorId) = existing + count
+      0
+    else
+      val written = emitRun(buf, runChars(colorId), existing)
+      runChars(colorId) = ch
+      runCounts(colorId) = count
+      written
 
-  private def emitRun(out: StringBuilder, ch: Char, count: Int): Unit =
-    if count >= RleMinRun then out.append('!').append(count).append(ch)
+  private def emitRun(out: StringBuilder, ch: Char, count: Int): Int =
+    if count >= RleMinRun then
+      val before = out.length
+      out.append('!').append(count).append(ch)
+      out.length - before
     else
       var i = 0
       while i < count do
         out.append(ch)
         i += 1
+      count
+
+  private def digitCount(n: Int): Int =
+    if n < 10 then 1 else if n < 100 then 2 else 3
 
   private def cubeIndex(r: Int, g: Int, b: Int): Int =
     val ri = (r * (RedLevels - 1) + 127) / 255
