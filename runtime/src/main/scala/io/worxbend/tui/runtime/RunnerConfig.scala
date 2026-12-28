@@ -60,6 +60,10 @@ import scala.concurrent.duration.FiniteDuration
   * a TTY, or `CI` is set. See [[NonInteractivePolicy]]; the default, [[NonInteractivePolicy.Fail]], is the behaviour
   * every release before 0.20.0 had, and the one the CI smoke test of every example relies on.
   *
+  * `devToolsSocket`, when set, opens an opt-in private Unix domain socket publishing NDJSON telemetry (`frame_timing`,
+  * `event`, `focus`, `log`) via [[DevToolsSink]]. `None`, the default, opens nothing — unless
+  * `GLYPHORA_DEVTOOLS_SOCKET` names a socket path; the configuration wins when both are set.
+  *
   * An immutable value with a private constructor: build one from [[RunnerConfig.Default]] (or the companion `apply`)
   * and the `with*` methods, each of which returns a new configuration. The two Booleans and every `Option` come as a
   * pair — `withMouseCapture`/`withoutMouseCapture`, `withTickRate(d)`/`withoutTickRate` — so a call site reads as a
@@ -80,6 +84,7 @@ final class RunnerConfig private (
     val captureStdio: Option[CaptureStdio],
     val recording: Option[Path],
     val nonInteractive: NonInteractivePolicy,
+    val devToolsSocket: Option[Path],
 ):
 
   /** Synthetic [[io.worxbend.tui.core.Event.Tick Event.Tick]]s every `rate` — the whole-app clock for animation; see
@@ -161,6 +166,12 @@ final class RunnerConfig private (
   /** What a run does without a terminal to be interactive on — see [[NonInteractivePolicy]]. */
   def withNonInteractive(policy: NonInteractivePolicy): RunnerConfig = updated(nonInteractive = policy)
 
+  /** Publishes opt-in out-of-band NDJSON telemetry to a private Unix domain socket at `path` — see [[DevToolsSink]]. */
+  def withDevToolsSocket(path: Path): RunnerConfig = updated(devToolsSocket = Some(path))
+
+  /** No DevTools socket from the configuration (`GLYPHORA_DEVTOOLS_SOCKET` may still name one). The default. */
+  def withoutDevToolsSocket: RunnerConfig = updated(devToolsSocket = None)
+
   private def updated(
       tickRate: Option[FiniteDuration] = tickRate,
       mouse: MouseCaptureMode = mouse,
@@ -172,6 +183,7 @@ final class RunnerConfig private (
       captureStdio: Option[CaptureStdio] = captureStdio,
       recording: Option[Path] = recording,
       nonInteractive: NonInteractivePolicy = nonInteractive,
+      devToolsSocket: Option[Path] = devToolsSocket,
   ): RunnerConfig =
     new RunnerConfig(
       tickRate,
@@ -184,6 +196,7 @@ final class RunnerConfig private (
       captureStdio,
       recording,
       nonInteractive,
+      devToolsSocket,
     )
 
   /** Structural over every field; the three function-valued fields compare by reference (see the class notes). */
@@ -194,7 +207,7 @@ final class RunnerConfig private (
         (mouse == that.mouse && keyEventTypes == that.keyEventTypes && tickRate == that.tickRate &&
           viewport == that.viewport && onTaskError == that.onTaskError && onFrame == that.onFrame &&
           onFrameTiming == that.onFrameTiming && captureStdio == that.captureStdio && recording == that.recording &&
-          nonInteractive == that.nonInteractive)
+          nonInteractive == that.nonInteractive && devToolsSocket == that.devToolsSocket)
       case _                  => false
 
   override def hashCode(): Int =
@@ -207,7 +220,8 @@ final class RunnerConfig private (
     hash = 31 * hash + onFrameTiming.hashCode()
     hash = 31 * hash + captureStdio.hashCode()
     hash = 31 * hash + recording.hashCode()
-    31 * hash + nonInteractive.hashCode()
+    hash = 31 * hash + nonInteractive.hashCode()
+    31 * hash + devToolsSocket.hashCode()
 
   /** Only the fields that differ from [[RunnerConfig.Default]], so the common configuration prints as one short line; a
     * function field prints as `<installed>`, a lambda having no readable text of its own.
@@ -224,6 +238,7 @@ final class RunnerConfig private (
       captureStdio.map(mode => s"captureStdio=$mode"),
       recording.map(path => s"recording=$path"),
       Option.when(nonInteractive != NonInteractivePolicy.Fail)(s"nonInteractive=$nonInteractive"),
+      devToolsSocket.map(path => s"devToolsSocket=$path"),
     ).flatten
     if fields.isEmpty then "RunnerConfig.Default" else fields.mkString("RunnerConfig(", ", ", ")")
 
@@ -249,6 +264,7 @@ object RunnerConfig:
       captureStdio: Option[CaptureStdio] = None,
       recording: Option[Path] = None,
       nonInteractive: NonInteractivePolicy = NonInteractivePolicy.Fail,
+      devToolsSocket: Option[Path] = None,
   ): RunnerConfig =
     new RunnerConfig(
       tickRate,
@@ -261,6 +277,36 @@ object RunnerConfig:
       captureStdio,
       recording,
       nonInteractive,
+      devToolsSocket,
+    )
+
+  /** The ten-field arity `apply` had before `devToolsSocket` was added, kept default-free so code compiled against it
+    * keeps working — the policy the `apply` above documents.
+    */
+  def apply(
+      tickRate: Option[FiniteDuration],
+      mouse: MouseCaptureMode,
+      onTaskError: Option[RenderTaskErrorHandler],
+      onFrame: Option[CompletedFrame => Unit],
+      viewport: Viewport,
+      keyEventTypes: Boolean,
+      onFrameTiming: Option[FrameTiming => Unit],
+      captureStdio: Option[CaptureStdio],
+      recording: Option[Path],
+      nonInteractive: NonInteractivePolicy,
+  ): RunnerConfig =
+    new RunnerConfig(
+      tickRate,
+      mouse,
+      onTaskError,
+      onFrame,
+      viewport,
+      keyEventTypes,
+      onFrameTiming,
+      captureStdio,
+      recording,
+      nonInteractive,
+      None,
     )
 
   /** The ten-field arity `apply` had while mouse capture was a Boolean, kept default-free so code compiled against it
@@ -290,6 +336,7 @@ object RunnerConfig:
       captureStdio,
       recording,
       nonInteractive,
+      None,
     )
 
   /** The nine-field arity `apply` had before `nonInteractive` was added, kept default-free so code compiled against it
@@ -317,6 +364,7 @@ object RunnerConfig:
       captureStdio,
       recording,
       NonInteractivePolicy.Fail,
+      None,
     )
 
   /** The eight-field arity `apply` had before `recording` and `nonInteractive` were added, kept default-free so code
@@ -343,6 +391,7 @@ object RunnerConfig:
       captureStdio,
       None,
       NonInteractivePolicy.Fail,
+      None,
     )
 
   /** The seven-field arity `apply` had before `captureStdio`, `recording` and `nonInteractive` were added, kept
@@ -368,6 +417,7 @@ object RunnerConfig:
       None,
       None,
       NonInteractivePolicy.Fail,
+      None,
     )
 
   /** What a kept Boolean `mouseCapture` meant: button reporting when `true`, nothing when `false`. */

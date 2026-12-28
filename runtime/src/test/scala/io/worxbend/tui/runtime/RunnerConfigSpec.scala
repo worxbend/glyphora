@@ -17,6 +17,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
   private val onFrame: CompletedFrame => Unit     = _ => ()
   private val onFrameTiming: FrameTiming => Unit  = _ => ()
   private val cast                                = java.nio.file.Path.of("demo.cast")
+  private val sock                                = java.nio.file.Path.of("devtools.sock")
 
   /** Every field set to something other than its default. */
   private val populated = RunnerConfig(
@@ -29,6 +30,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
     onFrameTiming = Some(onFrameTiming),
     captureStdio = Some(CaptureStdio.PrintAbove),
     recording = Some(cast),
+    devToolsSocket = Some(sock),
   )
 
   test("every with* builder round-trips its field from the default configuration"):
@@ -44,6 +46,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
         == RunnerConfig(captureStdio = Some(CaptureStdio.PrintAbove))
     )
     assert(RunnerConfig.Default.withRecording(cast) == RunnerConfig(recording = Some(cast)))
+    assert(RunnerConfig.Default.withDevToolsSocket(sock) == RunnerConfig(devToolsSocket = Some(sock)))
 
   test("each builder leaves every other field as it was"):
     assert(populated.withTickRate(1.second).mouseCapture)
@@ -74,6 +77,8 @@ final class RunnerConfigSpec extends AnyFunSuite:
     assert(populated.withoutCaptureStdio.withCaptureStdio(CaptureStdio.PrintAbove) == populated)
     assert(populated.withoutRecording.recording.isEmpty)
     assert(populated.withoutRecording.withRecording(cast) == populated)
+    assert(populated.withoutDevToolsSocket.devToolsSocket.isEmpty)
+    assert(populated.withoutDevToolsSocket.withDevToolsSocket(sock) == populated)
 
   test("equals and hashCode agree on all fields"):
     val twin            = RunnerConfig.Default
@@ -86,6 +91,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
       .withOnFrameTiming(onFrameTiming)
       .withCaptureStdio(CaptureStdio.PrintAbove)
       .withRecording(cast)
+      .withDevToolsSocket(sock)
     assert(twin == populated)
     assert(twin.hashCode == populated.hashCode)
     val variants        = Seq(
@@ -98,6 +104,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
       populated.withOnFrameTiming(_ => ()),
       populated.withCaptureStdio(CaptureStdio.Off),
       populated.withoutRecording,
+      populated.withoutDevToolsSocket,
     )
     for variant <- variants do
       assert(variant != populated, variant.toString)
@@ -134,7 +141,22 @@ final class RunnerConfigSpec extends AnyFunSuite:
         Some(onFrameTiming),
         Some(CaptureStdio.PrintAbove),
         Some(cast),
-      ) == populated
+      ) == populated.withoutDevToolsSocket
+    )
+    // the ten-field MouseCaptureMode arity is kept as a plain overload for callers compiled before `devToolsSocket`
+    assert(
+      RunnerConfig(
+        Some(100.millis),
+        MouseCaptureMode.Buttons,
+        Some(onTaskError),
+        Some(onFrame),
+        Viewport.Inline(3),
+        true,
+        Some(onFrameTiming),
+        Some(CaptureStdio.PrintAbove),
+        Some(cast),
+        NonInteractivePolicy.Fail,
+      ) == populated.withoutDevToolsSocket
     )
     // the seven-field arity is kept as a plain overload for callers compiled before `captureStdio`/`recording` existed
     assert(
@@ -147,7 +169,7 @@ final class RunnerConfigSpec extends AnyFunSuite:
         true,
         Some(onFrameTiming),
       )
-        == populated.withoutCaptureStdio.withoutRecording
+        == populated.withoutCaptureStdio.withoutRecording.withoutDevToolsSocket
     )
 
   test("toString lists only the fields that differ from the default"):
@@ -162,4 +184,4 @@ final class RunnerConfigSpec extends AnyFunSuite:
         == "RunnerConfig(viewport=Inline(3), keyEventTypes=true)"
     )
     assert(populated.toString.startsWith("RunnerConfig(tickRate=Some(100 milliseconds), mouse=Buttons, "))
-    assert(populated.toString.endsWith(", captureStdio=PrintAbove, recording=demo.cast)"))
+    assert(populated.toString.endsWith(", captureStdio=PrintAbove, recording=demo.cast, devToolsSocket=devtools.sock)"))

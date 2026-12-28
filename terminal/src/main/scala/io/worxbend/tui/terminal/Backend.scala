@@ -81,6 +81,13 @@ trait Backend:
     */
   def capabilities: TerminalCapabilities = TerminalCapabilities.unknown
 
+  /** Whether this backend reads from and writes to the JVM's process-global `System.in`/`System.out`.
+    *
+    * Defaults to `true`. Remote, session-scoped, or print-only backends (such as [[StreamBackend]]) override this to
+    * `false` so hosts like `TuiApp` do not redirect process-global `System.out`/`System.err` for a single session.
+    */
+  def usesProcessStdio: Boolean = true
+
   /** Asks the terminal to report key *releases* as well as presses (kitty keyboard protocol flag 2).
     *
     * Answering `Right(())` promises nothing about whether releases actually arrive: a backend with no such protocol

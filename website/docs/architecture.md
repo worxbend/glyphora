@@ -33,13 +33,13 @@ example, `tui-widgets` with a backend of your own, skipping the DSL entirely).
 | Module | What it owns | API reference |
 |---|---|---|
 | `tui-core` | `Buffer`/`Cell`, `Style`, `Layout` solver, `Widget` traits, event ADT, `CharWidth` (UCD-generated width table), the motion values `Progress`/`Easing`/`Tween`/`Spring`/`Effect` | [tui-core](pathname:///api/core/) |
-| `tui-terminal` | `Backend` trait, `JLine3Backend` impl (diff flush, input decoding), `HeadlessBackend` | [tui-terminal](pathname:///api/terminal/) |
+| `tui-terminal` | `Backend` trait, `JLine3Backend` impl (diff flush, input decoding), `StreamBackend` (transport-agnostic stream backend), `HeadlessBackend` | [tui-terminal](pathname:///api/terminal/) |
 | `tui-widgets` | every built-in widget — backend-agnostic, render-to-`Buffer` tested | [tui-widgets](pathname:///api/widgets/) |
-| `tui-runtime` | `Signal`/`Computed`, render thread, runner loop, tick clocks (`Stopwatch`/`Timer`) | [tui-runtime](pathname:///api/runtime/) |
+| `tui-runtime` | `Signal`/`Computed`, render thread, runner loop, tick clocks (`Stopwatch`/`Timer`), `DevToolsSink` (opt-in Unix domain socket telemetry) | [tui-runtime](pathname:///api/runtime/) |
 | `tui-dsl` | `TuiApp`, `Element` tree, focus/mouse routing, chrome presets, screens/toasts/palette | [tui-dsl](pathname:///api/dsl/) |
 | `tui-macros` | `deriveForm`/`FormFieldType` — compile-time only, keeps native-image reflect-config-free | [tui-macros](pathname:///api/macros/) |
 | `tui-zio` | optional ZIO 2 integration (`ZioTuiApp`, `ZioTui`, `ZioBridge`, `ZStream` & `SubscriptionRef` adapters, hooks) | [tui-zio](pathname:///api/zio/) |
-| `tui-test` | `Pilot` driver, buffer assertions, golden frames — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
+| `tui-test` | `Pilot` driver, buffer assertions, golden frames, `FuzzHarness` — a test-only dependency (Scala package `io.worxbend.tui.testsupport`, repository directory `test-support/`) | — |
 
 ## tui-core
 
@@ -368,8 +368,20 @@ The mid-level framework tier:
   `RunnerConfig` is an immutable value: start from `RunnerConfig.Default` (or the
   named-argument `RunnerConfig(...)`) and add `withTickRate(100.millis)`,
   `withMouseCapture`, `withKeyEventTypes`, `withOnFrame(...)`,
-  `withViewport(Viewport.Inline(3))`, `withCaptureStdio(CaptureStdio.PrintAbove)`; each
-  Boolean and `Option` has a `without*` twin.
+  `withViewport(Viewport.Inline(3))`, `withCaptureStdio(CaptureStdio.PrintAbove)`,
+  `withDevToolsSocket(path)`; each Boolean and `Option` has a `without*` twin.
+- **`DevToolsSink`** — opt-in out-of-band NDJSON telemetry publisher over a private
+  Unix domain socket (`StandardProtocolFamily.UNIX`, `0700` parent dir, `0600` socket,
+  no symlinks). Backed by a bounded drop-oldest ring buffer (`MaxPending = 1024`,
+  `MaxMessageBytes = 16_384`) drained on a daemon writer thread over non-blocking
+  channels so the render thread never blocks. Configured via
+  `RunnerConfig.withDevToolsSocket(path)` or `GLYPHORA_DEVTOOLS_SOCKET`.
+- **`StreamBackend` (in `tui-terminal`)** — transport-agnostic `Backend` over an
+  arbitrary `(InputStream, OutputStream)` pair for SSH, WebSocket, and multi-session
+  hosting. Performs zero process-global `System.in`/`System.out`/TTY/signal mutations,
+  overrides `Backend.usesProcessStdio` to `false` (so `TuiApp` defaults
+  `CaptureStdio.Off`), serializes writes under a private lock, and exposes thread-safe
+  `postResize(size)`, `wake()`, and idempotent `close()`.
 - **`CaptureStdio` / `LogRing` / `JulBridge`** — what the run does with
   `System.out`/`System.err`, a thread-safe bounded ring of `LogRecord`s, and the
   `java.util.logging.Handler` that feeds it (a handler, not a `System.LoggerFinder`, so

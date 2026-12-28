@@ -30,6 +30,7 @@ private[runtime] final class LoopBody(
     loop: RenderThread.RenderLoop,
     capture: Option[StdioCapture],
     beforeSuspend: () => Unit,
+    devTools: Option[DevToolsSink] = None,
 ):
 
   private val state    = LoopState()
@@ -66,6 +67,7 @@ private[runtime] final class LoopBody(
 
   /** Dispatches one event; answers whether the frame should be repainted afterward. */
   private def dispatch(event: Event): DispatchOutcome =
+    devTools.foreach(_.emitEvent(event))
     JfrEvents.routed(event)(dispatchUnrecorded(event))(_ == DispatchOutcome.Repaint)
 
   private def dispatchUnrecorded(event: Event): DispatchOutcome =

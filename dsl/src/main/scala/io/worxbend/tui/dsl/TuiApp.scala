@@ -933,14 +933,13 @@ trait TuiApp:
       screenStack.enterRemaining()
     }
 
-  /** `config` with the app's stdio-capture default applied. A print run ([[PrintBackend]]) never captures: it has no UI
-    * for a `println` to land above, and the headless `printAbove` it would be handed to drops it — so the app's own
-    * output goes straight to standard output, interleaved with the frames printed.
+  /** `config` with the app's stdio-capture default applied. Backends that do not own process stdio ([[PrintBackend]],
+    * `StreamBackend`, and any other backend overriding `Backend.usesProcessStdio` to `false`) default to
+    * `CaptureStdio.Off`, so a session never hijacks the JVM's global `System.out`/`System.err`.
     */
   private def withStdioDefault(config: RunnerConfig, backend: Backend): RunnerConfig =
-    backend match
-      case _: PrintBackend => config.withCaptureStdio(CaptureStdio.Off)
-      case _               => config.captureStdio.fold(config.withCaptureStdio(CaptureStdio.PrintAbove))(_ => config)
+    if !backend.usesProcessStdio then config.captureStdio.fold(config.withCaptureStdio(CaptureStdio.Off))(_ => config)
+    else config.captureStdio.fold(config.withCaptureStdio(CaptureStdio.PrintAbove))(_ => config)
 
   /** Releases all run-owned resources while the runner is still registered. Terminal services become inert first;
     * screen callbacks precede app cleanup, and framework releases cannot be skipped by a callback failure.

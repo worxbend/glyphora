@@ -74,27 +74,33 @@ final class TerminalRunner(
 
     var setupIncomplete                     = true
     var recorder: Option[AsciicastRecorder] = None
+    var devTools: Option[DevToolsSink]      = None
 
     def execute(): Unit =
       try
-        // The recording file is opened before the terminal is dressed: a path that cannot be written fails the run here,
-        // with the terminal untouched, instead of a frame later from inside the loop.
+        // Recording and DevTools sockets are opened before the terminal is dressed: a path that cannot be opened fails
+        // the run here, with the terminal untouched, instead of a frame later from inside the loop.
         openRecorder() match
           case Failure(error)  =>
             outcome.recordResult(Left(RunnerError.Handler(error)))
           case Success(opened) =>
             recorder = opened
-            setup() match
-              case Left(error) =>
-                outcome.recordResult(Left(RunnerError.Backend(error)))
-              case Right(())   =>
-                setupIncomplete = false
-                runDressed(app, opened, scope)
+            openDevTools() match
+              case Left(error)    =>
+                outcome.recordResult(Left(RunnerError.Handler(error)))
+              case Right(sinkOpt) =>
+                devTools = sinkOpt
+                setup() match
+                  case Left(error) =>
+                    outcome.recordResult(Left(RunnerError.Backend(error)))
+                  case Right(())   =>
+                    setupIncomplete = false
+                    runDressed(app, opened, sinkOpt, scope)
       catch
         // Keep this boundary around exactly the same execution and final-drain work: the outcome owns only how
         // escaping failures are recorded, not which callbacks the runner guards.
         case error: Throwable => outcome.recordEscaping(error)
-      finally releaseRun(scope, recorder, setupIncomplete)
+      finally releaseRun(scope, recorder, devTools, setupIncomplete)
 
     // Scala's `Console` streams are bound to the capturing ones for the duration, when capturing: the `System.setOut`
     // half of the swap misses every Scala `println`, which reads a dynamic variable initialised once from the original
@@ -107,11 +113,25 @@ final class TerminalRunner(
   /** Runs the loop on a dressed terminal, reports its outcome, then gives queued work one final bounded batch and
     * reports again — so a task failing in that batch is reported too.
     */
-  private def runDressed(app: AppCallbacks, opened: Option[AsciicastRecorder], scope: RunScope): Unit =
+  private def runDressed(
+      app: AppCallbacks,
+      opened: Option[AsciicastRecorder],
+      devTools: Option[DevToolsSink],
+      scope: RunScope,
+  ): Unit =
     val beforeSuspend = () => { opened.foreach(_.flush()); scope.batch.foreach(_.flush()) }
     val loopOutcome   =
-      LoopBody(backend, configWith(opened), nanoTime, redrawRequested, app, scope.loop, scope.capture, beforeSuspend)
-        .run()
+      LoopBody(
+        backend,
+        configWith(opened, devTools),
+        nanoTime,
+        redrawRequested,
+        app,
+        scope.loop,
+        scope.capture,
+        beforeSuspend,
+        devTools,
+      ).run()
     scope.outcome.recordResult(report(loopOutcome, scope.failures.collected))
     // One final bounded batch per queue, not a drain-until-empty: self-requeueing producers cannot postpone
     // onStop and backend restoration forever. Remaining owned work is discarded by close after onStop.
@@ -121,7 +141,12 @@ final class TerminalRunner(
   /** Releases one run's resources in order. Each release is attempted independently, and its failure is recorded on the
     * run's outcome rather than stopping the ones after it.
     */
-  private def releaseRun(scope: RunScope, recorder: Option[AsciicastRecorder], setupIncomplete: Boolean): Unit =
+  private def releaseRun(
+      scope: RunScope,
+      recorder: Option[AsciicastRecorder],
+      devTools: Option[DevToolsSink],
+      setupIncomplete: Boolean,
+  ): Unit =
     def release(body: => Unit): Unit =
       val cleanup = new Cleanup
       cleanup.attempt(body)
@@ -130,6 +155,7 @@ final class TerminalRunner(
     // Confined resources are disposed while their owner remains registered.
     // The recording is closed first, so the last frame is on disk whatever `onStop` does.
     recorder.foreach(opened => release(opened.close()))
+    devTools.foreach(sink => release(sink.close()))
     release(onStop())
     release(scope.loop.close())
     release(RenderThread.unregister())
@@ -215,14 +241,28 @@ final class TerminalRunner(
       case Some(path) => Try(Some(AsciicastRecorder.toFile(path, nanoTime)))
       case None       => Success(None)
 
-  /** The configuration the loop runs with: the user's own `onFrame` followed by the recorder, when there is one. */
-  private def configWith(recorder: Option[AsciicastRecorder]): RunnerConfig =
-    recorder match
+  private def openDevTools(): Either[java.io.IOException, Option[DevToolsSink]] =
+    config.devToolsSocket.orElse(DevToolsSink.envPath()) match
+      case Some(path) => DevToolsSink.open(path, nanoTime).map(Some(_))
+      case None       => Right(None)
+
+  /** The configuration the loop runs with: the user's own `onFrame` followed by the recorder, and `onFrameTiming`
+    * followed by `DevToolsSink.emitFrameTiming`, when configured.
+    */
+  private def configWith(recorder: Option[AsciicastRecorder], devTools: Option[DevToolsSink]): RunnerConfig =
+    val withRecorder = recorder match
       case None         => config
       case Some(record) =>
         config.withOnFrame { frame =>
           config.onFrame.foreach(observe => observe(frame))
           record(frame)
+        }
+    devTools match
+      case None       => withRecorder
+      case Some(sink) =>
+        withRecorder.withOnFrameTiming { timing =>
+          config.onFrameTiming.foreach(observe => observe(timing))
+          sink.emitFrameTiming(timing)
         }
 
   /** Swaps the process streams for the configured [[CaptureStdio]], or does nothing for `Off` (and for the `None` a

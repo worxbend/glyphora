@@ -975,6 +975,26 @@ matches fails naming the pattern; the pilot is closed either way.
 `build/tapes` (or wherever you set it), so regenerating every recording and screenshot
 is one command — no `agg`, `ffmpeg` or `asciinema` needed to produce the files.
 
+## Deterministic fuzz & property testing
+
+`FuzzHarness` (in `tui-test`) drives seed-reproducible fuzz checks using a
+self-contained SplitMix64 generator (`FuzzGen`), with built-in generators for
+arbitrary byte arrays, ASCII, Unicode/CJK/emoji/bidi/surrogate strings, ANSI/CSI/OSC/DCS
+streams, `Rect`s, `Constraint` lists, special `Double`s, and `RgbaImage`s:
+
+```scala
+import io.worxbend.tui.testsupport.FuzzHarness
+
+FuzzHarness.check("my-parser", seed = 42L, iterations = 500) { gen =>
+  val input = gen.nextAnsiString(32)
+  parse(input)
+}
+```
+
+When an iteration fails, `FuzzHarness` throws an `AssertionError` naming the check,
+exact `seed`, `iteration`, and per-iteration `iterSeed`. Replay that single case with
+`FuzzHarness.checkAt("my-parser", seed = 42L, iteration = 17)(body)`.
+
 ## Run the repository checks
 
 ```bash

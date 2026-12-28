@@ -40,6 +40,8 @@ private[dsl] final class PrintBackend(
 
   def size: Either[BackendError, Size] = inner.size
 
+  override def usesProcessStdio: Boolean = false
+
   /** Records the frame headlessly, then hands a snapshot to the sink — a snapshot, because the runner reuses the buffer
     * for the next frame and a `PrintFinalFrame` sink holds on to it.
     */
